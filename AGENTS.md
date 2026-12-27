@@ -1,7 +1,7 @@
 # Thông tin dự án MyApp
 
 ## Bối cảnh
-- Tôi là người mới, đang muốn học sâu bản chất lập trình và cách dùng AI chính xác, tiết kiệm token.
+- Tôi là người mới, đang muốn học sâu bản chất lập trình và cách dùng AI chính xác, tiết kiệm token, thời gian.
 - Thiết bị: máy tính Windows, điện thoại iPhone.
 
 ## Mục tiêu app
