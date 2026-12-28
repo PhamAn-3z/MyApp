@@ -635,3 +635,92 @@ input:user-invalid {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* Logo động SVG + CSS thuần */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.harbor-logo {
+  flex-shrink: 0;
+  border-radius: 10px;
+  box-shadow: 0 2px 8px rgba(11, 79, 108, 0.2);
+}
+
+.logo-beam {
+  animation: beaconPulse 3.6s ease-in-out infinite;
+}
+
+.logo-lamp {
+  animation: lampGlow 3.6s ease-in-out infinite;
+}
+
+.logo-sun-glow {
+  animation: sunBreathe 5s ease-in-out infinite;
+}
+
+.logo-wave-1 {
+  animation: waveDrift 4.5s ease-in-out infinite;
+}
+
+.logo-wave-2 {
+  animation: waveDriftReverse 5.5s ease-in-out infinite;
+}
+
+@keyframes beaconPulse {
+  0%, 100% {
+    opacity: 0.1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+@keyframes lampGlow {
+  0%, 100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes sunBreathe {
+  0%, 100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.34;
+  }
+}
+
+@keyframes waveDrift {
+  0%, 100% {
+    transform: translateX(-4px);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes waveDriftReverse {
+  0%, 100% {
+    transform: translateX(4px);
+  }
+  50% {
+    transform: translateX(-4px);
+  }
+}
+
+/* Tôn trọng cài đặt giảm chuyển động của người dùng trên iPhone / Windows */
+@media (prefers-reduced-motion: reduce) {
+  .logo-beam,
+  .logo-lamp,
+  .logo-sun-glow,
+  .logo-wave-1,
+  .logo-wave-2 {
+    animation: none;
+  }
+}

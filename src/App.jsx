@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import MindmapView from './components/MindmapView.jsx';
 import ExpenseView from './components/ExpenseView.jsx';
+import HarborLogo from './components/HarborLogo.jsx';
 
 export default function App() {
   // Mặc định mở tab Mindmap trước để phục vụ học tập
@@ -9,9 +10,12 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
-          <h1 className="app-title">Aoi Minato</h1>
-          <p className="app-subtitle">Không gian học tập &amp; quản lý cá nhân</p>
+        <div className="brand">
+          <HarborLogo />
+          <div>
+            <h1 className="app-title">Aoi Minato</h1>
+            <p className="app-subtitle">Không gian học tập &amp; quản lý cá nhân</p>
+          </div>
         </div>
 
         <nav className="tab-nav" aria-label="Chuyển chức năng">
