@@ -11,4 +11,5 @@
 - Luôn trả lời bằng tiếng Việt, ngắn gọn và dễ hiểu.
 - Khi làm thay đổi lớn hoặc có nhiều hướng kỹ thuật, hãy hỏi/thống nhất với tôi trước khi viết code.
 - Giải thích ngắn gọn "tại sao" khi đưa ra khái niệm hoặc cấu trúc code mới.
-- Ưu tiên giải pháp đơn giản, dễ hiểu trước khi tối ưu phức tạp.
+- **KISS / YAGNI:** Ưu tiên giải pháp đơn giản, dễ hiểu trước khi tối ưu phức tạp.
+- **Don't Make Me Think / Show, don't tell:** Khi thiết kế giao diện web (frontend), tránh viết chữ giải thích dài dòng trên UI — ưu tiên bố cục, nhãn ngắn, icon và phân cấp trực quan sao cho nhìn vào là hiểu.

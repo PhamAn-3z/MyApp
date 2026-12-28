@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Aoi Minato</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <div class="rainbow-bar"></div>
+
+    <div class="app">
+      <!-- Màn hình 1: Dịch chính (không lặp lại logo/tên vì thanh trên của Chrome đã có sẵn) -->
+      <div id="translate-view" class="view">
+        <!-- Thanh ngôn ngữ + cài đặt + nút Chụp nổi bật -->
+        <section class="card controls-card">
+          <div class="lang-bar">
+            <select id="source-lang" class="lang-select" aria-label="Ngôn ngữ gốc">
+              <option value="Tự nhận diện (Trung hoặc Nhật)">Tự động</option>
+              <option value="Tiếng Nhật">Tiếng Nhật</option>
+              <option value="Tiếng Trung (giản thể hoặc phồn thể)">Tiếng Trung</option>
+              <option value="Tiếng Anh">English</option>
+              <option value="Tiếng Việt">Tiếng Việt</option>
+            </select>
+
+            <button
+              id="swap-btn"
+              type="button"
+              class="icon-btn swap-btn"
+              aria-label="Đảo ngôn ngữ"
+              title="Đảo ngôn ngữ"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 16l-4-4 4-4" />
+                <path d="M3 12h18" />
+                <path d="M17 8l4 4-4 4" />
+              </svg>
+            </button>
+
+            <select id="target-lang" class="lang-select" aria-label="Ngôn ngữ đích">
+              <option value="Tiếng Việt">Tiếng Việt</option>
+              <option value="Tiếng Anh">English</option>
+            </select>
+
+            <button
+              id="open-settings-btn"
+              type="button"
+              class="icon-btn settings-inline-btn"
+              aria-label="Mở cài đặt"
+              title="Cài đặt"
+            >
+              <span id="key-dot" class="status-dot" aria-hidden="true"></span>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
+          </div>
+
+          <button id="capture-btn" type="button" class="btn-primary">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 2v4M2 6h4M18 2v4M22 6h-4M6 22v-4M2 18h4M18 22v-4M22 18h-4" />
+              <rect x="7" y="7" width="10" height="10" rx="2" />
+            </svg>
+            <span>Chụp &amp; Dịch</span>
+          </button>
+
+          <p id="status" class="status hidden" role="status" aria-live="polite"></p>
+        </section>
+
+        <!-- Thẻ 2 ô liền khối: Chữ gốc + phiên âm ở trên, Bản dịch nổi bật ở dưới -->
+        <section class="card translator-card">
+          <!-- Ô trên: Văn bản gốc (tự co giãn chiều cao) + phiên âm đi liền nhau -->
+          <div id="source-pane" class="pane pane-source">
+            <div class="source-top">
+              <textarea
+                id="original-text"
+                class="source-input"
+                rows="1"
+                placeholder="Nhập văn bản hoặc bấm Chụp..."
+                aria-label="Văn bản gốc"
+              ></textarea>
+              <button
+                id="clear-btn"
+                type="button"
+                class="icon-btn clear-btn hidden"
+                aria-label="Xóa"
+                title="Xóa"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <p id="reading-block" class="reading-line hidden"></p>
+          </div>
+
+          <!-- Ô dưới: Bản dịch rộng 100%, nút Chép & Xóa nằm gọn chung hàng với tốc độ -->
+          <div class="pane pane-target" aria-label="Bản dịch">
+            <div class="target-content">
+              <p id="translated-text" class="target-output" data-placeholder="Bản dịch"></p>
+              <div id="bilingual-list" class="bilingual-list hidden"></div>
+            </div>
+
+            <div id="result-meta" class="result-footer hidden">
+              <div class="result-footer-left">
+                <span id="speed-badge" class="speed-badge"></span>
+                <span id="copy-feedback" class="copy-feedback hidden">Đã chép</span>
+              </div>
+              <div class="target-actions">
+                <button
+                  id="copy-btn"
+                  type="button"
+                  class="icon-btn copy-btn hidden"
+                  aria-label="Chép bản dịch"
+                  title="Chép bản dịch"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                </button>
+                <button
+                  id="bilingual-clear-btn"
+                  type="button"
+                  class="icon-btn copy-btn hidden"
+                  aria-label="Xóa"
+                  title="Xóa"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 6L6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <img id="preview-img" class="preview-thumb hidden" alt="Ảnh vừa chụp" title="Bấm để phóng to / thu nhỏ" />
+          </div>
+        </section>
+
+        <!-- Thanh trạng thái vòng tròn trực quan kiểu Gemini Usage -->
+        <footer class="quota-card" aria-label="Thông số model hiện tại">
+          <div class="quota-head">
+            <span id="active-model-name" class="quota-model-name">3.5 Flash Lite</span>
+          </div>
+          <div class="quota-rings">
+            <div id="rpm-item" class="ring-metric" title="RPM: 0/15">
+              <span class="ring-label">RPM</span>
+              <span id="rpm-val" class="ring-val">100%</span>
+              <span id="rpm-ring" class="quota-ring" aria-hidden="true"></span>
+            </div>
+            <div id="tpm-item" class="ring-metric" title="TPM: 0/250K">
+              <span class="ring-label">TPM</span>
+              <span id="tpm-val" class="ring-val">100%</span>
+              <span id="tpm-ring" class="quota-ring" aria-hidden="true"></span>
+            </div>
+            <div id="rpd-item" class="ring-metric" title="RPD: 0/1500">
+              <span class="ring-label">RPD</span>
+              <span id="rpd-val" class="ring-val">100%</span>
+              <span id="rpd-ring" class="quota-ring" aria-hidden="true"></span>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      <!-- Màn hình 2: Trang Cài đặt riêng biệt -->
+      <div id="settings-view" class="view hidden" aria-label="Cài đặt">
+        <header class="topbar">
+          <div class="brand">
+            <button
+              id="back-btn"
+              type="button"
+              class="icon-btn surface-btn"
+              aria-label="Quay lại"
+              title="Quay lại"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 12H5" />
+                <path d="M12 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <h1 class="title">Cài đặt</h1>
+          </div>
+        </header>
+
+        <main class="card settings-card">
+          <div class="settings-field">
+            <div class="settings-head">
+              <label for="api-key">Gemini API Key</label>
+              <a class="mini-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+                Lấy key ↗
+              </a>
+            </div>
+            <input id="api-key" type="password" placeholder="AIza..." autocomplete="off" />
+          </div>
+
+          <div class="settings-field">
+            <label for="display-mode">Kiểu hiển thị</label>
+            <select id="display-mode">
+              <option value="auto">Tự động</option>
+              <option value="bilingual">Song ngữ từng câu</option>
+              <option value="split">2 ô tách biệt</option>
+            </select>
+          </div>
+
+          <button id="save-settings-btn" type="button" class="btn-primary">Lưu</button>
+          <button id="reload-ext-btn" type="button" class="btn-secondary">
+            ↻ Tải lại extension
+          </button>
+          <p id="settings-status" class="status hidden" role="status" aria-live="polite"></p>
+        </main>
+
+        <!-- Bảng theo dõi nhanh chuỗi model dự phòng bằng lưới thẳng cột -->
+        <section class="card chain-card" aria-label="Chuỗi model dự phòng">
+          <div class="chain-head">
+            <span class="chain-title">Chuỗi dự phòng</span>
+            <div class="chain-head-right">
+              <span id="chain-cap" class="chain-cap">95 RPM</span>
+              <button
+                id="sync-chain-btn"
+                type="button"
+                class="sync-chain-btn"
+                aria-label="Kiểm tra & cập nhật model"
+                title="Kiểm tra model còn hoạt động"
+              >
+                ↻
+              </button>
+            </div>
+          </div>
+          <div class="chain-grid chain-col-headers" aria-hidden="true">
+            <span></span>
+            <span class="chain-col-label">RPM</span>
+            <span class="chain-col-label">TPM</span>
+            <span class="chain-col-label">RPD</span>
+          </div>
+          <ul id="chain-list" class="chain-list"></ul>
+        </section>
+      </div>
+    </div>
+
+    <script src="sidepanel.js"></script>
+  </body>
+</html>
