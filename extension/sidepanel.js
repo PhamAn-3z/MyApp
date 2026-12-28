@@ -739,6 +739,14 @@ async function saveThinkingConfigCache(modelId, cfg) {
   await chrome.storage.local.set({ thinkingConfigCache });
 }
 
+// Nới mức lọc về BLOCK_ONLY_HIGH để tránh chặn nhầm câu thoại truyện tranh/anime bình thường
+const SAFETY_SETTINGS = [
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_ONLY_HIGH' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_ONLY_HIGH' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_ONLY_HIGH' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_ONLY_HIGH' },
+];
+
 async function fetchSingleModel(apiKey, modelId, parts) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const isGemma = modelId.startsWith('gemma-');
@@ -758,14 +766,19 @@ async function fetchSingleModel(apiKey, modelId, parts) {
       generationConfig.thinkingConfig = cfg;
     }
 
+    const payload = {
+      contents: [{ parts }],
+      generationConfig,
+    };
+    if (!isGemma) {
+      payload.safetySettings = SAFETY_SETTINGS;
+    }
+
     lastRes = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal,
-      body: JSON.stringify({
-        contents: [{ parts }],
-        generationConfig,
-      }),
+      body: JSON.stringify(payload),
     });
 
     if (lastRes.ok) {
@@ -807,7 +820,13 @@ async function callModelChain(parts) {
 
         await recordUsage(modelId, tokens);
 
-        const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const candidate = json?.candidates?.[0];
+        const blockReason = json?.promptFeedback?.blockReason;
+        if (blockReason || candidate?.finishReason === 'SAFETY') {
+          throw new Error('Nội dung bị bộ lọc an toàn của Google chặn.');
+        }
+
+        const rawText = candidate?.content?.parts?.[0]?.text || '';
         const parsed = parseModelJson(rawText);
         if (sawRetired) {
           syncModelChain(geminiApiKey, { force: true });
@@ -829,7 +848,12 @@ async function callModelChain(parts) {
 
       attempts.push(`${shortName} (${response.status})`);
     } catch (err) {
-      if (err?.message?.includes('API Key không hợp lệ')) throw err;
+      if (
+        err?.message?.includes('API Key không hợp lệ') ||
+        err?.message?.includes('bộ lọc an toàn')
+      ) {
+        throw err;
+      }
       const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
       attempts.push(`${shortName} (${isTimeout ? '>15s' : 'lỗi'})`);
     }
@@ -942,7 +966,7 @@ async function runTextTranslation(text) {
   setStatus('Đang dịch...');
   try {
     const prompt = [
-      `Tách thành từng câu/ý tự nhiên rồi dịch (${sourceLangEl.value}) sang ${targetLangEl.value}:`,
+      `Bạn là công cụ dịch thuật khách quan cho tài liệu, báo chí và truyện hư cấu. Hãy tách thành từng câu/ý tự nhiên rồi dịch sát nghĩa nguyên văn (${sourceLangEl.value}) sang ${targetLangEl.value}:`,
       text,
       'Trả về mảng "pairs" khớp 1-1 từng câu gốc (src) với câu dịch (dst). Chỉ điền "reading" (pinyin/romaji) nếu chỉ có 1 câu ngắn, ngược lại để "".',
       'Chỉ trả về JSON hợp lệ (không giải thích): {"pairs":[{"src":"","dst":""}],"reading":""}',
@@ -977,7 +1001,7 @@ chrome.runtime.onMessage.addListener((message) => {
       await chrome.storage.local.remove('pendingScreenshot');
 
       const prompt = [
-        `Đọc đầy đủ toàn bộ chữ trong ảnh (${sourceLangEl.value}), kể cả chữ nhỏ và nhiều bong bóng thoại, rồi dịch tự nhiên sang ${targetLangEl.value}.`,
+        `Bạn là công cụ dịch thuật khách quan cho tài liệu, báo chí và truyện hư cấu. Đọc đầy đủ toàn bộ chữ trong ảnh (${sourceLangEl.value}), kể cả chữ nhỏ và nhiều bong bóng thoại, rồi dịch sát nghĩa nguyên văn sang ${targetLangEl.value}.`,
         'Sắp theo đúng thứ tự đọc (truyện Nhật từ phải sang trái, trên xuống dưới) và tách thành mảng "pairs" khớp 1-1 từng câu hoặc từng bong bóng thoại (src: chữ gốc, dst: câu dịch).',
         'Chỉ điền "reading" (pinyin/romaji) nếu chỉ có 1 câu ngắn; nếu có từ 2 câu trở lên thì để "reading": "".',
         'Chỉ trả về JSON hợp lệ (không giải thích): {"pairs":[{"src":"","dst":""}],"reading":""}',
