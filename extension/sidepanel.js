@@ -1,5 +1,6 @@
 const translateView = document.getElementById('translate-view');
 const settingsView = document.getElementById('settings-view');
+const testView = document.getElementById('test-view');
 
 const sourceLangEl = document.getElementById('source-lang');
 const targetLangEl = document.getElementById('target-lang');
@@ -40,9 +41,16 @@ const chainListEl = document.getElementById('chain-list');
 
 const apiKeyEl = document.getElementById('api-key');
 const displayModeEl = document.getElementById('display-mode');
+const furiganaToggleEl = document.getElementById('furigana-toggle');
 const saveSettingsBtn = document.getElementById('save-settings-btn');
 const reloadExtBtn = document.getElementById('reload-ext-btn');
 const settingsStatusEl = document.getElementById('settings-status');
+
+const openTestBtn = document.getElementById('open-test-btn');
+const testBackBtn = document.getElementById('test-back-btn');
+const runTestBtn = document.getElementById('run-test-btn');
+const testSampleImg = document.getElementById('test-sample-img');
+const testRaceListEl = document.getElementById('test-race-list');
 
 // Chuỗi 5 model dự phòng với đúng hạn mức Free Tier thực tế của tài khoản
 const DEFAULT_CHAIN = [
@@ -399,12 +407,15 @@ setInterval(() => {
 }, 5000);
 
 function showView(viewName) {
-  const isSettings = viewName === 'settings';
-  translateView.classList.toggle('hidden', isSettings);
-  settingsView.classList.toggle('hidden', !isSettings);
-  if (isSettings) {
+  translateView.classList.toggle('hidden', viewName !== 'translate');
+  settingsView.classList.toggle('hidden', viewName !== 'settings');
+  testView.classList.toggle('hidden', viewName !== 'test');
+
+  if (viewName === 'settings') {
     settingsStatusEl.classList.add('hidden');
     refreshQuotaDisplay();
+  } else if (viewName === 'test') {
+    prepareTestScreen();
   } else if (!sourcePane.classList.contains('hidden')) {
     // Tính lại chiều cao ô chữ gốc sau khi màn hình Dịch đã hiển thị thật (tránh scrollHeight = 0 lúc bị display:none)
     autoResizeSource();
@@ -450,6 +461,11 @@ function updateKeyIndicator(hasKey) {
 
 openSettingsBtn.addEventListener('click', () => showView('settings'));
 backBtn.addEventListener('click', () => showView('translate'));
+openTestBtn.addEventListener('click', () => showView('test'));
+testBackBtn.addEventListener('click', () => {
+  stopTestTicker();
+  showView('settings');
+});
 reloadExtBtn.addEventListener('click', () => chrome.runtime.reload());
 syncChainBtn.addEventListener('click', async () => {
   const key = apiKeyEl.value.trim();
@@ -475,6 +491,7 @@ async function loadSettings() {
     'targetLang',
     'lastUsedModelId',
     'displayMode',
+    'showFurigana',
     'activeChain',
     'retiredModels',
   ]);
@@ -495,6 +512,7 @@ async function loadSettings() {
   if (data.displayMode && [...displayModeEl.options].some((o) => o.value === data.displayMode)) {
     displayModeEl.value = data.displayMode;
   }
+  furiganaToggleEl.checked = data.showFurigana !== false;
   if (data.lastUsedModelId && activeChain.some((m) => m.id === data.lastUsedModelId)) {
     lastUsedModelId = data.lastUsedModelId;
   } else {
@@ -554,11 +572,19 @@ displayModeEl.addEventListener('change', async () => {
   }
 });
 
+furiganaToggleEl.addEventListener('change', async () => {
+  await chrome.storage.local.set({ showFurigana: furiganaToggleEl.checked });
+  if (lastRendered) {
+    applyResultDisplay(lastRendered);
+  }
+});
+
 saveSettingsBtn.addEventListener('click', async () => {
   const key = apiKeyEl.value.trim();
   await chrome.storage.local.set({
     geminiApiKey: key,
     displayMode: displayModeEl.value,
+    showFurigana: furiganaToggleEl.checked,
   });
   updateKeyIndicator(Boolean(key));
 
@@ -642,7 +668,38 @@ originalTextEl.addEventListener('keydown', async (e) => {
   }
 });
 
+let isCapturing = false;
+const captureBtnLabel = captureBtn.querySelector('span');
+
+function setCapturingState(active) {
+  isCapturing = active;
+  captureBtn.classList.toggle('is-cancel', active);
+  if (captureBtnLabel) {
+    captureBtnLabel.textContent = active ? '✕ Hủy chụp' : 'Chụp & Dịch';
+  }
+}
+
+async function cancelActiveCapture() {
+  if (!isCapturing) return;
+  setCapturingState(false);
+  setStatus('');
+  await chrome.runtime.sendMessage({ type: 'CANCEL_CAPTURE' }).catch(() => {});
+}
+
+// Bắt phím Esc ngay cả khi tiêu điểm bàn phím vẫn đang nằm bên Side Panel
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && isCapturing) {
+    e.preventDefault();
+    cancelActiveCapture();
+  }
+});
+
 captureBtn.addEventListener('click', async () => {
+  if (isCapturing) {
+    await cancelActiveCapture();
+    return;
+  }
+
   const { geminiApiKey } = await chrome.storage.local.get('geminiApiKey');
   if (!geminiApiKey) {
     showView('settings');
@@ -656,7 +713,9 @@ captureBtn.addEventListener('click', async () => {
 
   try {
     const res = await chrome.runtime.sendMessage({ type: 'START_CAPTURE' });
-    if (!res?.ok) {
+    if (res?.ok) {
+      setCapturingState(true);
+    } else {
       setStatus(res?.error || 'Không chụp được trang này.', true);
     }
   } catch (err) {
@@ -866,14 +925,54 @@ async function callModelChain(parts) {
   throw new Error(`Tất cả model đều bận: ${attempts.join(' · ')}`);
 }
 
+// Biến cú pháp ngắn "続編[ぞくへん]制作[せいさく]" thành thẻ <ruby><rt> an toàn (không dùng innerHTML)
+function renderFuriganaInto(container, furiText, fallbackSrc) {
+  container.textContent = '';
+  const source = furiText || fallbackSrc || '';
+  if (!furiText) {
+    container.textContent = source;
+    return;
+  }
+
+  const pattern = /([\u4E00-\u9FFF々ヶ]+)\[([^\]]+)\]/g;
+  let lastIndex = 0;
+  let match;
+
+  while ((match = pattern.exec(furiText)) !== null) {
+    if (match.index > lastIndex) {
+      container.appendChild(document.createTextNode(furiText.slice(lastIndex, match.index)));
+    }
+    const ruby = document.createElement('ruby');
+    ruby.appendChild(document.createTextNode(match[1]));
+    const rt = document.createElement('rt');
+    rt.textContent = match[2];
+    ruby.appendChild(rt);
+    container.appendChild(ruby);
+    lastIndex = pattern.lastIndex;
+  }
+
+  if (lastIndex < furiText.length) {
+    container.appendChild(document.createTextNode(furiText.slice(lastIndex)));
+  }
+}
+
+function stripFuriBrackets(text) {
+  return String(text || '').replace(/([\u4E00-\u9FFF々ヶ]+)\[[^\]]+\]/g, '$1');
+}
+
 function normalizeResult(raw, fallbackOriginal = '') {
   const pairs = Array.isArray(raw.pairs)
     ? raw.pairs
-        .filter((p) => p && (p.src || p.dst))
-        .map((p) => ({
-          src: String(p.src || '').trim(),
-          dst: String(p.dst || '').trim(),
-        }))
+        .filter((p) => p && (p.src || p.furi || p.dst))
+        .map((p) => {
+          const furi = String(p.furi || '').trim();
+          const src = String(p.src || stripFuriBrackets(furi)).trim();
+          return {
+            src,
+            furi,
+            dst: String(p.dst || '').trim(),
+          };
+        })
     : [];
 
   if (pairs.length > 0) {
@@ -887,8 +986,9 @@ function normalizeResult(raw, fallbackOriginal = '') {
 
   const original = (raw.original || fallbackOriginal || '').trim();
   const translation = (raw.translation || '').trim();
+  const furi = raw.furi ? String(raw.furi).trim() : '';
   return {
-    pairs: original || translation ? [{ src: original, dst: translation }] : [],
+    pairs: original || translation ? [{ src: original, furi, dst: translation }] : [],
     original,
     translation,
     reading: raw.reading ? String(raw.reading).trim() : '',
@@ -897,6 +997,7 @@ function normalizeResult(raw, fallbackOriginal = '') {
 
 function applyResultDisplay(entry) {
   const mode = displayModeEl.value;
+  const showFuri = furiganaToggleEl.checked;
   const useBilingual =
     entry.pairs.length > 0 &&
     (mode === 'bilingual' || (mode === 'auto' && entry.pairs.length >= 2));
@@ -914,10 +1015,14 @@ function applyResultDisplay(entry) {
       const row = document.createElement('div');
       row.className = 'bilingual-pair';
 
-      if (pair.src) {
+      if (pair.src || pair.furi) {
         const srcEl = document.createElement('p');
         srcEl.className = 'pair-src';
-        srcEl.textContent = pair.src;
+        if (showFuri && pair.furi) {
+          renderFuriganaInto(srcEl, pair.furi, pair.src);
+        } else {
+          srcEl.textContent = pair.src;
+        }
         row.appendChild(srcEl);
       }
 
@@ -941,7 +1046,11 @@ function applyResultDisplay(entry) {
     translatedTextEl.textContent = entry.translation;
     translatedTextEl.classList.remove('hidden');
 
-    if (entry.reading) {
+    const singleFuri = entry.pairs.length === 1 ? entry.pairs[0].furi : '';
+    if (showFuri && singleFuri) {
+      renderFuriganaInto(readingBlock, singleFuri, entry.pairs[0].src);
+      readingBlock.classList.remove('hidden');
+    } else if (entry.reading) {
       readingBlock.textContent = entry.reading;
       readingBlock.classList.remove('hidden');
     } else {
@@ -961,15 +1070,29 @@ function renderResult(raw, elapsedSec, fallbackOriginal = '') {
   applyResultDisplay(lastRendered);
 }
 
+function buildFuriganaInstruction() {
+  if (!furiganaToggleEl.checked) {
+    return {
+      rule: 'Chỉ điền "reading" (pinyin/romaji) nếu chỉ có 1 câu ngắn; nếu >= 2 câu để "".',
+      schema: '{"pairs":[{"src":"","dst":""}],"reading":""}',
+    };
+  }
+  return {
+    rule: 'Nếu câu gốc là tiếng Nhật có chữ Hán (Kanji), điền thêm "furi" gắn Hiragana ngay sau từng cụm Kanji theo mẫu "続編[ぞくへん]制作[せいさく]" (giữ nguyên Kana/số); nếu không có Kanji để "furi": "". Chỉ điền "reading" (pinyin/romaji) nếu chỉ có 1 câu ngắn không dùng furi.',
+    schema: '{"pairs":[{"src":"","furi":"","dst":""}],"reading":""}',
+  };
+}
+
 async function runTextTranslation(text) {
   const startTime = performance.now();
   setStatus('Đang dịch...');
   try {
+    const furiSpec = buildFuriganaInstruction();
     const prompt = [
       `Bạn là công cụ dịch thuật khách quan cho tài liệu, báo chí và truyện hư cấu. Hãy tách thành từng câu/ý tự nhiên rồi dịch sát nghĩa nguyên văn (${sourceLangEl.value}) sang ${targetLangEl.value}:`,
       text,
-      'Trả về mảng "pairs" khớp 1-1 từng câu gốc (src) với câu dịch (dst). Chỉ điền "reading" (pinyin/romaji) nếu chỉ có 1 câu ngắn, ngược lại để "".',
-      'Chỉ trả về JSON hợp lệ (không giải thích): {"pairs":[{"src":"","dst":""}],"reading":""}',
+      `Trả về mảng "pairs" khớp 1-1 từng câu gốc (src) với câu dịch (dst). ${furiSpec.rule}`,
+      `Chỉ trả về JSON hợp lệ (không giải thích): ${furiSpec.schema}`,
     ].join('\n');
 
     const result = await callModelChain([{ text: prompt }]);
@@ -982,7 +1105,16 @@ async function runTextTranslation(text) {
 }
 
 chrome.runtime.onMessage.addListener((message) => {
+  if (message.type === 'CAPTURE_CANCELLED') {
+    setCapturingState(false);
+    setStatus('');
+    chrome.storage.local.remove(['pendingScreenshot', 'activeCaptureTabId']).catch(() => {});
+    return false;
+  }
+
   if (message.type !== 'REGION_SELECTED') return false;
+
+  setCapturingState(false);
 
   (async () => {
     const startTime = performance.now();
@@ -1000,11 +1132,12 @@ chrome.runtime.onMessage.addListener((message) => {
 
       await chrome.storage.local.remove('pendingScreenshot');
 
+      const furiSpec = buildFuriganaInstruction();
       const prompt = [
         `Bạn là công cụ dịch thuật khách quan cho tài liệu, báo chí và truyện hư cấu. Đọc đầy đủ toàn bộ chữ trong ảnh (${sourceLangEl.value}), kể cả chữ nhỏ và nhiều bong bóng thoại, rồi dịch sát nghĩa nguyên văn sang ${targetLangEl.value}.`,
         'Sắp theo đúng thứ tự đọc (truyện Nhật từ phải sang trái, trên xuống dưới) và tách thành mảng "pairs" khớp 1-1 từng câu hoặc từng bong bóng thoại (src: chữ gốc, dst: câu dịch).',
-        'Chỉ điền "reading" (pinyin/romaji) nếu chỉ có 1 câu ngắn; nếu có từ 2 câu trở lên thì để "reading": "".',
-        'Chỉ trả về JSON hợp lệ (không giải thích): {"pairs":[{"src":"","dst":""}],"reading":""}',
+        furiSpec.rule,
+        `Chỉ trả về JSON hợp lệ (không giải thích): ${furiSpec.schema}`,
       ].join('\n');
 
       const result = await callModelChain([
@@ -1021,4 +1154,266 @@ chrome.runtime.onMessage.addListener((message) => {
   })();
 
   return false;
+});
+
+// --- Màn hình 3: Test trực tiếp & so sánh sống động các model ---
+let testTickerId = null;
+let cachedTestSampleUrl = '';
+
+function stopTestTicker() {
+  if (testTickerId) {
+    clearInterval(testTickerId);
+    testTickerId = null;
+  }
+}
+
+// Dựng ảnh mẫu gồm 1 câu tiếng Nhật (Kanji + Kana) và 1 câu tiếng Trung để so chất lượng đọc & dịch
+function getTestSampleDataUrl() {
+  if (cachedTestSampleUrl) return cachedTestSampleUrl;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 148;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Khung viền nhẹ chia 2 câu rõ ràng
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillRect(14, 14, canvas.width - 28, 54);
+  ctx.fillRect(14, 80, canvas.width - 28, 54);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = '600 24px "Yu Gothic", "Meiryo", system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('夢を追いかけることを諦めないで。', 28, 41);
+
+  ctx.font = '600 24px "Microsoft YaHei", system-ui, sans-serif';
+  ctx.fillText('保持好奇心，每天进步一点点。', 28, 107);
+
+  cachedTestSampleUrl = canvas.toDataURL('image/jpeg', 0.9);
+  return cachedTestSampleUrl;
+}
+
+function createRaceCard(model) {
+  const card = document.createElement('article');
+  card.className = 'card race-card';
+
+  const head = document.createElement('div');
+  head.className = 'race-head';
+
+  const left = document.createElement('div');
+  left.className = 'race-left';
+
+  const rankEl = document.createElement('span');
+  rankEl.className = 'race-rank hidden';
+
+  const spinnerEl = document.createElement('span');
+  spinnerEl.className = 'race-spinner hidden';
+
+  const nameEl = document.createElement('span');
+  nameEl.className = 'race-name';
+  nameEl.textContent = model.shortName;
+  nameEl.title = model.id;
+
+  left.append(rankEl, spinnerEl, nameEl);
+
+  const badges = document.createElement('div');
+  badges.className = 'race-badges';
+
+  const tokEl = document.createElement('span');
+  tokEl.className = 'race-tok hidden';
+
+  const timeEl = document.createElement('span');
+  timeEl.className = 'race-time';
+  timeEl.textContent = 'Sẵn sàng';
+
+  badges.append(tokEl, timeEl);
+  head.append(left, badges);
+
+  const barTrack = document.createElement('div');
+  barTrack.className = 'race-bar-track';
+  const barFill = document.createElement('div');
+  barFill.className = 'race-bar-fill';
+  barTrack.appendChild(barFill);
+
+  const outputEl = document.createElement('div');
+  outputEl.className = 'race-output hidden';
+
+  card.append(head, barTrack, outputEl);
+
+  return { card, rankEl, spinnerEl, tokEl, timeEl, barFill, outputEl };
+}
+
+function prepareTestScreen() {
+  testSampleImg.src = getTestSampleDataUrl();
+  if (testRaceListEl.children.length === 0) {
+    for (const model of activeChain) {
+      const ui = createRaceCard(model);
+      testRaceListEl.appendChild(ui.card);
+    }
+  }
+}
+
+runTestBtn.addEventListener('click', async () => {
+  const apiKey = apiKeyEl.value.trim();
+  if (!apiKey) {
+    showView('settings');
+    apiKeyEl.focus();
+    setSettingsStatus('Nhập API Key trước.');
+    return;
+  }
+
+  stopTestTicker();
+  runTestBtn.disabled = true;
+  runTestBtn.textContent = 'Đang chạy...';
+
+  const sampleUrl = getTestSampleDataUrl();
+  testSampleImg.src = sampleUrl;
+  const sampleBase64 = sampleUrl.split(',')[1];
+
+  const prompt = [
+    `Bạn là công cụ dịch thuật khách quan. Đọc toàn bộ 2 câu trong ảnh (tiếng Nhật và tiếng Trung) rồi dịch tự nhiên sang ${targetLangEl.value}.`,
+    'Tách thành mảng "pairs" khớp 1-1 từng câu (src: chữ gốc, dst: câu dịch).',
+    'Chỉ trả về JSON hợp lệ (không giải thích): {"pairs":[{"src":"","dst":""}]}',
+  ].join('\n');
+
+  const parts = [
+    { text: prompt },
+    { inline_data: { mime_type: 'image/jpeg', data: sampleBase64 } },
+  ];
+
+  // Dựng thẻ mới cho từng model và bắt đầu cuộc đua trực tiếp
+  testRaceListEl.textContent = '';
+  const startAll = performance.now();
+  let finishRank = 0;
+
+  const entries = activeChain.map((model) => {
+    const ui = createRaceCard(model);
+    ui.spinnerEl.classList.remove('hidden');
+    ui.timeEl.textContent = '0.0s';
+    testRaceListEl.appendChild(ui.card);
+    return { model, ui, done: false, ok: false, ms: Infinity };
+  });
+
+  // Đồng hồ đếm từng 0.1s sống động cho các model đang chạy
+  testTickerId = setInterval(() => {
+    const elapsed = performance.now() - startAll;
+    const pct = Math.min(96, (elapsed / MODEL_TIMEOUT_MS) * 100);
+    for (const item of entries) {
+      if (item.done) continue;
+      item.ui.timeEl.textContent = `${(elapsed / 1000).toFixed(1)}s`;
+      item.ui.barFill.style.width = `${pct}%`;
+    }
+  }, 100);
+
+  await Promise.all(
+    entries.map(async (item) => {
+      const started = performance.now();
+      try {
+        const res = await fetchSingleModel(apiKey, item.model.id, parts);
+        const ms = performance.now() - started;
+
+        if (!res.ok) {
+          await recordUsage(item.model.id, 0);
+          if (res.status === 404) await markModelRetired(item.model.id);
+          throw new Error(`Lỗi ${res.status}`);
+        }
+
+        const json = await res.json();
+        const usage = json?.usageMetadata || {};
+        const tokens =
+          usage.totalTokenCount ||
+          (usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0);
+        await recordUsage(item.model.id, tokens);
+
+        const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const normalized = normalizeResult(parseModelJson(rawText));
+
+        finishRank += 1;
+        item.done = true;
+        item.ok = true;
+        item.ms = ms;
+
+        item.ui.spinnerEl.classList.add('hidden');
+        item.ui.rankEl.textContent = `#${finishRank}`;
+        item.ui.rankEl.classList.remove('hidden');
+        if (finishRank === 1) {
+          item.ui.rankEl.classList.add('is-first');
+          item.ui.card.classList.add('is-winner');
+        }
+
+        item.ui.timeEl.textContent = `${(ms / 1000).toFixed(2)}s`;
+        item.ui.timeEl.classList.add('is-ok');
+
+        if (tokens > 0) {
+          item.ui.tokEl.textContent = `${tokens} tok`;
+          item.ui.tokEl.classList.remove('hidden');
+        }
+
+        item.ui.outputEl.textContent = '';
+        for (const pair of normalized.pairs) {
+          if (pair.src) {
+            const pSrc = document.createElement('p');
+            pSrc.className = 'race-line-src';
+            pSrc.textContent = pair.src;
+            item.ui.outputEl.appendChild(pSrc);
+          }
+          if (pair.dst) {
+            const pDst = document.createElement('p');
+            pDst.className = 'race-line-dst';
+            pDst.textContent = pair.dst;
+            item.ui.outputEl.appendChild(pDst);
+          }
+        }
+        item.ui.outputEl.classList.remove('hidden');
+      } catch (err) {
+        const ms = performance.now() - started;
+        const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+        item.done = true;
+        item.ok = false;
+        item.ms = Infinity;
+
+        item.ui.spinnerEl.classList.add('hidden');
+        item.ui.card.classList.add('is-fail');
+        item.ui.timeEl.textContent = isTimeout ? '> 15s' : err?.message || 'Lỗi';
+        item.ui.timeEl.classList.add('is-fail');
+        item.ui.barFill.style.width = '100%';
+
+        const pErr = document.createElement('p');
+        pErr.className = 'race-err-msg';
+        pErr.textContent = isTimeout
+          ? `Quá thời gian 15s (${(ms / 1000).toFixed(1)}s)`
+          : err?.message || 'Không phản hồi';
+        item.ui.outputEl.textContent = '';
+        item.ui.outputEl.appendChild(pErr);
+        item.ui.outputEl.classList.remove('hidden');
+      }
+    })
+  );
+
+  stopTestTicker();
+
+  // Xếp lại thứ tự từ nhanh nhất -> chậm nhất -> lỗi và căn tỷ lệ thanh tốc độ trực quan
+  const okEntries = entries.filter((e) => e.ok);
+  const maxOkMs = okEntries.length > 0 ? Math.max(...okEntries.map((e) => e.ms)) : MODEL_TIMEOUT_MS;
+
+  entries.sort((a, b) => {
+    if (a.ok && b.ok) return a.ms - b.ms;
+    if (a.ok) return -1;
+    if (b.ok) return 1;
+    return 0;
+  });
+
+  for (const item of entries) {
+    if (item.ok) {
+      const ratio = Math.max(12, Math.round((item.ms / maxOkMs) * 100));
+      item.ui.barFill.style.width = `${ratio}%`;
+    }
+    testRaceListEl.appendChild(item.ui.card);
+  }
+
+  runTestBtn.disabled = false;
+  runTestBtn.textContent = '⚡ Chạy lại';
 });

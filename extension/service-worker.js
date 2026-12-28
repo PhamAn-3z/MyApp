@@ -36,9 +36,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           files: ['content.js'],
         });
 
+        await chrome.storage.local.set({ activeCaptureTabId: tab.id });
         sendResponse({ ok: true });
       } catch (err) {
         sendResponse({ ok: false, error: err?.message || 'Lỗi khi bắt đầu chụp màn hình.' });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CANCEL_CAPTURE') {
+    (async () => {
+      try {
+        const { activeCaptureTabId } = await chrome.storage.local.get('activeCaptureTabId');
+        const targetTabId =
+          activeCaptureTabId || (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id;
+        if (targetTabId) {
+          await chrome.tabs.sendMessage(targetTabId, { type: 'CLOSE_CAPTURE_OVERLAY' }).catch(() => {});
+        }
+        await chrome.storage.local.remove(['pendingScreenshot', 'activeCaptureTabId']);
+      } finally {
+        sendResponse({ ok: true });
       }
     })();
     return true;

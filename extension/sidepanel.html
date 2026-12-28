@@ -204,6 +204,11 @@
             </select>
           </div>
 
+          <label class="toggle-row" for="furigana-toggle">
+            <span>Furigana (Hiragana trên Kanji)</span>
+            <input id="furigana-toggle" type="checkbox" checked />
+          </label>
+
           <button id="save-settings-btn" type="button" class="btn-primary">Lưu</button>
           <button id="reload-ext-btn" type="button" class="btn-secondary">
             ↻ Tải lại extension
@@ -236,6 +241,42 @@
           </div>
           <ul id="chain-list" class="chain-list"></ul>
         </section>
+
+        <button id="open-test-btn" type="button" class="card nav-row-btn">
+          <span>⚡ Test so sánh model</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
+
+      <!-- Màn hình 3: Test trực tiếp & so sánh sống động các model -->
+      <div id="test-view" class="view hidden" aria-label="Test model">
+        <header class="topbar">
+          <div class="brand">
+            <button
+              id="test-back-btn"
+              type="button"
+              class="icon-btn surface-btn"
+              aria-label="Quay lại Cài đặt"
+              title="Quay lại Cài đặt"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 12H5" />
+                <path d="M12 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <h1 class="title">Test model</h1>
+          </div>
+
+          <button id="run-test-btn" type="button" class="run-test-btn">
+            ⚡ Chạy test
+          </button>
+        </header>
+
+        <section class="card test-sample-card" aria-label="Ảnh mẫu test">
+          <img id="test-sample-img" class="test-sample-img" alt="Ảnh mẫu tiếng Nhật và tiếng Trung" />
+        </section>
+
+        <div id="test-race-list" class="test-race-list" aria-live="polite"></div>
       </div>
     </div>
 
