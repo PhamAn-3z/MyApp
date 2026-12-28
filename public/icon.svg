@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0b4f6c" />
-      <stop offset="55%" stop-color="#0f766e" />
-      <stop offset="100%" stop-color="#14b8a6" />
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="55%" stop-color="#bae6fd" />
+      <stop offset="100%" stop-color="#fef3c7" />
     </linearGradient>
     <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0d6e6e" />
-      <stop offset="100%" stop-color="#083344" />
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#0369a1" />
     </linearGradient>
     <clipPath id="rounded">
       <rect width="128" height="128" rx="28" />
@@ -15,28 +15,32 @@
   </defs>
 
   <g clip-path="url(#rounded)">
-    <!-- Nền trời biển dịu -->
+    <!-- Bầu trời sáng trong -->
     <rect width="128" height="128" fill="url(#sky)" />
 
-    <!-- Vầng nắng ấm dịu sau ngọn hải đăng -->
-    <circle cx="80" cy="48" r="18" fill="#fef3c7" fill-opacity="0.22" />
-    <circle cx="80" cy="48" r="11" fill="#fde68a" fill-opacity="0.88" />
+    <!-- Cầu vồng tươi sáng vắt qua bầu trời -->
+    <circle cx="64" cy="86" r="56" stroke="#fb7185" stroke-width="5.5" stroke-opacity="0.88" />
+    <circle cx="64" cy="86" r="50.5" stroke="#fbbf24" stroke-width="5.5" stroke-opacity="0.9" />
+    <circle cx="64" cy="86" r="45" stroke="#34d399" stroke-width="5.5" stroke-opacity="0.85" />
+    <circle cx="64" cy="86" r="39.5" stroke="#60a5fa" stroke-width="5.5" stroke-opacity="0.85" />
+    <circle cx="64" cy="86" r="34" stroke="#c084fc" stroke-width="5.5" stroke-opacity="0.82" />
 
-    <!-- Ánh đèn hải đăng tỏa nhẹ -->
-    <path d="M56 42L24 30v24l32-12z" fill="#fef9c3" fill-opacity="0.22" />
+    <!-- Mặt trời vàng ấm -->
+    <circle cx="96" cy="40" r="10" fill="#fef08a" />
 
-    <!-- Ngọn hải đăng tối giản -->
-    <path d="M53 78L57 44h10l4 34H53z" fill="#ffffff" />
-    <rect x="55.5" y="54" width="13" height="6" fill="#0f766e" />
-    <rect x="56" y="40" width="12" height="5" rx="1.5" fill="#fde68a" />
-    <path d="M55 40l7-7 7 7H55z" fill="#083344" />
+    <!-- Ngọn hải đăng trắng sáng -->
+    <path d="M53 80L57 44h10l4 36H53z" fill="#ffffff" />
+    <rect x="55.5" y="54" width="13" height="6" fill="#fb7185" />
+    <rect x="54.2" y="66" width="15.6" height="5" fill="#38bdf8" />
+    <rect x="56" y="40" width="12" height="5" rx="1.5" fill="#fde047" />
+    <path d="M54 40l8-8 8 8H54z" fill="#f43f5e" />
 
-    <!-- Mỏm đảo xanh nhỏ -->
-    <path d="M18 82c10-9 28-11 44-9 18 2 34 4 48 9v10H18V82z" fill="#0f5132" fill-opacity="0.55" />
+    <!-- Mỏm đảo xanh tươi -->
+    <path d="M16 84c12-10 30-12 48-9 18 3 34 4 48 9v10H16V84z" fill="#22c55e" />
 
-    <!-- Sóng biển nhiều lớp -->
+    <!-- Sóng biển xanh trong -->
     <path d="M0 84c18-6 34-6 52 0s34 6 52 0 18-4 24-2v46H0V84z" fill="url(#sea)" />
-    <path d="M14 96c14-4 28-4 42 0s28 4 42 0 12-3 16-2" stroke="#99f6e4" stroke-width="3.5" stroke-linecap="round" stroke-opacity="0.7" />
-    <path d="M26 108c12-3 24-3 36 0s24 3 36 0" stroke="#ccfbf1" stroke-width="3" stroke-linecap="round" stroke-opacity="0.45" />
+    <path d="M14 97c14-4 28-4 42 0s28 4 42 0 12-3 16-2" stroke="#e0f2fe" stroke-width="3.5" stroke-linecap="round" stroke-opacity="0.85" />
+    <path d="M26 110c12-3 24-3 36 0s24 3 36 0" stroke="#bae6fd" stroke-width="3" stroke-linecap="round" stroke-opacity="0.65" />
   </g>
 </svg>
