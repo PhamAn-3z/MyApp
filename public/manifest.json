@@ -1,7 +1,7 @@
 {
-  "name": "MyApp — Dòng tiền & Chi tiêu",
-  "short_name": "MyApp",
-  "description": "Ứng dụng cá nhân quản lý dòng tiền và chi tiêu hàng ngày.",
+  "name": "Za Warudo — Mindmap & Chi tiêu",
+  "short_name": "Za Warudo",
+  "description": "Không gian học tập (Mindmap) và quản lý chi tiêu cá nhân.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f4f6f5",

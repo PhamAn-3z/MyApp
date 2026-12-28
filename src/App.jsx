@@ -10,7 +10,7 @@ export default function App() {
     <div className="app-shell">
       <header className="app-header">
         <div>
-          <h1 className="app-title">MyApp</h1>
+          <h1 className="app-title">Za Warudo</h1>
           <p className="app-subtitle">Không gian học tập &amp; quản lý cá nhân</p>
         </div>
 
