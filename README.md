@@ -1,4 +1,4 @@
-# Za Warudo (MyApp)
+# Aoi Minato (MyApp)
 
 Ứng dụng cá nhân (PWA) giúp gom mọi tác vụ cần làm vào 1 nơi, cá nhân hóa cao — đồng thời là dự án thực hành để học sâu lập trình và cách dùng AI hiệu quả.
 
