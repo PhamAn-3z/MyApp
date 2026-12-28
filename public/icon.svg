@@ -1,7 +1,42 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="28" fill="#0f766e" />
-  <rect x="24" y="34" width="80" height="60" rx="12" fill="#ffffff" />
-  <path d="M24 52h80" stroke="#0f766e" stroke-width="6" />
-  <rect x="68" y="64" width="24" height="14" rx="5" fill="#0f766e" />
-  <circle cx="80" cy="71" r="3" fill="#ffffff" />
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b4f6c" />
+      <stop offset="55%" stop-color="#0f766e" />
+      <stop offset="100%" stop-color="#14b8a6" />
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d6e6e" />
+      <stop offset="100%" stop-color="#083344" />
+    </linearGradient>
+    <clipPath id="rounded">
+      <rect width="128" height="128" rx="28" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#rounded)">
+    <!-- Nền trời biển dịu -->
+    <rect width="128" height="128" fill="url(#sky)" />
+
+    <!-- Vầng nắng ấm dịu sau ngọn hải đăng -->
+    <circle cx="80" cy="48" r="18" fill="#fef3c7" fill-opacity="0.22" />
+    <circle cx="80" cy="48" r="11" fill="#fde68a" fill-opacity="0.88" />
+
+    <!-- Ánh đèn hải đăng tỏa nhẹ -->
+    <path d="M56 42L24 30v24l32-12z" fill="#fef9c3" fill-opacity="0.22" />
+
+    <!-- Ngọn hải đăng tối giản -->
+    <path d="M53 78L57 44h10l4 34H53z" fill="#ffffff" />
+    <rect x="55.5" y="54" width="13" height="6" fill="#0f766e" />
+    <rect x="56" y="40" width="12" height="5" rx="1.5" fill="#fde68a" />
+    <path d="M55 40l7-7 7 7H55z" fill="#083344" />
+
+    <!-- Mỏm đảo xanh nhỏ -->
+    <path d="M18 82c10-9 28-11 44-9 18 2 34 4 48 9v10H18V82z" fill="#0f5132" fill-opacity="0.55" />
+
+    <!-- Sóng biển nhiều lớp -->
+    <path d="M0 84c18-6 34-6 52 0s34 6 52 0 18-4 24-2v46H0V84z" fill="url(#sea)" />
+    <path d="M14 96c14-4 28-4 42 0s28 4 42 0 12-3 16-2" stroke="#99f6e4" stroke-width="3.5" stroke-linecap="round" stroke-opacity="0.7" />
+    <path d="M26 108c12-3 24-3 36 0s24 3 36 0" stroke="#ccfbf1" stroke-width="3" stroke-linecap="round" stroke-opacity="0.45" />
+  </g>
 </svg>
