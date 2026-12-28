@@ -739,12 +739,12 @@ async function saveThinkingConfigCache(modelId, cfg) {
   await chrome.storage.local.set({ thinkingConfigCache });
 }
 
-// Nới mức lọc về BLOCK_ONLY_HIGH để tránh chặn nhầm câu thoại truyện tranh/anime bình thường
+// Tắt bộ lọc cấu hình tầng ngoài (BLOCK_NONE) để dịch trung thực truyện hư cấu/báo chí, tránh chặn nhầm
 const SAFETY_SETTINGS = [
-  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_ONLY_HIGH' },
-  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_ONLY_HIGH' },
-  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_ONLY_HIGH' },
-  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_ONLY_HIGH' },
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' },
 ];
 
 async function fetchSingleModel(apiKey, modelId, parts) {
