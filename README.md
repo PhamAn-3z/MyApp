@@ -5,8 +5,9 @@
 ## Mục tiêu & Phạm vi
 
 ### Sẽ làm (Phiên bản đầu - MVP)
-- [x] Quản lý dòng tiền & chi tiêu: ghi thu/chi, tổng hợp theo tháng, thống kê theo danh mục, lịch sử giao dịch.
-- [ ] Lưu tạm cục bộ bằng `localStorage` (bước sau sẽ gắn **Supabase** miễn phí để đồng bộ iPhone ↔ Windows).
+- [x] **Mindmap học tập (màn hình mặc định):** tạo/xóa nhiều sơ đồ theo chủ đề, thêm/xóa nhánh con, thu gọn/mở rộng, ghi chú cho từng nút.
+- [x] **Dòng tiền & chi tiêu (tab phụ):** ghi thu/chi, tổng hợp theo tháng, thống kê theo danh mục, lịch sử giao dịch.
+- [ ] Lưu tạm cục bộ bằng `localStorage` (bước sau sẽ gắn **Supabase / Cloudflare D1** miễn phí để đồng bộ iPhone ↔ Windows).
 
 ### Chưa làm (Để sau)
 - Việc cần làm (To-do) tích hợp chung.
