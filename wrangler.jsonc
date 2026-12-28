@@ -1,6 +1,6 @@
 {
   // Cấu hình để Cloudflare Workers phục vụ các file web tĩnh sau khi Vite build vào thư mục dist
-  "name": "myapp",
+  "name": "aoi-minato",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist"
