@@ -3,9 +3,19 @@ import MindmapView from './components/MindmapView.jsx';
 import ExpenseView from './components/ExpenseView.jsx';
 import HarborLogo from './components/HarborLogo.jsx';
 
+function getInitialRouteState() {
+  if (typeof window === 'undefined') {
+    return { tab: 'mindmap', focusQuick: false };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get('tab') === 'expense' ? 'expense' : 'mindmap';
+  const focusQuick = params.get('quick') === '1';
+  return { tab, focusQuick };
+}
+
 export default function App() {
-  // Mặc định mở tab Mindmap trước để phục vụ học tập
-  const [activeTab, setActiveTab] = useState('mindmap');
+  const initial = getInitialRouteState();
+  const [activeTab, setActiveTab] = useState(initial.tab);
 
   return (
     <div className="app-shell">
@@ -38,7 +48,13 @@ export default function App() {
         </nav>
       </header>
 
-      <main>{activeTab === 'mindmap' ? <MindmapView /> : <ExpenseView />}</main>
+      <main>
+        {activeTab === 'mindmap' ? (
+          <MindmapView />
+        ) : (
+          <ExpenseView autoFocusQuick={initial.focusQuick} />
+        )}
+      </main>
     </div>
   );
 }

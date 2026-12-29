@@ -20,10 +20,11 @@ export default function SyncDialog({
 
   const [draftPin, setDraftPin] = useState(pin || '');
   const [health, setHealth] = useState(null);
-  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedKey, setCopiedKey] = useState('');
 
-  const quickEndpoint =
-    typeof window !== 'undefined' ? `${window.location.origin}/api/quick` : '/api/quick';
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const quickPlainEndpoint = `${origin}/api/quick?plain=1`;
+  const quickWebUrl = `${origin}/?tab=expense&quick=1`;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -31,7 +32,7 @@ export default function SyncDialog({
 
     if (open) {
       setDraftPin(pin || '');
-      setCopiedUrl(false);
+      setCopiedKey('');
       if (!dialog.open) dialog.showModal();
       fetchHealth()
         .then((res) => setHealth(res))
@@ -83,11 +84,11 @@ export default function SyncDialog({
     onConnect(clean);
   }
 
-  async function handleCopyUrl() {
+  async function handleCopyText(key, value) {
     try {
-      await navigator.clipboard.writeText(quickEndpoint);
-      setCopiedUrl(true);
-      window.setTimeout(() => setCopiedUrl(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(''), 1800);
     } catch {
       // Bỏ qua nếu trình duyệt chặn clipboard
     }
@@ -199,25 +200,34 @@ export default function SyncDialog({
       )}
 
       <details className="shortcut-details">
-        <summary>Cài Apple Shortcuts (iPhone)</summary>
+        <summary>Cài phím tắt trên iPhone</summary>
         <div className="shortcut-body">
           <div className="copy-row">
-            <code className="copy-url">{quickEndpoint}</code>
-            <button type="button" className="btn-copy-sm" onClick={handleCopyUrl}>
-              {copiedUrl ? 'Đã chép' : 'Chép'}
+            <code className="copy-url">{quickWebUrl}</code>
+            <button
+              type="button"
+              className="btn-copy-sm"
+              onClick={() => handleCopyText('web', quickWebUrl)}
+            >
+              {copiedKey === 'web' ? 'Đã chép' : 'Mở nhanh'}
+            </button>
+          </div>
+          <div className="copy-row">
+            <code className="copy-url">{quickPlainEndpoint}</code>
+            <button
+              type="button"
+              className="btn-copy-sm"
+              onClick={() => handleCopyText('api', quickPlainEndpoint)}
+            >
+              {copiedKey === 'api' ? 'Đã chép' : 'Ghi ngầm'}
             </button>
           </div>
           <ol className="shortcut-steps">
             <li>
-              <strong>Hỏi đầu vào</strong> (Văn bản) hoặc <strong>Đọc chính tả</strong>
+              <strong>Cách 1 (1 khối):</strong> <em>Mở URL</em> → dán link <strong>Mở nhanh</strong>
             </li>
             <li>
-              <strong>Lấy nội dung của URL</strong> → <code>POST</code> · Header{' '}
-              <code>X-App-Pin</code> · Nội dung: Văn bản vừa nhập
-            </li>
-            <li>
-              <strong>Lấy giá trị cho</strong> <code>message</code> →{' '}
-              <strong>Hiển thị thông báo</strong>
+              <strong>Cách 2 (3 khối ghi ngầm):</strong> <em>Hỏi đầu vào</em> → <em>Lấy nội dung của URL</em> (<code>POST</code>, Header <code>X-App-Pin</code>, Tệp: Đầu vào) → <em>Hiển thị thông báo</em>
             </li>
           </ol>
         </div>

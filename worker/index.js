@@ -57,6 +57,18 @@ function jsonResponse(data, status = 200) {
   });
 }
 
+function quickReply(data, status, wantPlain) {
+  if (!wantPlain) return jsonResponse(data, status);
+  const text = data.ok ? data.message : `Lỗi: ${data.error}`;
+  return new Response(text, {
+    status: data.ok ? 200 : status === 401 ? 401 : 200,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
 // Tự động khởi tạo bảng D1 ngay lần gọi đầu tiên (không cần chạy migration thủ công)
 async function ensureSchema(db) {
   if (schemaInitialized) return;
@@ -268,6 +280,13 @@ async function parseQuickBody(request) {
     return await request.json();
   }
 
+  if (contentType.includes('multipart/form-data')) {
+    const form = await request.formData();
+    const text = String(form.get('text') || form.get('q') || '').trim();
+    const today = form.get('today') ? String(form.get('today')) : undefined;
+    return { text, today };
+  }
+
   if (contentType.includes('application/x-www-form-urlencoded')) {
     const raw = await request.text();
     const params = new URLSearchParams(raw);
@@ -277,7 +296,7 @@ async function parseQuickBody(request) {
     };
   }
 
-  // Hỗ trợ gửi thẳng text thuần từ Apple Shortcuts (rất dễ cài)
+  // Hỗ trợ gửi thẳng text thuần từ Apple Shortcuts (chọn Request Body = File)
   const rawText = await request.text();
   try {
     const maybeJson = JSON.parse(rawText);
@@ -291,6 +310,7 @@ async function parseQuickBody(request) {
 async function handleApiRequest(request, env, url) {
   const method = request.method.toUpperCase();
   const path = url.pathname;
+  const wantPlain = path === '/api/quick' && url.searchParams.get('plain') === '1';
 
   // Endpoint kiểm tra cấu hình server (không trả dữ liệu riêng tư)
   if (path === '/api/health' && method === 'GET') {
@@ -304,23 +324,25 @@ async function handleApiRequest(request, env, url) {
 
   // Kiểm tra cấu hình hạ tầng trước
   if (!env.APP_SECRET) {
-    return jsonResponse(
+    return quickReply(
       { ok: false, error: 'Chưa cài biến bí mật APP_SECRET trong Cloudflare Workers.' },
       503,
+      wantPlain,
     );
   }
 
   if (!env.DB) {
-    return jsonResponse(
+    return quickReply(
       { ok: false, error: 'Chưa gắn Cloudflare D1 database (binding DB) vào wrangler.jsonc.' },
       503,
+      wantPlain,
     );
   }
 
   // Xác thực Mã PIN cá nhân cho mọi route đọc/ghi dữ liệu
   const pin = extractPin(request);
   if (!pin || !timingSafeEqual(pin, env.APP_SECRET)) {
-    return jsonResponse({ ok: false, error: 'Sai Mã PIN đồng bộ.' }, 401);
+    return quickReply({ ok: false, error: 'Sai Mã PIN đồng bộ.' }, 401, wantPlain);
   }
 
   await ensureSchema(env.DB);
@@ -390,7 +412,11 @@ async function handleApiRequest(request, env, url) {
         : todayVN;
 
     if (!text && !imageBase64) {
-      return jsonResponse({ ok: false, error: 'Chưa có nội dung hoặc ảnh để phân tích.' }, 400);
+      return quickReply(
+        { ok: false, error: 'Chưa có nội dung hoặc ảnh để phân tích.' },
+        400,
+        wantPlain,
+      );
     }
 
     // Lớp 1: Câu đơn không có ảnh -> dùng JS thuần (0ms, 0 token)
@@ -399,7 +425,7 @@ async function handleApiRequest(request, env, url) {
       if (localResult.ok) {
         const savedItem = sanitizeTransaction(localResult.item, refToday);
         await insertTransactions(env.DB, [savedItem]);
-        return jsonResponse(
+        return quickReply(
           {
             ok: true,
             mode: 'js',
@@ -407,19 +433,21 @@ async function handleApiRequest(request, env, url) {
             message: buildQuickSummaryMessage([savedItem]),
           },
           201,
+          wantPlain,
         );
       }
     }
 
     // Lớp 2: Câu dài nhiều món, chữ viết số, hoặc ảnh hóa đơn -> gọi Gemini Flash Lite
     if (!env.GEMINI_API_KEY) {
-      return jsonResponse(
+      return quickReply(
         {
           ok: false,
           error:
             'Câu này cần AI tách (nhiều món hoặc có ảnh). Hãy thêm GEMINI_API_KEY vào Secrets trên Cloudflare.',
         },
         400,
+        wantPlain,
       );
     }
 
@@ -433,7 +461,7 @@ async function handleApiRequest(request, env, url) {
       });
 
       await insertTransactions(env.DB, items);
-      return jsonResponse(
+      return quickReply(
         {
           ok: true,
           mode: 'ai',
@@ -442,11 +470,13 @@ async function handleApiRequest(request, env, url) {
           message: buildQuickSummaryMessage(items),
         },
         201,
+        wantPlain,
       );
     } catch (err) {
-      return jsonResponse(
+      return quickReply(
         { ok: false, error: `AI chưa tách được giao dịch: ${err.message}` },
         422,
+        wantPlain,
       );
     }
   }

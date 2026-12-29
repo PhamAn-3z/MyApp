@@ -44,7 +44,7 @@ function insertAt(list, index, item) {
   return copy;
 }
 
-export default function ExpenseView() {
+export default function ExpenseView({ autoFocusQuick = false }) {
   // State lưu toàn bộ danh sách giao dịch
   const [transactions, setTransactions] = useState(loadTransactions);
 
@@ -84,10 +84,17 @@ export default function ExpenseView() {
   const [liveMessage, setLiveMessage] = useState('');
 
   const amountInputRef = useRef(null);
+  const quickInputRef = useRef(null);
   const imageInputRef = useRef(null);
   const toastRef = useRef(null);
   const historyHeadingRef = useRef(null);
   const transactionsRef = useRef(transactions);
+
+  useEffect(() => {
+    if (autoFocusQuick) {
+      quickInputRef.current?.focus();
+    }
+  }, [autoFocusQuick]);
 
   const toastId = useId();
   const quickInputId = useId();
@@ -691,6 +698,7 @@ export default function ExpenseView() {
               Nhập nhanh giao dịch
             </label>
             <input
+              ref={quickInputRef}
               id={quickInputId}
               type="text"
               className="quick-input"
