@@ -6,6 +6,7 @@ const sourceLangEl = document.getElementById('source-lang');
 const targetLangEl = document.getElementById('target-lang');
 const swapBtn = document.getElementById('swap-btn');
 const captureBtn = document.getElementById('capture-btn');
+const pasteBtn = document.getElementById('paste-btn');
 const clearBtn = document.getElementById('clear-btn');
 const statusEl = document.getElementById('status');
 
@@ -13,6 +14,7 @@ const openSettingsBtn = document.getElementById('open-settings-btn');
 const backBtn = document.getElementById('back-btn');
 const keyDot = document.getElementById('key-dot');
 
+const translatorCard = document.querySelector('.translator-card');
 const sourcePane = document.getElementById('source-pane');
 const originalTextEl = document.getElementById('original-text');
 const previewImg = document.getElementById('preview-img');
@@ -24,6 +26,12 @@ const readingBlock = document.getElementById('reading-block');
 const copyBtn = document.getElementById('copy-btn');
 const bilingualClearBtn = document.getElementById('bilingual-clear-btn');
 const copyFeedback = document.getElementById('copy-feedback');
+const analyzeBtn = document.getElementById('analyze-btn');
+const studyCard = document.getElementById('study-card');
+const studySpeedEl = document.getElementById('study-speed');
+const studyStatusEl = document.getElementById('study-status');
+const studyBodyEl = document.getElementById('study-body');
+const closeStudyBtn = document.getElementById('close-study-btn');
 
 const activeModelNameEl = document.getElementById('active-model-name');
 const rpmItem = document.getElementById('rpm-item');
@@ -69,6 +77,8 @@ let activeChain = [...DEFAULT_CHAIN];
 let retiredModels = new Set();
 let lastUsedModelId = activeChain[0].id;
 let lastRendered = null;
+let lastAnalysis = null;
+let isAnalyzing = false;
 
 function getModelMeta(id) {
   return activeChain.find((m) => m.id === id) || activeChain[0];
@@ -611,8 +621,21 @@ function autoResizeSource() {
   }
 }
 
+function resetStudyPanel() {
+  lastAnalysis = null;
+  studyCard.classList.add('hidden');
+  studyBodyEl.textContent = '';
+  studyStatusEl.textContent = '';
+  studyStatusEl.classList.add('hidden');
+  studyStatusEl.classList.remove('is-error');
+  studySpeedEl.textContent = '';
+  studySpeedEl.classList.add('hidden');
+  analyzeBtn.classList.remove('is-active');
+}
+
 function clearAll() {
   lastRendered = null;
+  resetStudyPanel();
   sourcePane.classList.remove('hidden');
   originalTextEl.value = '';
   autoResizeSource();
@@ -626,6 +649,7 @@ function clearAll() {
   readingBlock.textContent = '';
   readingBlock.classList.add('hidden');
   resultMeta.classList.add('hidden');
+  analyzeBtn.classList.add('hidden');
   copyBtn.classList.add('hidden');
   bilingualClearBtn.classList.add('hidden');
   setStatus('');
@@ -1060,6 +1084,7 @@ function applyResultDisplay(entry) {
 
   speedBadge.textContent = `${entry.elapsedSec}s`;
   resultMeta.classList.remove('hidden');
+  analyzeBtn.classList.toggle('hidden', !entry.original);
   copyBtn.classList.toggle('hidden', !entry.translation);
   updateClearVisibility();
 }
@@ -1067,8 +1092,201 @@ function applyResultDisplay(entry) {
 function renderResult(raw, elapsedSec, fallbackOriginal = '') {
   const normalized = normalizeResult(raw, fallbackOriginal);
   lastRendered = { ...normalized, elapsedSec };
+  resetStudyPanel();
   applyResultDisplay(lastRendered);
 }
+
+function setStudyStatus(text, isError = false) {
+  if (!text) {
+    studyStatusEl.textContent = '';
+    studyStatusEl.classList.add('hidden');
+    studyStatusEl.classList.remove('is-error');
+    return;
+  }
+  studyStatusEl.textContent = text;
+  studyStatusEl.classList.remove('hidden');
+  studyStatusEl.classList.toggle('is-error', isError);
+}
+
+function renderStudyAnalysis(data) {
+  studyBodyEl.textContent = '';
+  const grammar = Array.isArray(data.grammar)
+    ? data.grammar.filter((g) => g && (g.pattern || g.meaning || g.note))
+    : [];
+  const kanji = Array.isArray(data.kanji)
+    ? data.kanji.filter((k) => k && (k.word || k.meaning))
+    : [];
+
+  if (grammar.length > 0) {
+    const sec = document.createElement('div');
+    sec.className = 'study-section';
+
+    const label = document.createElement('span');
+    label.className = 'study-section-label';
+    label.textContent = 'Ngữ pháp';
+    sec.appendChild(label);
+
+    const ul = document.createElement('ul');
+    ul.className = 'grammar-list';
+
+    for (const item of grammar) {
+      const li = document.createElement('li');
+      li.className = 'grammar-item';
+
+      const top = document.createElement('div');
+      top.className = 'grammar-top';
+
+      if (item.pattern) {
+        const pat = document.createElement('span');
+        pat.className = 'grammar-pattern';
+        pat.textContent = String(item.pattern).trim();
+        top.appendChild(pat);
+      }
+      if (item.meaning) {
+        const mean = document.createElement('span');
+        mean.className = 'grammar-meaning';
+        mean.textContent = String(item.meaning).trim();
+        top.appendChild(mean);
+      }
+      li.appendChild(top);
+
+      if (item.note) {
+        const note = document.createElement('p');
+        note.className = 'grammar-note';
+        note.textContent = String(item.note).trim();
+        li.appendChild(note);
+      }
+
+      ul.appendChild(li);
+    }
+
+    sec.appendChild(ul);
+    studyBodyEl.appendChild(sec);
+  }
+
+  if (kanji.length > 0) {
+    const sec = document.createElement('div');
+    sec.className = 'study-section';
+
+    const label = document.createElement('span');
+    label.className = 'study-section-label';
+    label.textContent = 'Từ vựng & Kanji';
+    sec.appendChild(label);
+
+    const ul = document.createElement('ul');
+    ul.className = 'kanji-list';
+
+    for (const item of kanji) {
+      const li = document.createElement('li');
+      li.className = 'kanji-item';
+
+      const top = document.createElement('div');
+      top.className = 'kanji-top';
+
+      if (item.word) {
+        const w = document.createElement('span');
+        w.className = 'kanji-word';
+        w.textContent = String(item.word).trim();
+        top.appendChild(w);
+      }
+      if (item.reading) {
+        const r = document.createElement('span');
+        r.className = 'kanji-reading';
+        r.textContent = String(item.reading).trim();
+        top.appendChild(r);
+      }
+      if (item.hanViet) {
+        const hv = document.createElement('span');
+        hv.className = 'kanji-hv';
+        hv.textContent = String(item.hanViet).trim().toUpperCase();
+        top.appendChild(hv);
+      }
+      li.appendChild(top);
+
+      if (item.meaning) {
+        const m = document.createElement('p');
+        m.className = 'kanji-meaning';
+        m.textContent = String(item.meaning).trim();
+        li.appendChild(m);
+      }
+
+      ul.appendChild(li);
+    }
+
+    sec.appendChild(ul);
+    studyBodyEl.appendChild(sec);
+  }
+
+  if (grammar.length === 0 && kanji.length === 0) {
+    setStudyStatus('Không có điểm ngữ pháp hay Kanji nổi bật.');
+  }
+
+  if (data.elapsedSec) {
+    studySpeedEl.textContent = `${data.elapsedSec}s`;
+    studySpeedEl.classList.remove('hidden');
+  }
+}
+
+closeStudyBtn.addEventListener('click', () => {
+  studyCard.classList.add('hidden');
+  analyzeBtn.classList.remove('is-active');
+});
+
+analyzeBtn.addEventListener('click', async () => {
+  const sourceText = (lastRendered?.original || originalTextEl.value || '').trim();
+  if (!sourceText || isAnalyzing) return;
+
+  // Nếu đoạn này đã phân tích rồi -> chỉ bật/tắt khung (0 tốn token)
+  if (lastAnalysis && lastAnalysis.key === sourceText) {
+    const willShow = studyCard.classList.contains('hidden');
+    studyCard.classList.toggle('hidden', !willShow);
+    analyzeBtn.classList.toggle('is-active', willShow);
+    if (willShow) {
+      studyCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    return;
+  }
+
+  isAnalyzing = true;
+  analyzeBtn.disabled = true;
+  analyzeBtn.classList.add('is-active');
+  studyCard.classList.remove('hidden');
+  studyBodyEl.textContent = '';
+  studySpeedEl.classList.add('hidden');
+  setStudyStatus('Đang phân tích...');
+  studyCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+  const startTime = performance.now();
+  try {
+    const prompt = [
+      'Bạn là giáo viên ngôn ngữ ngắn gọn, chính xác. Phân tích đoạn văn bản sau cho người Việt học ngoại ngữ:',
+      sourceText,
+      lastRendered?.translation ? `Bản dịch tham khảo: ${lastRendered.translation}` : '',
+      'Yêu cầu:',
+      '- "grammar": chọn 2 đến 5 mẫu ngữ pháp/cấu trúc đáng học nhất. "pattern" là mẫu gốc, "meaning" là nghĩa ngắn, "note" giải thích tối đa 1 câu ngắn theo đúng ngữ cảnh đoạn trên.',
+      '- "kanji": chọn 3 đến 8 từ vựng/chữ Hán (Kanji) quan trọng nhất. "word" là từ gốc, "reading" là Hiragana/Pinyin, "hanViet" là âm Hán-Việt chuẩn (chỉ điền nếu chắc chắn là chữ Hán, ngược lại để ""), "meaning" là nghĩa ngắn sát ngữ cảnh (KHÔNG bịa chiết tự bộ thủ hay nét vẽ).',
+      'Chỉ trả về JSON hợp lệ (không giải thích thừa): {"grammar":[{"pattern":"","meaning":"","note":""}],"kanji":[{"word":"","reading":"","hanViet":"","meaning":""}]}',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const result = await callModelChain([{ text: prompt }]);
+    const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(1);
+    lastAnalysis = {
+      key: sourceText,
+      grammar: result.grammar || [],
+      kanji: result.kanji || [],
+      elapsedSec,
+    };
+    setStudyStatus('');
+    renderStudyAnalysis(lastAnalysis);
+  } catch (err) {
+    setStudyStatus(err?.message || 'Lỗi phân tích.', true);
+  } finally {
+    isAnalyzing = false;
+    analyzeBtn.disabled = false;
+  }
+});
 
 function buildFuriganaInstruction() {
   if (!furiganaToggleEl.checked) {
@@ -1104,6 +1322,181 @@ async function runTextTranslation(text) {
   }
 }
 
+// Chuyển Blob ảnh (từ Clipboard Windows Win+Shift+S hoặc kéo-thả) sang JPEG gọn tối đa 1600px
+function blobToJpegDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const MAX_SIDE = 1600;
+        const downscale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        const outW = Math.max(1, Math.round(img.naturalWidth * downscale));
+        const outH = Math.max(1, Math.round(img.naturalHeight * downscale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.drawImage(img, 0, 0, outW, outH);
+
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Không đọc được ảnh.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+// Hàm dịch ảnh dùng chung cho cả Chụp trong Chrome, Dán từ Win+Shift+S (Ctrl+V / nút 📋) và Kéo-thả
+async function translateImageDataUrl(jpegDataUrl) {
+  const { geminiApiKey } = await chrome.storage.local.get('geminiApiKey');
+  if (!geminiApiKey) {
+    showView('settings');
+    apiKeyEl.focus();
+    setSettingsStatus('Nhập Gemini API Key trước.');
+    return;
+  }
+
+  const startTime = performance.now();
+  setStatus('Đang dịch...');
+  previewImg.src = jpegDataUrl;
+  previewImg.classList.remove('hidden');
+  updateClearVisibility();
+
+  try {
+    const furiSpec = buildFuriganaInstruction();
+    const prompt = [
+      `Bạn là công cụ dịch thuật khách quan cho tài liệu, báo chí và truyện hư cấu. Đọc đầy đủ toàn bộ chữ trong ảnh (${sourceLangEl.value}), kể cả chữ nhỏ và nhiều bong bóng thoại, rồi dịch sát nghĩa nguyên văn sang ${targetLangEl.value}.`,
+      'Sắp theo đúng thứ tự đọc (truyện Nhật từ phải sang trái, trên xuống dưới) và tách thành mảng "pairs" khớp 1-1 từng câu hoặc từng bong bóng thoại (src: chữ gốc, dst: câu dịch).',
+      furiSpec.rule,
+      `Chỉ trả về JSON hợp lệ (không giải thích): ${furiSpec.schema}`,
+    ].join('\n');
+
+    const result = await callModelChain([
+      { text: prompt },
+      { inline_data: { mime_type: 'image/jpeg', data: jpegDataUrl.split(',')[1] } },
+    ]);
+
+    const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(1);
+    renderResult(result, elapsedSec);
+    setStatus('');
+  } catch (err) {
+    setStatus(err?.message || 'Lỗi dịch ảnh.', true);
+  }
+}
+
+async function translateImageBlob(blob) {
+  try {
+    setStatus('Đang xử lý ảnh...');
+    const jpegDataUrl = await blobToJpegDataUrl(blob);
+    await translateImageDataUrl(jpegDataUrl);
+  } catch (err) {
+    setStatus(err?.message || 'Không đọc được ảnh.', true);
+  }
+}
+
+// Bấm nút 📋 để lấy ảnh vừa chụp bằng Windows (Win + Shift + S) hoặc chữ từ Clipboard
+pasteBtn.addEventListener('click', async () => {
+  if (isCapturing) await cancelActiveCapture();
+  pasteBtn.disabled = true;
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imgType = item.types.find((t) => t.startsWith('image/'));
+      if (imgType) {
+        const blob = await item.getType(imgType);
+        await translateImageBlob(blob);
+        return;
+      }
+    }
+    for (const item of items) {
+      if (item.types.includes('text/plain')) {
+        const blob = await item.getType('text/plain');
+        const text = (await blob.text()).trim();
+        if (text) {
+          previewImg.classList.add('hidden');
+          originalTextEl.value = text;
+          autoResizeSource();
+          updateClearVisibility();
+          await runTextTranslation(text);
+          return;
+        }
+      }
+    }
+    setStatus('Chưa có ảnh trong Clipboard (chụp bằng Win + Shift + S trước).', true);
+  } catch {
+    setStatus('Không đọc được Clipboard. Hãy bấm Ctrl + V trực tiếp vào khung này.', true);
+  } finally {
+    pasteBtn.disabled = false;
+  }
+});
+
+// Nhấn Ctrl + V ở bất kỳ đâu trong Side Panel để dán ảnh từ Win + Shift + S và dịch ngay
+window.addEventListener('paste', async (e) => {
+  if (translateView.classList.contains('hidden')) return;
+
+  const items = e.clipboardData?.items;
+  if (!items) return;
+
+  for (const item of items) {
+    if (item.type.startsWith('image/')) {
+      e.preventDefault();
+      const file = item.getAsFile();
+      if (file) {
+        if (isCapturing) await cancelActiveCapture();
+        await translateImageBlob(file);
+      }
+      return;
+    }
+  }
+
+  // Nếu dán chữ khi không focus vào ô nhập liệu -> tự điền và dịch luôn
+  if (document.activeElement !== originalTextEl) {
+    const text = e.clipboardData.getData('text/plain').trim();
+    if (text) {
+      e.preventDefault();
+      previewImg.classList.add('hidden');
+      originalTextEl.value = text;
+      autoResizeSource();
+      updateClearVisibility();
+      await runTextTranslation(text);
+    }
+  }
+});
+
+// Hỗ trợ kéo-thả file ảnh từ máy tính vào khung dịch
+translateView.addEventListener('dragover', (e) => {
+  if ([...(e.dataTransfer?.items || [])].some((it) => it.type.startsWith('image/'))) {
+    e.preventDefault();
+    translatorCard?.classList.add('is-drop-active');
+  }
+});
+
+translateView.addEventListener('dragleave', (e) => {
+  if (!translateView.contains(e.relatedTarget)) {
+    translatorCard?.classList.remove('is-drop-active');
+  }
+});
+
+translateView.addEventListener('drop', async (e) => {
+  translatorCard?.classList.remove('is-drop-active');
+  const file = [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith('image/'));
+  if (!file) return;
+  e.preventDefault();
+  if (isCapturing) await cancelActiveCapture();
+  await translateImageBlob(file);
+});
+
 chrome.runtime.onMessage.addListener((message) => {
   if (message.type === 'CAPTURE_CANCELLED') {
     setCapturingState(false);
@@ -1117,7 +1510,6 @@ chrome.runtime.onMessage.addListener((message) => {
   setCapturingState(false);
 
   (async () => {
-    const startTime = performance.now();
     try {
       const { pendingScreenshot } = await chrome.storage.local.get('pendingScreenshot');
       if (!pendingScreenshot) {
@@ -1125,29 +1517,10 @@ chrome.runtime.onMessage.addListener((message) => {
         return;
       }
 
-      setStatus('Đang dịch...');
+      setStatus('Đang xử lý ảnh...');
       const croppedJpeg = await cropImageToJpeg(pendingScreenshot, message.region);
-      previewImg.src = croppedJpeg;
-      previewImg.classList.remove('hidden');
-
       await chrome.storage.local.remove('pendingScreenshot');
-
-      const furiSpec = buildFuriganaInstruction();
-      const prompt = [
-        `Bạn là công cụ dịch thuật khách quan cho tài liệu, báo chí và truyện hư cấu. Đọc đầy đủ toàn bộ chữ trong ảnh (${sourceLangEl.value}), kể cả chữ nhỏ và nhiều bong bóng thoại, rồi dịch sát nghĩa nguyên văn sang ${targetLangEl.value}.`,
-        'Sắp theo đúng thứ tự đọc (truyện Nhật từ phải sang trái, trên xuống dưới) và tách thành mảng "pairs" khớp 1-1 từng câu hoặc từng bong bóng thoại (src: chữ gốc, dst: câu dịch).',
-        furiSpec.rule,
-        `Chỉ trả về JSON hợp lệ (không giải thích): ${furiSpec.schema}`,
-      ].join('\n');
-
-      const result = await callModelChain([
-        { text: prompt },
-        { inline_data: { mime_type: 'image/jpeg', data: croppedJpeg.split(',')[1] } },
-      ]);
-
-      const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(1);
-      renderResult(result, elapsedSec);
-      setStatus('');
+      await translateImageDataUrl(croppedJpeg);
     } catch (err) {
       setStatus(err?.message || 'Lỗi dịch ảnh.', true);
     }

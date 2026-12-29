@@ -191,6 +191,44 @@ a:focus-visible {
   border-radius: 999px;
 }
 
+.capture-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.45rem;
+  align-items: stretch;
+}
+
+.paste-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: #f8fafc;
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.paste-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: #ffffff;
+}
+
+.paste-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.translator-card.is-drop-active {
+  outline: 2px dashed var(--primary);
+  outline-offset: -2px;
+  background: #f0f9ff;
+}
+
 .btn-primary {
   width: 100%;
   min-height: 44px;
@@ -451,6 +489,196 @@ a:focus-visible {
 .copy-btn:hover {
   border-color: var(--primary);
   color: var(--primary);
+}
+
+.pill-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 28px;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #4f46e5;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.pill-action-btn:hover:not(:disabled) {
+  border-color: #6366f1;
+  background: #eef2ff;
+}
+
+.pill-action-btn.is-active {
+  border-color: #6366f1;
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.pill-action-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* Thẻ phân tích Ngữ pháp & Kanji */
+.study-card {
+  padding: 0.8rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.study-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.study-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.study-title {
+  font-size: 0.82rem;
+  font-weight: 750;
+  color: #4338ca;
+}
+
+.study-status {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.study-status.is-error {
+  color: var(--error);
+}
+
+.study-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: 360px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+  padding-right: 0.2rem;
+}
+
+.study-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.study-section-label {
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.grammar-list,
+.kanji-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.grammar-item {
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.grammar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+
+.grammar-pattern {
+  font-size: 0.86rem;
+  font-weight: 750;
+  color: #4338ca;
+  background: #eef2ff;
+  padding: 0.06rem 0.42rem;
+  border-radius: 6px;
+}
+
+.grammar-meaning {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.grammar-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.kanji-item {
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+}
+
+.kanji-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.kanji-word {
+  font-size: 0.96rem;
+  font-weight: 750;
+  color: var(--text);
+}
+
+.kanji-reading {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #6366f1;
+}
+
+.kanji-hv {
+  font-size: 0.7rem;
+  font-weight: 750;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 0.06rem 0.4rem;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+
+.kanji-meaning {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #334155;
+  line-height: 1.45;
 }
 
 .result-footer {
