@@ -1,8 +1,19 @@
 {
-  // Cấu hình để Cloudflare Workers phục vụ các file web tĩnh sau khi Vite build vào thư mục dist
+  // Cấu hình Cloudflare Worker: phục vụ cả giao diện React tĩnh (./dist) lẫn API (/api/*)
   "name": "aoi-minato",
+  "main": "./worker/index.js",
   "compatibility_date": "2026-12-01",
   "assets": {
-    "directory": "./dist"
-  }
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"],
+    "not_found_handling": "single-page-application"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "aoi-minato-db",
+      "database_id": "92faf70e-eff0-404d-a15b-6581dd8bdaed"
+    }
+  ]
 }

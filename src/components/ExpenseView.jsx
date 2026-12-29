@@ -1,6 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { parseQuickInput } from '../../shared/quickParser.js';
+import {
+  compressImageToBase64,
+  createCloudTransactions,
+  deleteCloudTransaction,
+  fetchCloudTransactions,
+  loadSavedPin,
+  savePin,
+  submitQuickCloud,
+  updateCloudTransaction,
+} from '../api.js';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, STORAGE_KEY } from '../constants.js';
-import { formatDateVN, formatVND, getCurrentMonth, getTodayISO } from '../utils.js';
+import {
+  formatDayGroupLabel,
+  formatVND,
+  getCurrentMonth,
+  getTodayISO,
+  groupItemsBy,
+  normalizeText,
+} from '../utils.js';
+import EditTransactionDialog from './EditTransactionDialog.jsx';
+import SyncDialog from './SyncDialog.jsx';
+
+const UNDO_TOAST_MS = 6000;
 
 // Đọc dữ liệu đã lưu từ localStorage (nếu lỗi hoặc chưa có thì trả về mảng rỗng)
 function loadTransactions() {
@@ -12,6 +34,16 @@ function loadTransactions() {
   }
 }
 
+function insertAt(list, index, item) {
+  const safeIndex = Math.max(0, Math.min(index, list.length));
+  if (typeof list.toSpliced === 'function') {
+    return list.toSpliced(safeIndex, 0, item);
+  }
+  const copy = list.slice();
+  copy.splice(safeIndex, 0, item);
+  return copy;
+}
+
 export default function ExpenseView() {
   // State lưu toàn bộ danh sách giao dịch
   const [transactions, setTransactions] = useState(loadTransactions);
@@ -19,7 +51,19 @@ export default function ExpenseView() {
   // Tháng đang xem (mặc định là tháng hiện tại, VD: "2026-12")
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth);
 
-  // State cho biểu mẫu thêm giao dịch mới
+  // State thanh Nhập nhanh 1 dòng (+ chụp/chọn ảnh hóa đơn)
+  const [quickText, setQuickText] = useState('');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickFeedback, setQuickFeedback] = useState(null); // { kind: 'ok' | 'err', text }
+
+  // State đồng bộ Cloudflare D1
+  const [syncPin, setSyncPin] = useState(loadSavedPin);
+  const [syncStatus, setSyncStatus] = useState(() => (loadSavedPin() ? 'syncing' : 'offline'));
+  const [syncError, setSyncError] = useState('');
+  const [syncDialogOpen, setSyncDialogOpen] = useState(false);
+  const [unsyncedLocalCount, setUnsyncedLocalCount] = useState(0);
+
+  // State cho biểu mẫu thêm giao dịch chi tiết
   const [type, setType] = useState('expense');
   const [amountText, setAmountText] = useState('');
   const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
@@ -27,9 +71,45 @@ export default function ExpenseView() {
   const [note, setNote] = useState('');
   const [amountError, setAmountError] = useState('');
 
-  const amountInputRef = useRef(null);
+  // State tìm kiếm & lọc lịch sử
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterType, setFilterType] = useState('all');
+  const [filterCategory, setFilterCategory] = useState('all');
 
-  // Tự động lưu vào localStorage mỗi khi danh sách transactions thay đổi
+  // State sửa giao dịch & hoàn tác xóa
+  const [editingTx, setEditingTx] = useState(null);
+  const [lastDeleted, setLastDeleted] = useState(null);
+  const [toastOpen, setToastOpen] = useState(false);
+  const [toastPaused, setToastPaused] = useState(false);
+  const [liveMessage, setLiveMessage] = useState('');
+
+  const amountInputRef = useRef(null);
+  const imageInputRef = useRef(null);
+  const toastRef = useRef(null);
+  const historyHeadingRef = useRef(null);
+  const transactionsRef = useRef(transactions);
+
+  const toastId = useId();
+  const quickInputId = useId();
+  const filterCategoryId = useId();
+  const searchInputId = useId();
+
+  useEffect(() => {
+    transactionsRef.current = transactions;
+  }, [transactions]);
+
+  // Thông báo trạng thái bằng ariaNotify() (chuẩn mới) với fallback ARIA live region
+  const announce = useCallback((message, { hasActions = false } = {}) => {
+    const text = hasActions ? `${message}. Có thao tác hoàn tác.` : message;
+    if (typeof document.ariaNotify === 'function') {
+      document.ariaNotify(text);
+    } else {
+      setLiveMessage('');
+      requestAnimationFrame(() => setLiveMessage(text));
+    }
+  }, []);
+
+  // Tự động lưu cache vào localStorage mỗi khi transactions thay đổi
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions));
@@ -38,13 +118,300 @@ export default function ExpenseView() {
     }
   }, [transactions]);
 
-  // Danh sách danh mục thay đổi theo loại Thu / Chi
+  // Tải danh sách từ Cloudflare D1
+  const syncFromCloud = useCallback(async (pinToUse, { silent = false } = {}) => {
+    if (!pinToUse) {
+      setSyncStatus('offline');
+      return false;
+    }
+
+    if (!silent) setSyncStatus('syncing');
+    setSyncError('');
+
+    try {
+      const res = await fetchCloudTransactions(pinToUse);
+      const cloudItems = Array.isArray(res.transactions) ? res.transactions : [];
+      const currentLocal = transactionsRef.current;
+
+      if (cloudItems.length === 0 && currentLocal.length > 0) {
+        // Cloud còn trống nhưng máy có sẵn dữ liệu cũ -> không xóa dữ liệu máy, gợi ý đẩy lên Cloud
+        setUnsyncedLocalCount(currentLocal.length);
+      } else {
+        const cloudIds = new Set(cloudItems.map((it) => it.id));
+        const onlyLocal = currentLocal.filter((it) => !cloudIds.has(it.id));
+        setUnsyncedLocalCount(onlyLocal.length);
+        setTransactions(cloudItems);
+      }
+
+      setSyncStatus('connected');
+      return true;
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err.message || 'Không thể kết nối Cloud.');
+      return false;
+    }
+  }, []);
+
+  // Tự đồng bộ khi mở app nếu đã lưu Mã PIN
+  useEffect(() => {
+    if (syncPin) {
+      syncFromCloud(syncPin);
+    }
+  }, [syncPin, syncFromCloud]);
+
+  // Tự làm mới khi quay lại tab (VD: vừa nhập bằng Apple Shortcuts trên iPhone rồi mở máy tính)
+  useEffect(() => {
+    if (!syncPin || syncStatus !== 'connected') return undefined;
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncFromCloud(syncPin, { silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [syncPin, syncStatus, syncFromCloud]);
+
+  // Đồng bộ mở/đóng Popover API cho Undo Toast
+  useEffect(() => {
+    const el = toastRef.current;
+    if (!el || typeof el.showPopover !== 'function') return;
+
+    try {
+      if (toastOpen && lastDeleted && !editingTx && !syncDialogOpen) {
+        if (!el.matches(':popover-open')) {
+          el.showPopover();
+        }
+      } else if (el.matches(':popover-open')) {
+        el.hidePopover();
+      }
+    } catch {
+      // Bỏ qua nếu trạng thái popover đang chuyển tiếp
+    }
+  }, [toastOpen, lastDeleted, editingTx, syncDialogOpen]);
+
+  // Đồng bộ ngược khi người dùng đóng toast bằng nút native popoverTargetAction="hide"
+  useEffect(() => {
+    const el = toastRef.current;
+    if (!el) return;
+
+    const onToggle = (e) => {
+      if (e.newState === 'closed') {
+        setToastOpen(false);
+        setToastPaused(false);
+      }
+    };
+    el.addEventListener('toggle', onToggle);
+    return () => el.removeEventListener('toggle', onToggle);
+  }, []);
+
+  // Tự đóng toast sau 6 giây (tạm dừng nếu chuột đang hover hoặc bàn phím đang focus bên trong)
+  useEffect(() => {
+    if (!toastOpen || !lastDeleted || toastPaused || editingTx || syncDialogOpen) return undefined;
+
+    const timer = window.setTimeout(() => {
+      const el = toastRef.current;
+      if (el && el.contains(document.activeElement)) return;
+      setToastOpen(false);
+    }, UNDO_TOAST_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [toastOpen, lastDeleted, toastPaused, editingTx, syncDialogOpen]);
+
+  // Tự ẩn dòng phản hồi nhập nhanh sau 4 giây
+  useEffect(() => {
+    if (!quickFeedback) return undefined;
+    const timer = window.setTimeout(() => setQuickFeedback(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [quickFeedback]);
+
+  // Xem trước kết quả phân tích JS thuần khi gõ vào ô Nhập nhanh
+  const quickPreview = useMemo(() => {
+    if (!quickText.trim()) return null;
+    return parseQuickInput(quickText, getTodayISO());
+  }, [quickText]);
+
+  // Danh sách danh mục cho form thêm mới
   const categories = type === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
+
+  // Danh sách danh mục cho bộ lọc lịch sử
+  const filterCategoryOptions = useMemo(() => {
+    if (filterType === 'expense') return EXPENSE_CATEGORIES;
+    if (filterType === 'income') return INCOME_CATEGORIES;
+    return Array.from(new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES]));
+  }, [filterType]);
+
+  function handleConnectCloud(nextPin) {
+    savePin(nextPin);
+    setSyncPin(nextPin);
+    syncFromCloud(nextPin);
+  }
+
+  function handleDisconnectCloud() {
+    savePin('');
+    setSyncPin('');
+    setSyncStatus('offline');
+    setSyncError('');
+    setUnsyncedLocalCount(0);
+  }
+
+  async function handleUploadLocalToCloud() {
+    if (!syncPin || transactions.length === 0) return;
+    setSyncStatus('syncing');
+    setSyncError('');
+    try {
+      await createCloudTransactions(syncPin, transactions);
+      setUnsyncedLocalCount(0);
+      await syncFromCloud(syncPin);
+      announce('Đã đẩy dữ liệu lên Cloud');
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err.message || 'Đẩy dữ liệu thất bại.');
+    }
+  }
+
+  async function handleQuickSubmit(e) {
+    e.preventDefault();
+    const raw = quickText.trim();
+    if (!raw || quickBusy) return;
+
+    const today = getTodayISO();
+    const parsed = parseQuickInput(raw, today);
+
+    // Nhánh 1: JS thuần tách được 1 giao dịch đơn -> lưu ngay trong 0ms, 0 token AI
+    if (parsed.ok) {
+      const newItem = {
+        id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+        ...parsed.item,
+        createdAt: Date.now(),
+      };
+
+      setTransactions((prev) => [newItem, ...prev]);
+      setSelectedMonth(newItem.date.slice(0, 7));
+      setQuickText('');
+      const sign = newItem.type === 'income' ? '+' : '−';
+      setQuickFeedback({
+        kind: 'ok',
+        text: `Đã lưu: ${newItem.category} ${sign}${formatVND(newItem.amount)}`,
+      });
+
+      if (syncPin && syncStatus === 'connected') {
+        createCloudTransactions(syncPin, [newItem]).catch((err) => {
+          setSyncStatus('error');
+          setSyncError(err.message);
+        });
+      }
+      return;
+    }
+
+    // Nhánh 2: Câu dài nhiều món hoặc viết số bằng chữ -> gửi Worker gọi Gemini AI
+    if (!syncPin || syncStatus !== 'connected') {
+      setQuickFeedback({
+        kind: 'err',
+        text: 'Kết nối Cloud để dùng AI tách nhiều món.',
+      });
+      setSyncDialogOpen(true);
+      return;
+    }
+
+    setQuickBusy(true);
+    setQuickFeedback(null);
+    try {
+      const res = await submitQuickCloud(syncPin, { text: raw, today });
+      const added = Array.isArray(res.items) ? res.items : [];
+      if (added.length > 0) {
+        setTransactions((prev) => [...added, ...prev]);
+        setSelectedMonth(added[0].date.slice(0, 7));
+        setQuickText('');
+        setQuickFeedback({
+          kind: 'ok',
+          text: `${res.mode === 'ai' ? '✨ ' : ''}${res.message || `Đã lưu ${added.length} khoản`}`,
+        });
+      }
+    } catch (err) {
+      setQuickFeedback({ kind: 'err', text: err.message });
+    } finally {
+      setQuickBusy(false);
+    }
+  }
+
+  async function handleReceiptImagePick(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    if (!syncPin || syncStatus !== 'connected') {
+      setQuickFeedback({
+        kind: 'err',
+        text: 'Kết nối Cloud để dùng AI đọc hóa đơn.',
+      });
+      setSyncDialogOpen(true);
+      return;
+    }
+
+    setQuickBusy(true);
+    setQuickFeedback(null);
+    try {
+      const { imageBase64, mimeType } = await compressImageToBase64(file);
+      const res = await submitQuickCloud(syncPin, {
+        text: quickText.trim(),
+        imageBase64,
+        mimeType,
+        today: getTodayISO(),
+      });
+      const added = Array.isArray(res.items) ? res.items : [];
+      if (added.length > 0) {
+        setTransactions((prev) => [...added, ...prev]);
+        setSelectedMonth(added[0].date.slice(0, 7));
+        setQuickText('');
+        setQuickFeedback({
+          kind: 'ok',
+          text: `✨ ${res.message || `Đã tách ${added.length} khoản từ ảnh`}`,
+        });
+      }
+    } catch (err) {
+      setQuickFeedback({ kind: 'err', text: err.message });
+    } finally {
+      setQuickBusy(false);
+    }
+  }
 
   function handleTypeChange(nextType) {
     setType(nextType);
     const nextList = nextType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
     setCategory(nextList[0]);
+  }
+
+  function handleFilterTypeChange(nextFilterType) {
+    setFilterType(nextFilterType);
+    if (filterCategory === 'all') return;
+
+    const allowed =
+      nextFilterType === 'expense'
+        ? EXPENSE_CATEGORIES
+        : nextFilterType === 'income'
+          ? INCOME_CATEGORIES
+          : [...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES];
+
+    if (!allowed.includes(filterCategory)) {
+      setFilterCategory('all');
+    }
+  }
+
+  function handleBreakdownFilter(categoryName) {
+    if (filterType === 'expense' && filterCategory === categoryName) {
+      setFilterType('all');
+      setFilterCategory('all');
+    } else {
+      setFilterType('expense');
+      setFilterCategory(categoryName);
+    }
+  }
+
+  function handleResetFilters() {
+    setSearchQuery('');
+    setFilterType('all');
+    setFilterCategory('all');
   }
 
   function handleAmountChange(e) {
@@ -58,7 +425,7 @@ export default function ExpenseView() {
     const numericAmount = Number(amountText);
 
     if (!numericAmount || numericAmount <= 0) {
-      setAmountError('Vui lòng nhập số tiền lớn hơn 0.');
+      setAmountError('Nhập số tiền lớn hơn 0.');
       amountInputRef.current?.focus();
       return;
     }
@@ -70,6 +437,7 @@ export default function ExpenseView() {
       category,
       date,
       note: note.trim(),
+      createdAt: Date.now(),
     };
 
     setTransactions((prev) => [newItem, ...prev]);
@@ -77,16 +445,88 @@ export default function ExpenseView() {
     setAmountText('');
     setNote('');
     setAmountError('');
+
+    if (syncPin && syncStatus === 'connected') {
+      createCloudTransactions(syncPin, [newItem]).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
   }
 
-  function handleDelete(id) {
-    setTransactions((prev) => prev.filter((item) => item.id !== id));
+  function handleDelete(item) {
+    const removedIndex = transactions.findIndex((tx) => tx.id === item.id);
+    if (removedIndex === -1) return;
+
+    setTransactions((prev) => prev.filter((tx) => tx.id !== item.id));
+    setLastDeleted({ item, index: removedIndex });
+    setToastPaused(false);
+    setToastOpen(true);
+    announce(`Đã xóa ${item.category} ${formatVND(item.amount)}`, { hasActions: true });
+
+    if (syncPin && syncStatus === 'connected') {
+      deleteCloudTransaction(syncPin, item.id).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
+  }
+
+  function handleUndoDelete() {
+    if (!lastDeleted) return;
+    const { item, index } = lastDeleted;
+
+    setTransactions((prev) => {
+      if (prev.some((tx) => tx.id === item.id)) return prev;
+      return insertAt(prev, index, item);
+    });
+    setSelectedMonth(item.date.slice(0, 7));
+    setLastDeleted(null);
+    setToastOpen(false);
+    setToastPaused(false);
+    announce(`Đã khôi phục ${item.category} ${formatVND(item.amount)}`);
+
+    if (syncPin && syncStatus === 'connected') {
+      createCloudTransactions(syncPin, [item]).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
+  }
+
+  function handleCloseToast() {
+    const wasFocusedInside = toastRef.current?.contains(document.activeElement);
+    setToastOpen(false);
+    setToastPaused(false);
+    if (wasFocusedInside) {
+      historyHeadingRef.current?.focus();
+    }
+  }
+
+  function handleOpenEdit(item) {
+    setToastOpen(false);
+    setEditingTx(item);
+  }
+
+  function handleSaveEdit(updatedTx) {
+    setTransactions((prev) => prev.map((tx) => (tx.id === updatedTx.id ? updatedTx : tx)));
+    setSelectedMonth(updatedTx.date.slice(0, 7));
+    setEditingTx(null);
+    announce(`Đã lưu thay đổi ${updatedTx.category}`);
+
+    if (syncPin && syncStatus === 'connected') {
+      updateCloudTransaction(syncPin, updatedTx).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
   }
 
   const monthlyTransactions = useMemo(() => {
-    return transactions
-      .filter((item) => item.date.startsWith(selectedMonth))
-      .sort((a, b) => b.date.localeCompare(a.date));
+    const inMonth = transactions.filter((item) => item.date.startsWith(selectedMonth));
+    return typeof inMonth.toSorted === 'function'
+      ? inMonth.toSorted((a, b) => b.date.localeCompare(a.date))
+      : inMonth.slice().sort((a, b) => b.date.localeCompare(a.date));
   }, [transactions, selectedMonth]);
 
   const summary = useMemo(() => {
@@ -119,22 +559,111 @@ export default function ExpenseView() {
     };
   }, [monthlyTransactions]);
 
+  const hasActiveFilter =
+    filterType !== 'all' || filterCategory !== 'all' || searchQuery.trim() !== '';
+
+  const filteredTransactions = useMemo(() => {
+    const query = normalizeText(searchQuery);
+    const digitsQuery = searchQuery.replace(/\D/g, '');
+
+    return monthlyTransactions.filter((item) => {
+      if (filterType !== 'all' && item.type !== filterType) return false;
+      if (filterCategory !== 'all' && item.category !== filterCategory) return false;
+
+      if (query) {
+        const matchText =
+          normalizeText(item.note).includes(query) ||
+          normalizeText(item.category).includes(query);
+        const matchAmount = digitsQuery ? String(item.amount).includes(digitsQuery) : false;
+        if (!matchText && !matchAmount) return false;
+      }
+
+      return true;
+    });
+  }, [monthlyTransactions, filterType, filterCategory, searchQuery]);
+
+  const filteredTotals = useMemo(() => {
+    let income = 0;
+    let expense = 0;
+    for (const item of filteredTransactions) {
+      if (item.type === 'income') income += item.amount;
+      else expense += item.amount;
+    }
+    return { income, expense };
+  }, [filteredTransactions]);
+
+  // Gom lịch sử theo ngày bằng Object.groupBy và tính tổng từng ngày
+  const groupedByDay = useMemo(() => {
+    const groups = groupItemsBy(filteredTransactions, (item) => item.date);
+    return Object.entries(groups)
+      .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+      .map(([dayDate, items]) => {
+        let dayIncome = 0;
+        let dayExpense = 0;
+        for (const item of items) {
+          if (item.type === 'income') dayIncome += item.amount;
+          else dayExpense += item.amount;
+        }
+        return {
+          date: dayDate,
+          label: formatDayGroupLabel(dayDate),
+          items,
+          dayIncome,
+          dayExpense,
+        };
+      });
+  }, [filteredTransactions]);
+
+  const monthLabel = selectedMonth.split('-').reverse().join('/');
+  const syncDotClass =
+    syncStatus === 'connected'
+      ? 'is-ok'
+      : syncStatus === 'error'
+        ? 'is-err'
+        : syncStatus === 'syncing'
+          ? 'is-busy'
+          : 'is-off';
+
   return (
     <div className="expense-view">
       <div className="section-toolbar">
-        <p className="toolbar-caption">Dòng tiền &amp; Chi tiêu cá nhân</p>
-        <search className="month-filter">
-          <label htmlFor="month-select" className="visually-hidden">
-            Chọn tháng xem thống kê
-          </label>
-          <input
-            id="month-select"
-            type="month"
-            name="month"
-            value={selectedMonth}
-            onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
-          />
-        </search>
+        <p className="toolbar-caption">Dòng tiền &amp; Chi tiêu</p>
+
+        <div className="toolbar-controls">
+          <button
+            type="button"
+            className="btn-sync-pill"
+            onClick={() => {
+              setToastOpen(false);
+              setSyncDialogOpen(true);
+            }}
+            aria-label="Cài đặt đồng bộ Cloud và iPhone"
+          >
+            <span className={`sync-dot ${syncDotClass}`} aria-hidden="true" />
+            <span>
+              {syncStatus === 'connected'
+                ? 'Cloud'
+                : syncStatus === 'syncing'
+                  ? 'Đang tải...'
+                  : syncStatus === 'error'
+                    ? 'Lỗi Cloud'
+                    : 'Đồng bộ'}
+            </span>
+          </button>
+
+          <search className="month-filter">
+            <label htmlFor="month-select" className="visually-hidden">
+              Chọn tháng xem thống kê
+            </label>
+            <input
+              id="month-select"
+              type="month"
+              name="month"
+              value={selectedMonth}
+              onChange={(e) => e.target.value && setSelectedMonth(e.target.value)}
+            />
+          </search>
+        </div>
       </div>
 
       <div className="main-grid">
@@ -155,9 +684,101 @@ export default function ExpenseView() {
           </div>
         </section>
 
+        {/* Thanh nhập nhanh 1 dòng + chụp/chọn ảnh hóa đơn */}
+        <section className="panel panel-wide quick-panel" aria-label="Nhập nhanh thu chi">
+          <form className="quick-form" onSubmit={handleQuickSubmit}>
+            <label htmlFor={quickInputId} className="visually-hidden">
+              Nhập nhanh giao dịch
+            </label>
+            <input
+              id={quickInputId}
+              type="text"
+              className="quick-input"
+              enterKeyHint="send"
+              autoComplete="off"
+              placeholder="Nhập nhanh: phở 45k · đổ xăng 60k · +lương 10tr..."
+              value={quickText}
+              onChange={(e) => setQuickText(e.target.value)}
+              disabled={quickBusy}
+            />
+
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              className="visually-hidden"
+              onChange={handleReceiptImagePick}
+            />
+
+            <button
+              type="button"
+              className="btn-camera"
+              onClick={() => imageInputRef.current?.click()}
+              disabled={quickBusy}
+              aria-label="Chụp hoặc chọn ảnh hóa đơn"
+              title="Ảnh hóa đơn / chuyển khoản (AI)"
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path
+                  d="M3 6.5A1.5 1.5 0 014.5 5h2l1.2-1.5h4.6L13.5 5h2A1.5 1.5 0 0117 6.5v8A1.5 1.5 0 0115.5 16h-11A1.5 1.5 0 013 14.5v-8z"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+                <circle cx="10" cy="10.5" r="2.8" stroke="currentColor" strokeWidth="1.6" />
+              </svg>
+            </button>
+
+            <button
+              type="submit"
+              className="btn-primary quick-submit-btn"
+              disabled={quickBusy || !quickText.trim()}
+            >
+              {quickBusy ? '...' : 'Lưu'}
+            </button>
+          </form>
+
+          {quickPreview && !quickBusy && (
+            <div className="quick-preview" aria-live="polite">
+              {quickPreview.ok ? (
+                <>
+                  <span
+                    className={`preview-badge ${quickPreview.item.type === 'income' ? 'is-income' : 'is-expense'}`}
+                  >
+                    {quickPreview.item.type === 'income' ? 'Thu' : 'Chi'}
+                  </span>
+                  <span className="preview-cat">{quickPreview.item.category}</span>
+                  <strong
+                    className={`preview-amt ${quickPreview.item.type === 'income' ? 'is-income' : 'is-expense'}`}
+                  >
+                    {quickPreview.item.type === 'income' ? '+' : '−'}
+                    {formatVND(quickPreview.item.amount)}
+                  </strong>
+                  {quickPreview.item.note && (
+                    <span className="preview-note">· {quickPreview.item.note}</span>
+                  )}
+                </>
+              ) : quickPreview.needsAI ? (
+                <span className="preview-ai">
+                  ✨ {syncStatus === 'connected' ? 'AI tự tách nhiều món khi bấm Lưu' : 'Kết nối Cloud để AI tách nhiều món'}
+                </span>
+              ) : null}
+            </div>
+          )}
+
+          {quickFeedback && (
+            <p
+              className={`quick-feedback ${quickFeedback.kind === 'err' ? 'is-err' : 'is-ok'}`}
+              role="status"
+            >
+              {quickFeedback.text}
+            </p>
+          )}
+        </section>
+
         <section className="panel" aria-labelledby="add-heading">
           <h2 id="add-heading" className="panel-title">
-            Ghi thu / chi mới
+            Ghi thu / chi chi tiết
           </h2>
 
           <form onSubmit={handleSubmit} noValidate>
@@ -241,7 +862,7 @@ export default function ExpenseView() {
             </div>
 
             <div className="field">
-              <label htmlFor="note">Ghi chú (không bắt buộc)</label>
+              <label htmlFor="note">Ghi chú</label>
               <input
                 id="note"
                 name="note"
@@ -265,66 +886,301 @@ export default function ExpenseView() {
           </h2>
 
           {summary.breakdown.length === 0 ? (
-            <p className="empty-state">Chưa có khoản chi nào trong tháng này.</p>
+            <p className="empty-state">Chưa có khoản chi trong tháng này.</p>
           ) : (
             <ul className="breakdown-list">
-              {summary.breakdown.map((item) => (
-                <li key={item.name} className="breakdown-item">
-                  <div className="breakdown-head">
-                    <span>{item.name}</span>
-                    <span>
-                      <strong>{formatVND(item.total)}</strong> ({item.percent}%)
-                    </span>
-                  </div>
-                  <div className="progress-track" aria-hidden="true">
-                    <div className="progress-fill" style={{ width: `${item.percent}%` }} />
-                  </div>
-                </li>
-              ))}
+              {summary.breakdown.map((item) => {
+                const isSelected = filterType === 'expense' && filterCategory === item.name;
+                return (
+                  <li key={item.name} className="breakdown-item">
+                    <button
+                      type="button"
+                      className={`breakdown-btn ${isSelected ? 'is-selected' : ''}`}
+                      onClick={() => handleBreakdownFilter(item.name)}
+                      aria-pressed={isSelected}
+                    >
+                      <div className="breakdown-head">
+                        <span>{item.name}</span>
+                        <span>
+                          <strong>{formatVND(item.total)}</strong> ({item.percent}%)
+                        </span>
+                      </div>
+                      <div className="progress-track" aria-hidden="true">
+                        <div className="progress-fill" style={{ width: `${item.percent}%` }} />
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
 
         <section className="panel panel-wide" aria-labelledby="history-heading">
-          <h2 id="history-heading" className="panel-title">
-            Lịch sử tháng {selectedMonth.split('-').reverse().join('/')} ({monthlyTransactions.length})
-          </h2>
+          <div className="history-head">
+            <div className="history-title-group">
+              <h2 id="history-heading" ref={historyHeadingRef} tabIndex={-1} className="panel-title">
+                Lịch sử · {monthLabel}
+              </h2>
+              <span className="history-count">{filteredTransactions.length}</span>
+            </div>
+
+            {lastDeleted && (
+              <button
+                type="button"
+                className="btn-undo-inline"
+                onClick={handleUndoDelete}
+              >
+                ↺ Hoàn tác xóa
+              </button>
+            )}
+          </div>
+
+          {monthlyTransactions.length > 0 && (
+            <search className="history-filters" aria-label="Lọc và tìm kiếm lịch sử">
+              <div className="filter-pills" role="group" aria-label="Lọc theo loại">
+                <button
+                  type="button"
+                  className={`filter-pill ${filterType === 'all' ? 'is-active' : ''}`}
+                  aria-pressed={filterType === 'all'}
+                  onClick={() => handleFilterTypeChange('all')}
+                >
+                  Tất cả
+                </button>
+                <button
+                  type="button"
+                  className={`filter-pill ${filterType === 'expense' ? 'is-active-expense' : ''}`}
+                  aria-pressed={filterType === 'expense'}
+                  onClick={() => handleFilterTypeChange('expense')}
+                >
+                  Chi
+                </button>
+                <button
+                  type="button"
+                  className={`filter-pill ${filterType === 'income' ? 'is-active-income' : ''}`}
+                  aria-pressed={filterType === 'income'}
+                  onClick={() => handleFilterTypeChange('income')}
+                >
+                  Thu
+                </button>
+              </div>
+
+              <div className="filter-category-wrap">
+                <label htmlFor={filterCategoryId} className="visually-hidden">
+                  Lọc theo danh mục
+                </label>
+                <select
+                  id={filterCategoryId}
+                  className="filter-select"
+                  value={filterCategory}
+                  onChange={(e) => setFilterCategory(e.target.value)}
+                >
+                  <option value="all">Mọi danh mục</option>
+                  {filterCategoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="search-box">
+                <svg className="search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="9" cy="9" r="6" stroke="currentColor" strokeWidth="1.8" />
+                  <path d="M13.5 13.5L17 17" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+                <label htmlFor={searchInputId} className="visually-hidden">
+                  Tìm kiếm giao dịch
+                </label>
+                <input
+                  id={searchInputId}
+                  type="search"
+                  className="search-input"
+                  placeholder="Tìm ghi chú, danh mục..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    className="search-clear-btn"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Xóa từ khóa"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            </search>
+          )}
+
+          {hasActiveFilter && (
+            <div className="filter-summary">
+              <div className="filter-summary-stats">
+                <span>{filteredTransactions.length} kết quả</span>
+                {filteredTotals.income > 0 && (
+                  <strong className="day-total-in">+{formatVND(filteredTotals.income)}</strong>
+                )}
+                {filteredTotals.expense > 0 && (
+                  <strong className="day-total-out">−{formatVND(filteredTotals.expense)}</strong>
+                )}
+              </div>
+              <button type="button" className="btn-link-reset" onClick={handleResetFilters}>
+                Xóa lọc
+              </button>
+            </div>
+          )}
 
           {monthlyTransactions.length === 0 ? (
-            <p className="empty-state">
-              Chưa có giao dịch nào. Hãy thêm khoản thu hoặc chi đầu tiên của bạn nhé!
-            </p>
+            <p className="empty-state">Chưa có giao dịch trong tháng này.</p>
+          ) : groupedByDay.length === 0 ? (
+            <div className="empty-filtered">
+              <p className="empty-state">Không tìm thấy giao dịch phù hợp.</p>
+              <button type="button" className="btn-secondary-sm" onClick={handleResetFilters}>
+                Xóa bộ lọc
+              </button>
+            </div>
           ) : (
-            <ul className="tx-list">
-              {monthlyTransactions.map((item) => (
-                <li key={item.id} className="tx-item">
-                  <div className="tx-info">
-                    <div className="tx-title-row">
-                      <span className="tx-category">{item.category}</span>
-                      <span className="tx-date">{formatDateVN(item.date)}</span>
+            <div className="day-groups">
+              {groupedByDay.map((group) => (
+                <div key={group.date} className="day-group">
+                  <div className="day-group-head">
+                    <span className="day-label">{group.label}</span>
+                    <div className="day-totals">
+                      {group.dayIncome > 0 && (
+                        <span className="day-total-in">+{formatVND(group.dayIncome)}</span>
+                      )}
+                      {group.dayExpense > 0 && (
+                        <span className="day-total-out">−{formatVND(group.dayExpense)}</span>
+                      )}
                     </div>
-                    {item.note && <p className="tx-note">{item.note}</p>}
                   </div>
 
-                  <div className="tx-right">
-                    <span className={`tx-amount ${item.type === 'income' ? 'is-income' : 'is-expense'}`}>
-                      {item.type === 'income' ? '+' : '−'}
-                      {formatVND(item.amount)}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-delete"
-                      onClick={() => handleDelete(item.id)}
-                      aria-label={`Xóa giao dịch ${item.category} ${formatVND(item.amount)}`}
-                    >
-                      Xóa
-                    </button>
-                  </div>
-                </li>
+                  <ul className="tx-list">
+                    {group.items.map((item) => (
+                      <li key={item.id} className="tx-item">
+                        <div className="tx-info">
+                          <span className="tx-category">{item.category}</span>
+                          {item.note && <p className="tx-note">{item.note}</p>}
+                        </div>
+
+                        <div className="tx-right">
+                          <span className={`tx-amount ${item.type === 'income' ? 'is-income' : 'is-expense'}`}>
+                            {item.type === 'income' ? '+' : '−'}
+                            {formatVND(item.amount)}
+                          </span>
+
+                          <div className="tx-actions">
+                            <button
+                              type="button"
+                              className="tx-icon-btn is-edit"
+                              onClick={() => handleOpenEdit(item)}
+                              aria-label={`Sửa ${item.category} ${formatVND(item.amount)}`}
+                              title="Sửa"
+                            >
+                              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                <path
+                                  d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5z"
+                                  stroke="currentColor"
+                                  strokeWidth="1.6"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                            </button>
+
+                            <button
+                              type="button"
+                              className="tx-icon-btn is-delete"
+                              onClick={() => handleDelete(item)}
+                              aria-label={`Xóa ${item.category} ${formatVND(item.amount)}`}
+                              title="Xóa"
+                            >
+                              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                                <path
+                                  d="M4.5 6h11M8 6V4.5h4V6m-5.5 0l.7 9.5a1 1 0 001 .9h3.6a1 1 0 001-.9L13.5 6"
+                                  stroke="currentColor"
+                                  strokeWidth="1.6"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </section>
+      </div>
+
+      <EditTransactionDialog
+        transaction={editingTx}
+        onSave={handleSaveEdit}
+        onClose={() => setEditingTx(null)}
+      />
+
+      <SyncDialog
+        open={syncDialogOpen}
+        pin={syncPin}
+        syncStatus={syncStatus}
+        syncError={syncError}
+        localCount={unsyncedLocalCount}
+        onConnect={handleConnectCloud}
+        onDisconnect={handleDisconnectCloud}
+        onSyncNow={() => syncFromCloud(syncPin)}
+        onUploadLocal={handleUploadLocalToCloud}
+        onClose={() => setSyncDialogOpen(false)}
+      />
+
+      {/* Vùng thông báo Hoàn tác xóa (Top Layer qua Popover API + fallback) */}
+      <div className="toast-region" role="region" aria-label="Thông báo">
+        <div
+          ref={toastRef}
+          id={toastId}
+          popover="manual"
+          className="undo-toast"
+          data-open={toastOpen && lastDeleted && !editingTx && !syncDialogOpen ? 'true' : 'false'}
+          onMouseEnter={() => setToastPaused(true)}
+          onMouseLeave={() => setToastPaused(false)}
+          onFocus={() => setToastPaused(true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) {
+              setToastPaused(false);
+            }
+          }}
+        >
+          {lastDeleted && (
+            <div className="undo-toast-body">
+              <span className="undo-toast-text">
+                Đã xóa <strong>{lastDeleted.item.category}</strong> · {formatVND(lastDeleted.item.amount)}
+              </span>
+              <div className="undo-toast-actions">
+                <button type="button" className="btn-toast-undo" onClick={handleUndoDelete}>
+                  Hoàn tác
+                </button>
+                <button
+                  type="button"
+                  className="btn-toast-close"
+                  popoverTarget={toastId}
+                  popoverTargetAction="hide"
+                  onClick={handleCloseToast}
+                  aria-label="Đóng thông báo"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Fallback live region cho trình duyệt chưa hỗ trợ document.ariaNotify() */}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {liveMessage}
       </div>
     </div>
   );

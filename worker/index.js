@@ -1,0 +1,471 @@
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  parseQuickInput,
+} from '../shared/quickParser.js';
+
+const AI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash',
+];
+
+const AI_TIMEOUT_MS = 15_000;
+let schemaInitialized = false;
+
+// Lấy ngày hôm nay theo múi giờ Việt Nam (UTC+7), định dạng YYYY-MM-DD
+function getTodayVN() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function formatVNDShort(amount) {
+  return `${Math.round(amount).toLocaleString('vi-VN')} ₫`;
+}
+
+// So sánh bí mật theo thời gian hằng để tránh đoán từng ký tự
+function timingSafeEqual(a, b) {
+  const enc = new TextEncoder();
+  const bufA = enc.encode(String(a));
+  const bufB = enc.encode(String(b));
+  if (bufA.length !== bufB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < bufA.length; i += 1) {
+    diff |= bufA[i] ^ bufB[i];
+  }
+  return diff === 0;
+}
+
+function extractPin(request) {
+  const auth = request.headers.get('Authorization') || '';
+  if (auth.toLowerCase().startsWith('bearer ')) {
+    return auth.slice(7).trim();
+  }
+  return (request.headers.get('X-App-Pin') || '').trim();
+}
+
+function jsonResponse(data, status = 200) {
+  return Response.json(data, {
+    status,
+    headers: {
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+// Tự động khởi tạo bảng D1 ngay lần gọi đầu tiên (không cần chạy migration thủ công)
+async function ensureSchema(db) {
+  if (schemaInitialized) return;
+  await db.batch([
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS transactions (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
+        amount INTEGER NOT NULL CHECK (amount > 0),
+        category TEXT NOT NULL,
+        date TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_transactions_date
+      ON transactions(date DESC, created_at DESC)
+    `),
+  ]);
+  schemaInitialized = true;
+}
+
+function sanitizeTransaction(raw, fallbackDate) {
+  const type = raw?.type === 'income' ? 'income' : 'expense';
+  const amount = Math.round(Number(raw?.amount));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+
+  const allowedCats = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const rawCategory = String(raw?.category || '').trim();
+  const category = allowedCats.includes(rawCategory) ? rawCategory : 'Khác';
+
+  const rawDate = String(raw?.date || '').trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fallbackDate;
+
+  const note = String(raw?.note || '').trim().slice(0, 200);
+  const id = String(raw?.id || '').trim() || crypto.randomUUID();
+  const createdAt = Number.isFinite(Number(raw?.createdAt))
+    ? Math.round(Number(raw.createdAt))
+    : Date.now();
+
+  return { id, type, amount, category, date, note, createdAt };
+}
+
+async function insertTransactions(db, items) {
+  if (!items.length) return [];
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO transactions (id, type, amount, category, date, note, created_at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+  `);
+  await db.batch(
+    items.map((item) =>
+      stmt.bind(
+        item.id,
+        item.type,
+        item.amount,
+        item.category,
+        item.date,
+        item.note,
+        item.createdAt,
+      ),
+    ),
+  );
+  return items;
+}
+
+function buildQuickSummaryMessage(items) {
+  if (items.length === 1) {
+    const it = items[0];
+    const sign = it.type === 'income' ? '+' : '−';
+    const suffix = it.note ? ` (${it.note})` : '';
+    return `Đã lưu: ${it.category} ${sign}${formatVNDShort(it.amount)}${suffix}`;
+  }
+  let totalExpense = 0;
+  let totalIncome = 0;
+  for (const it of items) {
+    if (it.type === 'income') totalIncome += it.amount;
+    else totalExpense += it.amount;
+  }
+  const parts = [];
+  if (totalExpense > 0) parts.push(`Chi ${formatVNDShort(totalExpense)}`);
+  if (totalIncome > 0) parts.push(`Thu ${formatVNDShort(totalIncome)}`);
+  return `Đã lưu ${items.length} khoản (${parts.join(' · ')})`;
+}
+
+async function callGeminiModel({ model, apiKey, parts }) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+  // Tắt hoặc giảm thinking xuống tối thiểu để phản hồi nhanh ~2s
+  const thinkingAttempts = [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null];
+
+  for (const thinkingConfig of thinkingAttempts) {
+    const generationConfig = {
+      temperature: 0.1,
+      maxOutputTokens: 1024,
+      responseMimeType: 'application/json',
+      ...(thinkingConfig ? { thinkingConfig } : {}),
+    };
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig,
+      }),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+    });
+
+    if (res.status === 400 && thinkingConfig) {
+      // Model không hỗ trợ thinkingLevel này -> thử mức tiếp theo
+      continue;
+    }
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}: ${errText.slice(0, 140)}`);
+    }
+
+    const data = await res.json();
+    const textOut = data?.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text || '')
+      .join('')
+      .trim();
+
+    if (!textOut) {
+      throw new Error('Phản hồi AI rỗng');
+    }
+    return textOut;
+  }
+
+  throw new Error('Không thể gọi model AI');
+}
+
+function parseAiJsonItems(rawJsonText, fallbackDate) {
+  const cleaned = rawJsonText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned);
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.items)
+      ? parsed.items
+      : [parsed];
+
+  const validItems = [];
+  const baseTime = Date.now();
+  rawList.forEach((entry, idx) => {
+    const item = sanitizeTransaction(
+      { ...entry, createdAt: baseTime + idx },
+      fallbackDate,
+    );
+    if (item) validItems.push(item);
+  });
+  return validItems;
+}
+
+async function extractTransactionsWithAI({ text, imageBase64, mimeType, todayVN, apiKey }) {
+  const prompt = [
+    `Hôm nay là ${todayVN} (giờ Việt Nam).`,
+    'Hãy trích xuất tất cả các khoản thu/chi từ nội dung (văn bản và/hoặc ảnh hóa đơn, ảnh chuyển khoản ngân hàng).',
+    'Chỉ trả về JSON hợp lệ dạng: {"items":[{"type":"expense"|"income","amount":number,"category":string,"date":"YYYY-MM-DD","note":string}]}',
+    `Danh mục expense hợp lệ: ${EXPENSE_CATEGORIES.join(', ')}.`,
+    `Danh mục income hợp lệ: ${INCOME_CATEGORIES.join(', ')}.`,
+    'Quy tắc: amount là số nguyên VNĐ (> 0); nếu không rõ ngày dùng hôm nay; note ngắn gọn rõ món/nội dung; không bịa thêm khoản không có.',
+    text ? `Nội dung người dùng nhập: ${text}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const parts = [{ text: prompt }];
+  if (imageBase64) {
+    const cleanBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+    parts.push({
+      inlineData: {
+        mimeType: mimeType || 'image/jpeg',
+        data: cleanBase64,
+      },
+    });
+  }
+
+  let lastError = null;
+  for (const model of AI_MODELS) {
+    try {
+      const rawOut = await callGeminiModel({ model, apiKey, parts });
+      const items = parseAiJsonItems(rawOut, todayVN);
+      if (items.length > 0) {
+        return { items, model };
+      }
+      lastError = new Error('AI không tìm thấy giao dịch nào hợp lệ.');
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('Không thể phân tích bằng AI lúc này.');
+}
+
+async function parseQuickBody(request) {
+  const contentType = (request.headers.get('Content-Type') || '').toLowerCase();
+
+  if (contentType.includes('application/json')) {
+    return await request.json();
+  }
+
+  if (contentType.includes('application/x-www-form-urlencoded')) {
+    const raw = await request.text();
+    const params = new URLSearchParams(raw);
+    return {
+      text: params.get('text') || params.get('q') || '',
+      today: params.get('today') || undefined,
+    };
+  }
+
+  // Hỗ trợ gửi thẳng text thuần từ Apple Shortcuts (rất dễ cài)
+  const rawText = await request.text();
+  try {
+    const maybeJson = JSON.parse(rawText);
+    if (maybeJson && typeof maybeJson === 'object') return maybeJson;
+  } catch {
+    // Không phải JSON -> coi là văn bản thuần
+  }
+  return { text: rawText };
+}
+
+async function handleApiRequest(request, env, url) {
+  const method = request.method.toUpperCase();
+  const path = url.pathname;
+
+  // Endpoint kiểm tra cấu hình server (không trả dữ liệu riêng tư)
+  if (path === '/api/health' && method === 'GET') {
+    return jsonResponse({
+      ok: true,
+      hasDb: Boolean(env.DB),
+      hasSecret: Boolean(env.APP_SECRET),
+      hasAi: Boolean(env.GEMINI_API_KEY),
+    });
+  }
+
+  // Kiểm tra cấu hình hạ tầng trước
+  if (!env.APP_SECRET) {
+    return jsonResponse(
+      { ok: false, error: 'Chưa cài biến bí mật APP_SECRET trong Cloudflare Workers.' },
+      503,
+    );
+  }
+
+  if (!env.DB) {
+    return jsonResponse(
+      { ok: false, error: 'Chưa gắn Cloudflare D1 database (binding DB) vào wrangler.jsonc.' },
+      503,
+    );
+  }
+
+  // Xác thực Mã PIN cá nhân cho mọi route đọc/ghi dữ liệu
+  const pin = extractPin(request);
+  if (!pin || !timingSafeEqual(pin, env.APP_SECRET)) {
+    return jsonResponse({ ok: false, error: 'Sai Mã PIN đồng bộ.' }, 401);
+  }
+
+  await ensureSchema(env.DB);
+  const todayVN = getTodayVN();
+
+  // 1. GET /api/transactions -> Lấy toàn bộ lịch sử
+  if (path === '/api/transactions' && method === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT id, type, amount, category, date, note, created_at AS createdAt FROM transactions ORDER BY date DESC, created_at DESC',
+    ).all();
+    return jsonResponse({ ok: true, transactions: results || [] });
+  }
+
+  // 2. POST /api/transactions -> Thêm 1 hoặc nhiều giao dịch (dùng cả khi đẩy dữ liệu local lên Cloud)
+  if (path === '/api/transactions' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const rawItems = Array.isArray(body?.items) ? body.items : body ? [body] : [];
+    const baseTime = Date.now();
+    const validItems = rawItems
+      .map((entry, idx) => sanitizeTransaction({ ...entry, createdAt: entry?.createdAt ?? baseTime + idx }, todayVN))
+      .filter(Boolean);
+
+    if (validItems.length === 0) {
+      return jsonResponse({ ok: false, error: 'Dữ liệu giao dịch không hợp lệ.' }, 400);
+    }
+
+    await insertTransactions(env.DB, validItems);
+    return jsonResponse({ ok: true, items: validItems }, 201);
+  }
+
+  // 3. PUT / DELETE /api/transactions/:id
+  const txIdMatch = path.match(/^\/api\/transactions\/([^/]+)$/);
+  if (txIdMatch) {
+    const id = decodeURIComponent(txIdMatch[1]);
+
+    if (method === 'PUT') {
+      const body = await request.json().catch(() => null);
+      const updated = sanitizeTransaction({ ...body, id }, todayVN);
+      if (!updated) {
+        return jsonResponse({ ok: false, error: 'Dữ liệu cập nhật không hợp lệ.' }, 400);
+      }
+
+      await env.DB.prepare(
+        'UPDATE transactions SET type = ?1, amount = ?2, category = ?3, date = ?4, note = ?5 WHERE id = ?6',
+      )
+        .bind(updated.type, updated.amount, updated.category, updated.date, updated.note, id)
+        .run();
+
+      return jsonResponse({ ok: true, item: updated });
+    }
+
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM transactions WHERE id = ?1').bind(id).run();
+      return jsonResponse({ ok: true, id });
+    }
+  }
+
+  // 4. POST /api/quick -> Nhập nhanh từ Apple Shortcuts hoặc Web (JS thuần -> fallback Gemini AI)
+  if (path === '/api/quick' && method === 'POST') {
+    const body = await parseQuickBody(request);
+    const text = String(body?.text || '').trim();
+    const imageBase64 = typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+    const mimeType = typeof body?.mimeType === 'string' ? body.mimeType : 'image/jpeg';
+    const refToday =
+      typeof body?.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.today)
+        ? body.today
+        : todayVN;
+
+    if (!text && !imageBase64) {
+      return jsonResponse({ ok: false, error: 'Chưa có nội dung hoặc ảnh để phân tích.' }, 400);
+    }
+
+    // Lớp 1: Câu đơn không có ảnh -> dùng JS thuần (0ms, 0 token)
+    if (!imageBase64) {
+      const localResult = parseQuickInput(text, refToday);
+      if (localResult.ok) {
+        const savedItem = sanitizeTransaction(localResult.item, refToday);
+        await insertTransactions(env.DB, [savedItem]);
+        return jsonResponse(
+          {
+            ok: true,
+            mode: 'js',
+            items: [savedItem],
+            message: buildQuickSummaryMessage([savedItem]),
+          },
+          201,
+        );
+      }
+    }
+
+    // Lớp 2: Câu dài nhiều món, chữ viết số, hoặc ảnh hóa đơn -> gọi Gemini Flash Lite
+    if (!env.GEMINI_API_KEY) {
+      return jsonResponse(
+        {
+          ok: false,
+          error:
+            'Câu này cần AI tách (nhiều món hoặc có ảnh). Hãy thêm GEMINI_API_KEY vào Secrets trên Cloudflare.',
+        },
+        400,
+      );
+    }
+
+    try {
+      const { items, model } = await extractTransactionsWithAI({
+        text,
+        imageBase64,
+        mimeType,
+        todayVN: refToday,
+        apiKey: env.GEMINI_API_KEY,
+      });
+
+      await insertTransactions(env.DB, items);
+      return jsonResponse(
+        {
+          ok: true,
+          mode: 'ai',
+          model,
+          items,
+          message: buildQuickSummaryMessage(items),
+        },
+        201,
+      );
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: `AI chưa tách được giao dịch: ${err.message}` },
+        422,
+      );
+    }
+  }
+
+  return jsonResponse({ ok: false, error: 'Không tìm thấy API.' }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/')) {
+      try {
+        return await handleApiRequest(request, env, url);
+      } catch (err) {
+        return jsonResponse({ ok: false, error: `Lỗi server: ${err.message}` }, 500);
+      }
+    }
+
+    // Mọi đường dẫn không phải /api/ -> phục vụ web tĩnh (React PWA)
+    return env.ASSETS.fetch(request);
+  },
+};
