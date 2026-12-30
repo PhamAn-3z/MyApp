@@ -19,7 +19,9 @@ import {
   groupItemsBy,
   normalizeText,
 } from '../utils.js';
+import { parseBankStatementXlsx } from '../statementParser.js';
 import EditTransactionDialog from './EditTransactionDialog.jsx';
+import ImportStatementDialog from './ImportStatementDialog.jsx';
 import SyncDialog from './SyncDialog.jsx';
 
 const UNDO_TOAST_MS = 6000;
@@ -76,8 +78,10 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const [filterType, setFilterType] = useState('all');
   const [filterCategory, setFilterCategory] = useState('all');
 
-  // State sửa giao dịch & hoàn tác xóa
+  // State sửa giao dịch, nhập sao kê & hoàn tác xóa
   const [editingTx, setEditingTx] = useState(null);
+  const [importPreview, setImportPreview] = useState(null); // { bankName, items }
+  const [importSaving, setImportSaving] = useState(false);
   const [lastDeleted, setLastDeleted] = useState(null);
   const [toastOpen, setToastOpen] = useState(false);
   const [toastPaused, setToastPaused] = useState(false);
@@ -86,6 +90,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const amountInputRef = useRef(null);
   const quickInputRef = useRef(null);
   const imageInputRef = useRef(null);
+  const statementInputRef = useRef(null);
   const toastRef = useRef(null);
   const historyHeadingRef = useRef(null);
   const transactionsRef = useRef(transactions);
@@ -185,7 +190,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     if (!el || typeof el.showPopover !== 'function') return;
 
     try {
-      if (toastOpen && lastDeleted && !editingTx && !syncDialogOpen) {
+      if (toastOpen && lastDeleted && !editingTx && !syncDialogOpen && !importPreview) {
         if (!el.matches(':popover-open')) {
           el.showPopover();
         }
@@ -195,7 +200,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     } catch {
       // Bỏ qua nếu trạng thái popover đang chuyển tiếp
     }
-  }, [toastOpen, lastDeleted, editingTx, syncDialogOpen]);
+  }, [toastOpen, lastDeleted, editingTx, syncDialogOpen, importPreview]);
 
   // Đồng bộ ngược khi người dùng đóng toast bằng nút native popoverTargetAction="hide"
   useEffect(() => {
@@ -214,7 +219,9 @@ export default function ExpenseView({ autoFocusQuick = false }) {
 
   // Tự đóng toast sau 6 giây (tạm dừng nếu chuột đang hover hoặc bàn phím đang focus bên trong)
   useEffect(() => {
-    if (!toastOpen || !lastDeleted || toastPaused || editingTx || syncDialogOpen) return undefined;
+    if (!toastOpen || !lastDeleted || toastPaused || editingTx || syncDialogOpen || importPreview) {
+      return undefined;
+    }
 
     const timer = window.setTimeout(() => {
       const el = toastRef.current;
@@ -223,7 +230,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }, UNDO_TOAST_MS);
 
     return () => window.clearTimeout(timer);
-  }, [toastOpen, lastDeleted, toastPaused, editingTx, syncDialogOpen]);
+  }, [toastOpen, lastDeleted, toastPaused, editingTx, syncDialogOpen, importPreview]);
 
   // Tự ẩn dòng phản hồi nhập nhanh sau 4 giây
   useEffect(() => {
@@ -339,6 +346,63 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       setQuickFeedback({ kind: 'err', text: err.message });
     } finally {
       setQuickBusy(false);
+    }
+  }
+
+  async function handleStatementFilePick(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setQuickFeedback(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const parsed = await parseBankStatementXlsx(buffer, transactionsRef.current);
+      setToastOpen(false);
+      setImportPreview(parsed);
+    } catch (err) {
+      setQuickFeedback({ kind: 'err', text: err.message || 'Không đọc được file Excel sao kê.' });
+    }
+  }
+
+  async function handleConfirmImport(chosenItems) {
+    if (!chosenItems.length || importSaving) return;
+    setImportSaving(true);
+    try {
+      const existingIds = new Set(transactionsRef.current.map((tx) => tx.id));
+      const freshItems = chosenItems.filter((it) => !existingIds.has(it.id));
+
+      if (freshItems.length > 0) {
+        setTransactions((prev) => [...freshItems, ...prev]);
+        // Nhảy sang tháng mới nhất trong các giao dịch vừa nhập
+        const newestDate = freshItems.reduce(
+          (max, it) => (it.date > max ? it.date : max),
+          freshItems[0].date,
+        );
+        setSelectedMonth(newestDate.slice(0, 7));
+
+        if (syncPin && syncStatus === 'connected') {
+          await createCloudTransactions(syncPin, freshItems);
+        }
+      }
+
+      const bankLabel = importPreview?.bankName || 'Excel';
+      setImportPreview(null);
+      setQuickFeedback({
+        kind: 'ok',
+        text: `Đã nhập ${freshItems.length} giao dịch từ ${bankLabel}.`,
+      });
+      announce(`Đã nhập ${freshItems.length} giao dịch từ sao kê`);
+    } catch (err) {
+      setSyncStatus('error');
+      setSyncError(err.message || 'Lỗi đẩy sao kê lên Cloud.');
+      setQuickFeedback({
+        kind: 'err',
+        text: `Đã lưu trên máy, nhưng đồng bộ Cloud lỗi: ${err.message}`,
+      });
+      setImportPreview(null);
+    } finally {
+      setImportSaving(false);
     }
   }
 
@@ -709,6 +773,39 @@ export default function ExpenseView({ autoFocusQuick = false }) {
               onChange={(e) => setQuickText(e.target.value)}
               disabled={quickBusy}
             />
+
+            <input
+              ref={statementInputRef}
+              type="file"
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="visually-hidden"
+              onChange={handleStatementFilePick}
+            />
+
+            <button
+              type="button"
+              className="btn-camera"
+              onClick={() => statementInputRef.current?.click()}
+              disabled={quickBusy}
+              aria-label="Nhập file Excel sao kê ngân hàng"
+              title="Nhập file Excel sao kê (.xlsx)"
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path
+                  d="M5 3.5h6.5L15.5 7.5v9a1 1 0 01-1 1h-9.5a1 1 0 01-1-1v-12a1 1 0 011-1z"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M11.5 3.5v4h4M7.2 11h5.6M7.2 14h3.6"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
 
             <input
               ref={imageInputRef}
@@ -1131,6 +1228,15 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         onClose={() => setEditingTx(null)}
       />
 
+      <ImportStatementDialog
+        open={Boolean(importPreview)}
+        bankName={importPreview?.bankName}
+        initialItems={importPreview?.items}
+        saving={importSaving}
+        onConfirm={handleConfirmImport}
+        onClose={() => setImportPreview(null)}
+      />
+
       <SyncDialog
         open={syncDialogOpen}
         pin={syncPin}
@@ -1151,7 +1257,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
           id={toastId}
           popover="manual"
           className="undo-toast"
-          data-open={toastOpen && lastDeleted && !editingTx && !syncDialogOpen ? 'true' : 'false'}
+          data-open={toastOpen && lastDeleted && !editingTx && !syncDialogOpen && !importPreview ? 'true' : 'false'}
           onMouseEnter={() => setToastPaused(true)}
           onMouseLeave={() => setToastPaused(false)}
           onFocus={() => setToastPaused(true)}

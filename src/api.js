@@ -51,12 +51,18 @@ export function fetchCloudTransactions(pin) {
   return apiRequest('/api/transactions', { pin });
 }
 
-export function createCloudTransactions(pin, items) {
-  return apiRequest('/api/transactions', {
-    method: 'POST',
-    pin,
-    body: { items },
-  });
+export async function createCloudTransactions(pin, items) {
+  const CHUNK_SIZE = 40;
+  let lastRes = null;
+  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+    const chunk = items.slice(i, i + CHUNK_SIZE);
+    lastRes = await apiRequest('/api/transactions', {
+      method: 'POST',
+      pin,
+      body: { items: chunk },
+    });
+  }
+  return lastRes;
 }
 
 export function updateCloudTransaction(pin, item) {

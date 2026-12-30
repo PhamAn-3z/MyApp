@@ -3,3 +3,9 @@ dist
 .env
 .env.local
 *.log
+
+# Khóa an toàn: tuyệt đối không đưa file sao kê ngân hàng lên GitHub
+*.xlsx
+*.xls
+*.csv
+*.pdf

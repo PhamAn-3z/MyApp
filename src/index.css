@@ -930,9 +930,18 @@ input:user-invalid {
 
 .quick-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 0.45rem;
   align-items: center;
+}
+
+@media (max-width: 480px) {
+  .quick-form {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .quick-input {
+    grid-column: 1 / -1;
+  }
 }
 
 .quick-input {
@@ -1165,6 +1174,227 @@ input:user-invalid {
   background: #e2e8f0;
   color: var(--text);
   font-size: 0.82rem;
+}
+
+/* Hộp thoại Xem trước & Nhập sao kê Excel */
+.import-dialog {
+  width: min(640px, calc(100% - 1.5rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  overflow: hidden;
+}
+
+.import-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.import-header {
+  padding: 1rem 1.15rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.import-header .dialog-head {
+  margin-block-end: 0.7rem;
+}
+
+.import-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.import-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.import-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.import-tab {
+  min-height: 32px;
+  padding: 0 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #f8fafc;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.import-tab.is-active {
+  background: #e0f2fe;
+  border-color: #38bdf8;
+  color: var(--primary);
+}
+
+.import-bulk-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.import-list {
+  list-style: none;
+  margin: 0;
+  padding: 0.35rem 1.15rem;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 160px;
+}
+
+.import-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.import-row:last-child {
+  border-bottom: 0;
+}
+
+.import-row.is-unchecked {
+  opacity: 0.55;
+}
+
+.import-check {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  margin: 0;
+}
+
+.import-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.import-top-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.import-note {
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.import-badge {
+  padding: 0.06rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.import-badge.is-self {
+  background: #f3e8ff;
+  color: #6d28d9;
+}
+
+.import-badge.is-dupe {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.import-badge.is-tag {
+  background: #f1f5f9;
+  color: var(--text-muted);
+}
+
+.import-sub-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.import-date {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.import-cat-select {
+  width: auto;
+  min-height: 30px;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.82rem;
+  border-width: 1px;
+  border-color: var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.import-amt {
+  font-weight: 700;
+  font-size: 0.94rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.import-amt.is-income {
+  color: var(--income);
+}
+
+.import-amt.is-expense {
+  color: var(--expense);
+}
+
+.import-footer {
+  padding: 0.85rem 1.15rem;
+  border-top: 1px solid var(--border);
+  background: #f8fafc;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-shrink: 0;
+}
+
+.import-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.import-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-inline-start: auto;
+}
+
+.import-footer-actions .btn-primary {
+  width: auto;
+  padding: 0 1.15rem;
+  white-space: nowrap;
 }
 
 /* Thông báo Hoàn tác xóa (Popover API + fallback) */
