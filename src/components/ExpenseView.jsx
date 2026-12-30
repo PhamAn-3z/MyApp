@@ -22,9 +22,12 @@ import {
 } from '../constants.js';
 import { DEFAULT_STATEMENT_RULES } from '../defaultRules.js';
 import {
+  combineDateTimeToTimestamp,
   formatDayGroupLabel,
   formatVND,
   getCurrentMonth,
+  getCurrentTimeHHMM,
+  getTimeHHMM,
   getTodayISO,
   groupItemsBy,
   normalizeText,
@@ -115,6 +118,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const [amountText, setAmountText] = useState('');
   const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
   const [date, setDate] = useState(getTodayISO);
+  const [time, setTime] = useState(getCurrentTimeHHMM);
   const [note, setNote] = useState('');
   const [amountError, setAmountError] = useState('');
 
@@ -651,12 +655,13 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       category,
       date,
       note: note.trim(),
-      createdAt: Date.now(),
+      createdAt: combineDateTimeToTimestamp(date, time),
     };
 
     setTransactions((prev) => [newItem, ...prev]);
     setSelectedMonth(date.slice(0, 7));
     setAmountText('');
+    setTime(getCurrentTimeHHMM());
     setNote('');
     setAmountError('');
 
@@ -738,9 +743,9 @@ export default function ExpenseView({ autoFocusQuick = false }) {
 
   const monthlyTransactions = useMemo(() => {
     const inMonth = transactions.filter((item) => item.date.startsWith(selectedMonth));
-    return typeof inMonth.toSorted === 'function'
-      ? inMonth.toSorted((a, b) => b.date.localeCompare(a.date))
-      : inMonth.slice().sort((a, b) => b.date.localeCompare(a.date));
+    const cmp = (a, b) =>
+      b.date.localeCompare(a.date) || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+    return typeof inMonth.toSorted === 'function' ? inMonth.toSorted(cmp) : inMonth.slice().sort(cmp);
   }, [transactions, selectedMonth]);
 
   const summary = useMemo(() => {
@@ -1101,23 +1106,23 @@ export default function ExpenseView({ autoFocusQuick = false }) {
               )}
             </div>
 
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="category">Danh mục</label>
-                <select
-                  id="category"
-                  name="category"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                >
-                  {categories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="field">
+              <label htmlFor="category">Danh mục</label>
+              <select
+                id="category"
+                name="category"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                {categories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
 
+            <div className="field-row">
               <div className="field">
                 <label htmlFor="date">Ngày</label>
                 <input
@@ -1126,6 +1131,17 @@ export default function ExpenseView({ autoFocusQuick = false }) {
                   type="date"
                   value={date}
                   onChange={(e) => e.target.value && setDate(e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="time">Giờ</label>
+                <input
+                  id="time"
+                  name="time"
+                  type="time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
                 />
               </div>
             </div>
@@ -1326,12 +1342,17 @@ export default function ExpenseView({ autoFocusQuick = false }) {
                   </div>
 
                   <ul className="tx-list">
-                    {group.items.map((item) => (
-                      <li key={item.id} className="tx-item">
-                        <div className="tx-info">
-                          <span className="tx-category">{item.category}</span>
-                          {item.note && <p className="tx-note">{item.note}</p>}
-                        </div>
+                    {group.items.map((item) => {
+                      const txTime = getTimeHHMM(item.createdAt);
+                      return (
+                        <li key={item.id} className="tx-item">
+                          <div className="tx-info">
+                            <div className="tx-cat-row">
+                              <span className="tx-category">{item.category}</span>
+                              {txTime && <span className="tx-time">{txTime}</span>}
+                            </div>
+                            {item.note && <p className="tx-note">{item.note}</p>}
+                          </div>
 
                         <div className="tx-right">
                           <span className={`tx-amount ${item.type === 'income' ? 'is-income' : 'is-expense'}`}>
@@ -1377,7 +1398,8 @@ export default function ExpenseView({ autoFocusQuick = false }) {
                           </div>
                         </div>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 </div>
               ))}

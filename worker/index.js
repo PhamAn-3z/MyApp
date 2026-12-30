@@ -457,9 +457,17 @@ async function handleApiRequest(request, env, url) {
       }
 
       await env.DB.prepare(
-        'UPDATE transactions SET type = ?1, amount = ?2, category = ?3, date = ?4, note = ?5 WHERE id = ?6',
+        'UPDATE transactions SET type = ?1, amount = ?2, category = ?3, date = ?4, note = ?5, created_at = ?6 WHERE id = ?7',
       )
-        .bind(updated.type, updated.amount, updated.category, updated.date, updated.note, id)
+        .bind(
+          updated.type,
+          updated.amount,
+          updated.category,
+          updated.date,
+          updated.note,
+          updated.createdAt,
+          id,
+        )
         .run();
 
       return jsonResponse({ ok: true, item: updated });

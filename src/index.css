@@ -369,6 +369,7 @@ label {
   input[type='password'],
   input[type='search'],
   input[type='date'],
+  input[type='time'],
   input[type='month'],
   select,
   textarea
@@ -802,8 +803,21 @@ input:user-invalid {
   flex: 1;
 }
 
+.tx-cat-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
 .tx-category {
   font-weight: 600;
+}
+
+.tx-time {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .tx-note {
@@ -2849,7 +2863,7 @@ input:user-invalid {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.48rem 0.75rem;
+  padding: 0.42rem 0.6rem;
   margin-block-end: 0.9rem;
   border-radius: 10px;
   background: #f8fafc;
@@ -2858,16 +2872,94 @@ input:user-invalid {
   font-variant-numeric: tabular-nums;
 }
 
+.chart-period-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.chart-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .chart-step-btn:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+}
+
+.chart-mini-btn,
+.chart-drill-btn {
+  min-height: 28px;
+  padding: 0 0.55rem;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chart-mini-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.chart-mini-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.chart-drill-btn {
+  border: 1px solid #7dd3fc;
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.chart-drill-btn:hover {
+  background: #bae6fd;
+}
+
 .chart-focus-label {
   font-weight: 700;
   color: var(--text);
+  padding: 0 0.15rem;
+}
+
+.chart-focus-label.is-focused {
+  color: var(--primary);
+}
+
+.chart-focus-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-inline-start: auto;
 }
 
 .chart-focus-nums {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.7rem;
 }
 
 .chart-body {
@@ -2905,10 +2997,10 @@ input:user-invalid {
 }
 
 .chart-canvas.is-range-week {
-  min-width: max(100%, 420px);
+  min-width: max(100%, 360px);
 }
 
-.chart-canvas.is-range-month {
+.chart-canvas.is-range-year {
   min-width: max(100%, 440px);
 }
 
@@ -2955,7 +3047,7 @@ input:user-invalid {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 0.1rem;
+  padding: 0 0.1rem 0.2rem;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -2984,6 +3076,10 @@ input:user-invalid {
   gap: 3px;
 }
 
+.chart-canvas.is-range-day .chart-bars {
+  gap: 6px;
+}
+
 .chart-canvas.is-dense .chart-bars {
   gap: 1.5px;
 }
@@ -2995,8 +3091,9 @@ input:user-invalid {
   transition: height 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.chart-canvas.is-range-year .chart-bar {
-  width: min(26px, 38%);
+.chart-canvas.is-range-day .chart-bar {
+  width: min(30px, 38%);
+  border-radius: 6px 6px 0 0;
 }
 
 .chart-canvas.is-range-week .chart-bar {
@@ -3020,14 +3117,34 @@ input:user-invalid {
   min-height: 3px;
 }
 
-.chart-x-label {
-  height: 22px;
+.chart-x-wrap {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin-top: 0.2rem;
+  min-height: 22px;
+  margin-top: 0.24rem;
+  gap: 0.08rem;
+}
+
+.chart-x-label {
   font-size: 0.74rem;
   font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chart-canvas.is-range-day .chart-x-label {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.chart-x-sub {
+  font-size: 0.67rem;
+  line-height: 1.15;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

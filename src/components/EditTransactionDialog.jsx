@@ -1,5 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../constants.js';
+import {
+  combineDateTimeToTimestamp,
+  getCurrentTimeHHMM,
+  getTimeHHMM,
+} from '../utils.js';
 
 export default function EditTransactionDialog({ transaction, onSave, onClose }) {
   const dialogRef = useRef(null);
@@ -9,12 +14,14 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
   const amountErrorId = useId();
   const categoryId = useId();
   const dateId = useId();
+  const timeId = useId();
   const noteId = useId();
 
   const [type, setType] = useState('expense');
   const [amountText, setAmountText] = useState('');
   const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
   const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
   const [note, setNote] = useState('');
   const [amountError, setAmountError] = useState('');
 
@@ -28,6 +35,7 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
       setAmountText(String(transaction.amount));
       setCategory(transaction.category);
       setDate(transaction.date);
+      setTime(getTimeHHMM(transaction.createdAt) || getCurrentTimeHHMM());
       setNote(transaction.note || '');
       setAmountError('');
 
@@ -111,13 +119,21 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
       return;
     }
 
+    const nextDate = date || transaction.date;
+    const origTime = getTimeHHMM(transaction.createdAt);
+    const dateOrTimeChanged = nextDate !== transaction.date || (time && time !== origTime);
+    const nextCreatedAt = dateOrTimeChanged
+      ? combineDateTimeToTimestamp(nextDate, time)
+      : transaction.createdAt;
+
     onSave({
       ...transaction,
       type,
       amount: numericAmount,
       category,
-      date: date || transaction.date,
+      date: nextDate,
       note: note.trim(),
+      createdAt: nextCreatedAt,
     });
   }
 
@@ -193,23 +209,23 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
           )}
         </div>
 
-        <div className="field-row">
-          <div className="field">
-            <label htmlFor={categoryId}>Danh mục</label>
-            <select
-              id={categoryId}
-              name="category"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              {categories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="field">
+          <label htmlFor={categoryId}>Danh mục</label>
+          <select
+            id={categoryId}
+            name="category"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
 
+        <div className="field-row">
           <div className="field">
             <label htmlFor={dateId}>Ngày</label>
             <input
@@ -218,6 +234,17 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
               type="date"
               value={date}
               onChange={(e) => e.target.value && setDate(e.target.value)}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor={timeId}>Giờ</label>
+            <input
+              id={timeId}
+              name="time"
+              type="time"
+              value={time}
+              onChange={(e) => setTime(e.target.value)}
             />
           </div>
         </div>

@@ -20,6 +20,56 @@ export function getCurrentMonth() {
   return getTodayISO().slice(0, 7);
 }
 
+// Lấy giờ hiện tại dạng HH:MM (theo giờ máy người dùng)
+export function getCurrentTimeHHMM() {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mi = String(now.getMinutes()).padStart(2, '0');
+  return `${hh}:${mi}`;
+}
+
+// Trích xuất HH:MM từ timestamp createdAt (trả về '' nếu không hợp lệ)
+export function getTimeHHMM(createdAt) {
+  const ts = Number(createdAt);
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return '';
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mi = String(dt.getMinutes()).padStart(2, '0');
+  return `${hh}:${mi}`;
+}
+
+// Ghép ngày YYYY-MM-DD và giờ HH:MM thành timestamp mili-giây theo giờ địa phương
+export function combineDateTimeToTimestamp(isoDate, hhmm) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return Date.now();
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const now = new Date();
+  let hh = now.getHours();
+  let mi = now.getMinutes();
+  if (typeof hhmm === 'string' && /^\d{2}:\d{2}$/.test(hhmm)) {
+    const [parsedH, parsedM] = hhmm.split(':').map(Number);
+    if (parsedH >= 0 && parsedH <= 23 && parsedM >= 0 && parsedM <= 59) {
+      hh = parsedH;
+      mi = parsedM;
+    }
+  }
+  const dt = new Date(y, m - 1, d, hh, mi, 0, 0);
+  return Number.isNaN(dt.getTime()) ? Date.now() : dt.getTime();
+}
+
+// Chia 24h thành 4 buổi: Sáng (5h–10h), Trưa (10h–15h), Tối (15h–22h30), Đêm (22h30–5h)
+export function getDaySessionId(createdAt) {
+  const ts = Number(createdAt);
+  if (!Number.isFinite(ts) || ts <= 0) return 'sang';
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return 'sang';
+  const mins = dt.getHours() * 60 + dt.getMinutes();
+  if (mins >= 300 && mins < 600) return 'sang';
+  if (mins >= 600 && mins < 900) return 'trua';
+  if (mins >= 900 && mins < 1350) return 'toi';
+  return 'dem';
+}
+
 // Đổi YYYY-MM-DD -> DD/MM/YYYY cho dễ đọc
 export function formatDateVN(isoDate) {
   const [y, m, d] = isoDate.split('-');
