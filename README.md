@@ -25,6 +25,7 @@
 - **Đồng bộ đám mây (Cloudflare D1):** bảo vệ bằng Mã PIN (`APP_SECRET`), hỗ trợ API `/api/quick` cho Apple Shortcuts.
 
 ### 3. Tài liệu (Docs — kiểu Notion / Google Docs)
+- Danh sách gọn kiểu Notion (chỉ hiện **Tiêu đề + giờ cập nhật**), tìm kiếm được cả trong nội dung bài.
 - Soạn thảo trực quan WYSIWYG: H1/H2, in đậm/nghiêng/gạch chân/gạch ngang, highlight, danh sách, **checklist tương tác**, trích dẫn, khối code, phím tắt markdown (`# `, `- `, `[] `, `> `).
 - Chống XSS (`setHTML` / `DOMPurify` + lọc tầng server), tự động lưu và đồng bộ lên Cloudflare D1.
 

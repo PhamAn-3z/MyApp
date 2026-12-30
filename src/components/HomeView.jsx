@@ -418,7 +418,6 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
                         <span className="home-mm-name">{doc.title || 'Chưa có tiêu đề'}</span>
                         <span className="home-mm-count">{formatShortTime(doc.updatedAt)}</span>
                       </div>
-                      {doc.excerpt && <span className="home-doc-excerpt">{doc.excerpt}</span>}
                     </button>
                   </li>
                 ))}

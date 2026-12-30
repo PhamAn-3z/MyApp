@@ -649,7 +649,6 @@ export default function DocsView({ initialDocId = '' }) {
                     <span className="docs-item-title">{doc.title || 'Chưa có tiêu đề'}</span>
                     <span className="docs-item-time">{formatShortUpdated(doc.updatedAt)}</span>
                   </div>
-                  {doc.excerpt && <span className="docs-item-excerpt">{doc.excerpt}</span>}
                 </button>
               </li>
             );

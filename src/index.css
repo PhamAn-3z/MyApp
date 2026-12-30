@@ -2338,10 +2338,10 @@ input:user-invalid {
   width: 100%;
   min-width: 0;
   max-width: 100%;
+  min-height: 44px;
   display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  padding: 0.55rem 0.75rem;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: #f8fafc;
@@ -2362,15 +2362,6 @@ input:user-invalid {
   justify-content: space-between;
   gap: 0.5rem;
   width: 100%;
-}
-
-.home-doc-excerpt {
-  width: 100%;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .home-new-doc-btn {
@@ -2446,10 +2437,10 @@ input:user-invalid {
   width: 100%;
   min-width: 0;
   max-width: 100%;
+  min-height: 44px;
   display: flex;
-  flex-direction: column;
-  gap: 0.18rem;
-  padding: 0.55rem 0.7rem;
+  align-items: center;
+  padding: 0.5rem 0.7rem;
   border: 1.5px solid transparent;
   border-radius: 11px;
   background: transparent;
@@ -2491,15 +2482,6 @@ input:user-invalid {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
-}
-
-.docs-item-excerpt {
-  width: 100%;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .docs-paper {
