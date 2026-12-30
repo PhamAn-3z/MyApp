@@ -900,6 +900,7 @@ export default function DocsView({ initialDocId = '' }) {
           className="doc-title-input"
           placeholder="Tiêu đề trang..."
           aria-label="Tiêu đề tài liệu"
+          spellCheck={false}
           value={activeDoc?.title || ''}
           onChange={handleTitleChange}
           onKeyDown={(e) => {
@@ -916,6 +917,7 @@ export default function DocsView({ initialDocId = '' }) {
           className="doc-editor"
           contentEditable
           suppressContentEditableWarning
+          spellCheck={false}
           role="textbox"
           aria-multiline="true"
           aria-label="Nội dung tài liệu"

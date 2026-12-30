@@ -2461,6 +2461,7 @@ input:user-invalid {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  min-width: 0;
   min-height: 62vh;
 }
 
