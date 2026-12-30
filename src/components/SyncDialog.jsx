@@ -7,12 +7,10 @@ export default function SyncDialog({
   syncStatus,
   syncError,
   localCount,
-  rules = [],
   onConnect,
   onDisconnect,
   onSyncNow,
   onUploadLocal,
-  onDeleteRule,
   onClose,
 }) {
   const dialogRef = useRef(null);
@@ -199,38 +197,6 @@ export default function SyncDialog({
             </button>
           )}
         </div>
-      )}
-
-      {rules.length > 0 && (
-        <details className="shortcut-details">
-          <summary>Sổ nhớ đối tác ({rules.length})</summary>
-          <ul className="rules-list">
-            {rules.map((r) => {
-              const shortKey = r.ruleKey.startsWith('acct:')
-                ? `···${r.ruleKey.slice(-4)}`
-                : r.ruleKey.replace(/^(name|merchant):/, '');
-              return (
-                <li key={r.ruleKey} className="rule-row">
-                  <div className="rule-info">
-                    <span className="rule-label">{r.label || shortKey}</span>
-                    <span className="rule-meta">
-                      {r.category} · {shortKey}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="rule-del-btn"
-                    onClick={() => onDeleteRule?.(r.ruleKey)}
-                    aria-label={`Xóa quy tắc ${r.label || shortKey}`}
-                    title="Quên đối tác này"
-                  >
-                    ✕
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </details>
       )}
 
       <details className="shortcut-details">

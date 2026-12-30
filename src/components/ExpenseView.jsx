@@ -16,9 +16,11 @@ import {
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
+  RULES_SEEDED_KEY,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from '../constants.js';
+import { DEFAULT_STATEMENT_RULES } from '../defaultRules.js';
 import {
   formatDayGroupLabel,
   formatVND,
@@ -30,6 +32,7 @@ import {
 import { parseBankStatementXlsx } from '../statementParser.js';
 import EditTransactionDialog from './EditTransactionDialog.jsx';
 import ImportStatementDialog from './ImportStatementDialog.jsx';
+import RulesDialog from './RulesDialog.jsx';
 import SyncDialog from './SyncDialog.jsx';
 
 const UNDO_TOAST_MS = 6000;
@@ -47,7 +50,19 @@ function loadTransactions() {
 function loadAccountRules() {
   try {
     const raw = localStorage.getItem(RULES_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+    // Lần đầu sử dụng -> nạp sẵn bộ quy tắc mẫu để dùng luôn (người dùng toàn quyền Sửa / Xóa)
+    if (!localStorage.getItem(RULES_SEEDED_KEY)) {
+      const now = Date.now();
+      const seeded = DEFAULT_STATEMENT_RULES.map((r, i) => ({ ...r, updatedAt: now - i }));
+      localStorage.setItem(RULES_SEEDED_KEY, '1');
+      localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(seeded));
+      return seeded;
+    }
+    return [];
   } catch {
     return [];
   }
@@ -107,8 +122,9 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const [filterType, setFilterType] = useState('all');
   const [filterCategory, setFilterCategory] = useState('all');
 
-  // State sửa giao dịch, nhập sao kê & hoàn tác xóa
+  // State sửa giao dịch, quy tắc, nhập sao kê & hoàn tác xóa
   const [editingTx, setEditingTx] = useState(null);
+  const [rulesDialogOpen, setRulesDialogOpen] = useState(false);
   const [importPreview, setImportPreview] = useState(null); // { bankName, items }
   const [importSaving, setImportSaving] = useState(false);
   const [lastDeleted, setLastDeleted] = useState(null);
@@ -198,8 +214,16 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       }
 
       if (rulesRes && Array.isArray(rulesRes.rules)) {
-        if (rulesRes.rules.length > 0 || accountRulesRef.current.length === 0) {
+        if (rulesRes.rules.length > 0) {
           setAccountRules(rulesRes.rules);
+          try {
+            localStorage.setItem(RULES_SEEDED_KEY, '1');
+          } catch {
+            // ignore
+          }
+        } else if (accountRulesRef.current.length > 0) {
+          // Cloud chưa có quy tắc nào -> đẩy bộ quy tắc cục bộ lên D1 để đồng bộ sang iPhone
+          saveCloudRules(pinToUse, accountRulesRef.current).catch(() => {});
         }
       }
 
@@ -238,7 +262,14 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     if (!el || typeof el.showPopover !== 'function') return;
 
     try {
-      if (toastOpen && lastDeleted && !editingTx && !syncDialogOpen && !importPreview) {
+      if (
+        toastOpen &&
+        lastDeleted &&
+        !editingTx &&
+        !syncDialogOpen &&
+        !importPreview &&
+        !rulesDialogOpen
+      ) {
         if (!el.matches(':popover-open')) {
           el.showPopover();
         }
@@ -248,7 +279,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     } catch {
       // Bỏ qua nếu trạng thái popover đang chuyển tiếp
     }
-  }, [toastOpen, lastDeleted, editingTx, syncDialogOpen, importPreview]);
+  }, [toastOpen, lastDeleted, editingTx, syncDialogOpen, importPreview, rulesDialogOpen]);
 
   // Đồng bộ ngược khi người dùng đóng toast bằng nút native popoverTargetAction="hide"
   useEffect(() => {
@@ -267,7 +298,15 @@ export default function ExpenseView({ autoFocusQuick = false }) {
 
   // Tự đóng toast sau 6 giây (tạm dừng nếu chuột đang hover hoặc bàn phím đang focus bên trong)
   useEffect(() => {
-    if (!toastOpen || !lastDeleted || toastPaused || editingTx || syncDialogOpen || importPreview) {
+    if (
+      !toastOpen ||
+      !lastDeleted ||
+      toastPaused ||
+      editingTx ||
+      syncDialogOpen ||
+      importPreview ||
+      rulesDialogOpen
+    ) {
       return undefined;
     }
 
@@ -278,7 +317,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }, UNDO_TOAST_MS);
 
     return () => window.clearTimeout(timer);
-  }, [toastOpen, lastDeleted, toastPaused, editingTx, syncDialogOpen, importPreview]);
+  }, [toastOpen, lastDeleted, toastPaused, editingTx, syncDialogOpen, importPreview, rulesDialogOpen]);
 
   // Tự ẩn dòng phản hồi nhập nhanh sau 4 giây
   useEffect(() => {
@@ -463,6 +502,39 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       setImportPreview(null);
     } finally {
       setImportSaving(false);
+    }
+  }
+
+  function handleSaveRule(rule, oldRuleKey = '') {
+    setAccountRules((prev) => {
+      const cleaned = oldRuleKey ? prev.filter((r) => r.ruleKey !== oldRuleKey) : prev;
+      return mergeRules(cleaned, [rule]);
+    });
+
+    if (syncPin && syncStatus === 'connected') {
+      const ops = [saveCloudRules(syncPin, [rule])];
+      if (oldRuleKey) ops.push(deleteCloudRule(syncPin, oldRuleKey));
+      Promise.all(ops).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
+  }
+
+  function handleSeedDefaultRules() {
+    const existingKeys = new Set(accountRulesRef.current.map((r) => r.ruleKey));
+    const now = Date.now();
+    const missing = DEFAULT_STATEMENT_RULES.filter((r) => !existingKeys.has(r.ruleKey)).map(
+      (r, idx) => ({ ...r, updatedAt: now - idx }),
+    );
+    if (missing.length === 0) return;
+
+    setAccountRules((prev) => mergeRules(prev, missing));
+    if (syncPin && syncStatus === 'connected') {
+      saveCloudRules(syncPin, missing).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
     }
   }
 
@@ -771,6 +843,21 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         <p className="toolbar-caption">Dòng tiền &amp; Chi tiêu</p>
 
         <div className="toolbar-controls">
+          <button
+            type="button"
+            className="btn-sync-pill"
+            onClick={() => {
+              setToastOpen(false);
+              setRulesDialogOpen(true);
+            }}
+            aria-label="Quản lý quy tắc phân loại sao kê"
+          >
+            <span>Quy tắc</span>
+            {accountRules.length > 0 && (
+              <span className="pill-count">{accountRules.length}</span>
+            )}
+          </button>
+
           <button
             type="button"
             className="btn-sync-pill"
@@ -1307,18 +1394,25 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         onClose={() => setImportPreview(null)}
       />
 
+      <RulesDialog
+        open={rulesDialogOpen}
+        rules={accountRules}
+        onSaveRule={handleSaveRule}
+        onDeleteRule={handleDeleteRule}
+        onSeedDefaults={handleSeedDefaultRules}
+        onClose={() => setRulesDialogOpen(false)}
+      />
+
       <SyncDialog
         open={syncDialogOpen}
         pin={syncPin}
         syncStatus={syncStatus}
         syncError={syncError}
         localCount={unsyncedLocalCount}
-        rules={accountRules}
         onConnect={handleConnectCloud}
         onDisconnect={handleDisconnectCloud}
         onSyncNow={() => syncFromCloud(syncPin)}
         onUploadLocal={handleUploadLocalToCloud}
-        onDeleteRule={handleDeleteRule}
         onClose={() => setSyncDialogOpen(false)}
       />
 
@@ -1329,7 +1423,11 @@ export default function ExpenseView({ autoFocusQuick = false }) {
           id={toastId}
           popover="manual"
           className="undo-toast"
-          data-open={toastOpen && lastDeleted && !editingTx && !syncDialogOpen && !importPreview ? 'true' : 'false'}
+          data-open={
+            toastOpen && lastDeleted && !editingTx && !syncDialogOpen && !importPreview && !rulesDialogOpen
+              ? 'true'
+              : 'false'
+          }
           onMouseEnter={() => setToastPaused(true)}
           onMouseLeave={() => setToastPaused(false)}
           onFocus={() => setToastPaused(true)}

@@ -1,45 +1,16 @@
 import { normalizeVietnamese } from '../shared/quickParser.js';
 import { readXlsxRows } from './xlsxReader.js';
 
-// Cửa hàng / dịch vụ nhận diện rõ ràng (chỉ đưa các tên thương hiệu chắc chắn, không đoán bừa cá nhân)
-const MERCHANT_RULES = [
-  { test: /\bfamilymart\b/i, label: 'FamilyMart', category: 'Ăn uống' },
-  { test: /\bcheers\b/i, label: 'Cheers', category: 'Ăn uống' },
-  { test: /\bcircle\s*k\b/i, label: 'Circle K', category: 'Ăn uống' },
-  { test: /\bgs25\b/i, label: 'GS25', category: 'Ăn uống' },
-  { test: /\bministop\b/i, label: 'Ministop', category: 'Ăn uống' },
-  { test: /\b7[-\s]?eleven\b/i, label: '7-Eleven', category: 'Ăn uống' },
-  { test: /\bwincommerce|winmart\b/i, label: 'WinMart', category: 'Ăn uống' },
-  { test: /\bbach hoa xanh\b/i, label: 'Bách Hóa Xanh', category: 'Ăn uống' },
-  { test: /\bcoopmart|co\.opmart\b/i, label: 'Co.opmart', category: 'Ăn uống' },
-  { test: /\bhighlands\b/i, label: 'Highlands Coffee', category: 'Ăn uống' },
-  { test: /\bphuc long\b/i, label: 'Phúc Long', category: 'Ăn uống' },
-  { test: /\bkatina|katinat\b/i, label: 'Katinat', category: 'Ăn uống' },
-  { test: /\bstarbucks\b/i, label: 'Starbucks', category: 'Ăn uống' },
-  { test: /\bgoogle\*?(?:google\s*\*?)?one\b/i, label: 'Google One', category: 'Học tập' },
-  { test: /\banthropic|claude\b/i, label: 'Anthropic Claude', category: 'Học tập' },
-  { test: /\bopenai|chatgpt\b/i, label: 'OpenAI ChatGPT', category: 'Học tập' },
-  { test: /\bgithub\b/i, label: 'GitHub', category: 'Học tập' },
-  { test: /\bcursor\b/i, label: 'Cursor AI', category: 'Học tập' },
-  { test: /\bdai hoc fpt\b/i, label: 'Đại học FPT', category: 'Học tập' },
-  { test: /\btruong dai hoc|hoc phi\b/i, label: '', category: 'Học tập' },
-  { test: /\bgrab\b/i, label: 'Grab', category: 'Di chuyển' },
-  { test: /\bxanh\s*sm\b/i, label: 'Xanh SM', category: 'Di chuyển' },
-  { test: /\bshopee\b/i, label: 'Shopee', category: 'Mua sắm' },
-  { test: /\blazada\b/i, label: 'Lazada', category: 'Mua sắm' },
-  { test: /\btiktok\s*shop\b/i, label: 'TikTok Shop', category: 'Mua sắm' },
-  { test: /\bcgv|lotte\s*cinema|galaxy\s*cinema\b/i, label: '', category: 'Giải trí' },
-  { test: /\bspotify|netflix|steam\b/i, label: '', category: 'Giải trí' },
-];
-
-const FOOD_STORE_REGEX =
-  /\b(com|pho|bun|banh|tra|ca phe|cafe|coffee|nuoc ep|quan|an vat|lau|nuong|oc|che|sua|kem|pizza|ga ran|sushi|thuc pham|mart|food|drink|tea)\b/i;
-
 function toTitleCaseSimple(str) {
   return String(str || '')
     .trim()
     .toLowerCase()
     .replace(/(^|[\s\-_/])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase());
+}
+
+// Chuẩn hóa chuỗi để khớp từ khóa ổn định (đổi dấu *, _, -, / thành khoảng trắng)
+export function normalizeMatchText(str) {
+  return normalizeVietnamese(String(str || '').replace(/[*_\-/.,;:]+/g, ' '));
 }
 
 function parseVndNumber(raw) {
@@ -188,7 +159,7 @@ function isSelfTransferRow(ownerNorm, counterName, detail) {
   return false;
 }
 
-// Tạo khóa tra cứu Sổ nhớ: ưu tiên Số TK đối ứng ổn định, dự phòng bằng tên đối ứng (cho mã QR 1 lần như PSP/CHR)
+// Tạo khóa tra cứu Sổ nhớ: ưu tiên Số TK đối ứng ổn định, dự phòng bằng tên đối ứng (cho mã đơn 1 lần như PSP/CHR)
 function buildRuleKeys(counterAccount, counterName, detail) {
   const cleanAcct = String(counterAccount || '').trim().replace(/\s+/g, '');
   const isEphemeralOrderCode = /^(PSP|CHR)\d/i.test(cleanAcct);
@@ -202,13 +173,12 @@ function buildRuleKeys(counterAccount, counterName, detail) {
   const nameNorm = normalizeVietnamese(cleanName);
   const nameKey = nameNorm ? `name:${nameNorm}` : '';
 
-  // Với giao dịch thẻ quốc tế không có số TK đối ứng -> dùng tên dịch vụ
   let merchantKey = '';
   if (!acctKey && !nameKey) {
     const cardMatch = String(detail || '').match(/GD thanh toan tai\s+([^,;]+)/i);
     if (cardMatch) {
-      const mNorm = normalizeVietnamese(cardMatch[1].replace(/\s*,\s*the\s+\d+.*$/i, ''));
-      if (mNorm) merchantKey = `merchant:${mNorm}`;
+      const mNorm = normalizeMatchText(cardMatch[1].replace(/\s*,\s*the\s+\d+.*$/i, ''));
+      if (mNorm) merchantKey = `kw:${mNorm}`;
     }
   }
 
@@ -219,56 +189,19 @@ function buildRuleKeys(counterAccount, counterName, detail) {
   };
 }
 
-function classifyBuiltInRow({ type, detail, counterName }) {
+// Dọn sạch ghi chú gốc từ sao kê (chỉ làm gọn chữ, không tự đoán danh mục)
+function extractCleanFallbackNote(detail, counterName) {
   const detailStr = String(detail || '').trim();
   const counterStr = String(counterName || '').trim();
   const combinedNorm = normalizeVietnamese(`${counterStr} ${detailStr}`);
 
-  // 1. Lãi ngân hàng, ATM, phí ngân hàng -> chắc chắn
-  if (/\btra lai tai khoan\b/i.test(combinedNorm)) {
-    return { category: 'Khác', note: 'Lãi tài khoản ngân hàng', tag: 'Lãi NH', certain: true };
-  }
-  if (/\bphi rut tien mat\b/i.test(combinedNorm)) {
-    return { category: 'Nhà cửa & Hóa đơn', note: 'Phí rút ATM', tag: 'Phí NH', certain: true };
-  }
-  if (/\brut tien mat tai atm\b/i.test(combinedNorm)) {
-    return { category: 'Khác', note: 'Rút tiền mặt ATM', tag: 'ATM', certain: true };
-  }
-  if (/\bphi thuong nien\b/i.test(combinedNorm)) {
-    return { category: 'Nhà cửa & Hóa đơn', note: 'Phí thường niên thẻ', tag: 'Phí NH', certain: true };
-  }
-
-  // 2. Thương hiệu / dịch vụ lớn rõ ràng
   const isCardFee = /^phi gd thanh toan tai\b/i.test(normalizeVietnamese(detailStr));
   const cardMerchantMatch = detailStr.match(/GD thanh toan tai\s+([^,;]+)/i);
-
-  for (const rule of MERCHANT_RULES) {
-    if (rule.test.test(combinedNorm)) {
-      let note =
-        rule.label ||
-        (cardMerchantMatch ? cardMerchantMatch[1].trim() : toTitleCaseSimple(counterStr));
-      if (isCardFee) note = `Phí ngoại tệ · ${note}`;
-      return {
-        category: type === 'income' ? 'Khác' : rule.category,
-        note,
-        tag: isCardFee ? 'Phí thẻ' : '',
-        certain: true,
-      };
-    }
-  }
-
-  // Giao dịch thẻ quốc tế lạ -> đánh dấu chưa chắc để người dùng xem lại
   if (cardMerchantMatch) {
     const merchant = cardMerchantMatch[1].replace(/\s*,\s*the\s+\d+.*$/i, '').trim();
-    return {
-      category: 'Khác',
-      note: isCardFee ? `Phí ngoại tệ · ${merchant}` : merchant,
-      tag: isCardFee ? 'Phí thẻ' : '',
-      certain: false,
-    };
+    return isCardFee ? `Phí ngoại tệ · ${merchant}` : merchant;
   }
 
-  // 3. Đối ứng có tên cửa hàng / quán ăn hoặc cá nhân
   if (counterStr) {
     let cleanCounter = counterStr
       .replace(/^MOMO[_\s]+/i, '')
@@ -276,46 +209,47 @@ function classifyBuiltInRow({ type, detail, counterName }) {
       .trim();
     if (!cleanCounter) cleanCounter = counterStr;
 
-    const cleanCounterNorm = normalizeVietnamese(cleanCounter);
-    const isFood = FOOD_STORE_REGEX.test(cleanCounterNorm);
-    const viaZalo = /\bqua zalo\b/i.test(combinedNorm);
-    const viaMomo = /\bqua momo\b/i.test(combinedNorm);
-
-    if (/dich vu di dong truc\s*tuyen/i.test(cleanCounterNorm)) {
+    if (/dich vu di dong truc\s*tuyen/i.test(normalizeVietnamese(cleanCounter))) {
       const momoPerson = detailStr.match(/\d+-([A-Z\s]+?)\s+chuyen tien/i);
       if (momoPerson) cleanCounter = momoPerson[1].trim();
     }
 
     let note = toTitleCaseSimple(cleanCounter);
-    if (viaZalo && !note.toLowerCase().includes('zalo')) note += ' (Zalo)';
-    else if (viaMomo && !note.toLowerCase().includes('momo')) note += ' (MoMo)';
-
-    if (type === 'expense' && isFood) {
-      return { category: 'Ăn uống', note, tag: '', certain: true };
+    if (/\bqua zalo\b/i.test(combinedNorm) && !note.toLowerCase().includes('zalo')) {
+      note += ' (Zalo)';
+    } else if (/\bqua momo\b/i.test(combinedNorm) && !note.toLowerCase().includes('momo')) {
+      note += ' (MoMo)';
     }
-
-    // Chuyển khoản cá nhân / công ty lạ chưa nằm trong Sổ nhớ -> KHÔNG đoán bừa, đưa vào tab Cần phân loại!
-    return { category: 'Khác', note, tag: '', certain: false };
+    return note;
   }
 
-  const shortDetail = detailStr
-    .replace(/;\s*thoi gian GD:.*$/i, '')
-    .replace(/^(?:CT\s+(?:DI|DEN):\S+\s*)/i, '')
-    .trim();
+  return (
+    detailStr
+      .replace(/;\s*thoi gian GD:.*$/i, '')
+      .replace(/^(?:CT\s+(?:DI|DEN):\S+\s*)/i, '')
+      .trim()
+      .slice(0, 80) || 'Giao dịch ngân hàng'
+  );
+}
 
-  return {
-    category: 'Khác',
-    note: shortDetail.slice(0, 80) || 'Giao dịch ngân hàng',
-    tag: '',
-    certain: false,
-  };
+// Khớp quy tắc từ khóa do người dùng quản lý (ưu tiên từ khóa dài hơn)
+function findKeywordRule(keywordRules, type, searchableNorm) {
+  for (const entry of keywordRules) {
+    if (entry.rule.type !== 'any' && entry.rule.type !== type) continue;
+    if (searchableNorm.includes(entry.needle)) {
+      return entry.rule;
+    }
+  }
+  return null;
 }
 
 /**
- * Phân tích file sao kê .xlsx (VietinBank):
- * - Ưu tiên 1: Sổ nhớ cá nhân theo Số TK đối ứng (100% chắc chắn do bạn dạy)
- * - Ưu tiên 2: Thương hiệu / ngân hàng rõ ràng & Nội bộ
- * - Còn lại: Gắn cờ needsReview = true để bạn rà nhanh trong tab "Cần phân loại"
+ * Phân tích file sao kê .xlsx (VietinBank) hoàn toàn theo bảng Quy tắc CRUD của người dùng:
+ * 1) Khớp chính xác theo Số TK đối ứng (acct:...)
+ * 2) Khớp theo Tên đối ứng (name:...)
+ * 3) Khớp theo Từ khóa người dùng cấu hình (kw:...)
+ * 4) Tự phát hiện Nội bộ khi trùng tên chủ tài khoản trong sao kê
+ * 5) Còn lại -> gắn needsReview = true đưa vào tab "Cần phân loại" (không đoán bừa!)
  */
 export async function parseBankStatementXlsx(
   arrayBuffer,
@@ -331,11 +265,19 @@ export async function parseBankStatementXlsx(
 
   const ownerNorm = detectOwnerName(rows);
 
-  // Map Sổ nhớ cá nhân tra cứu O(1)
-  const rulesMap = new Map();
-  for (const r of accountRules) {
-    if (r?.ruleKey) rulesMap.set(r.ruleKey, r);
+  // Tách bảng quy tắc thành 2 chỉ mục: tra cứu chính xác (acct/name) và danh sách từ khóa (kw) xếp dài -> ngắn
+  const exactRulesMap = new Map();
+  const keywordRules = [];
+  for (const rule of accountRules) {
+    if (!rule?.ruleKey) continue;
+    if (rule.ruleKey.startsWith('kw:')) {
+      const needle = normalizeMatchText(rule.ruleKey.slice(3));
+      if (needle) keywordRules.push({ needle, rule });
+    } else {
+      exactRulesMap.set(rule.ruleKey, rule);
+    }
   }
+  keywordRules.sort((a, b) => b.needle.length - a.needle.length);
 
   // Bảng đối chiếu chống trùng 2 lớp
   const existingIds = new Set(existingTransactions.map((tx) => tx.id));
@@ -379,46 +321,43 @@ export async function parseBankStatementXlsx(
       detail,
     );
 
-    // Kiểm tra Sổ nhớ cá nhân trước (100% chắc chắn)
-    const matchedRule =
-      (primaryKey && rulesMap.get(primaryKey)) ||
-      (fallbackKey && rulesMap.get(fallbackKey)) ||
-      null;
+    const fallbackNote = extractCleanFallbackNote(detail, counterName);
+    const searchableNorm = normalizeMatchText(`${counterName} ${detail}`);
+    const isCardFee = /^phi gd thanh toan tai\b/i.test(normalizeVietnamese(detail));
 
-    let category;
-    let finalNote;
-    let tag;
-    let isSelfTransfer;
-    let needsReview;
+    // Tra cứu theo thứ tự ưu tiên: 1. Số TK / Tên đối ứng -> 2. Từ khóa của bạn -> 3. Nội bộ -> 4. Cần phân loại
+    const exactMatch =
+      (primaryKey && exactRulesMap.get(primaryKey)) ||
+      (fallbackKey && exactRulesMap.get(fallbackKey)) ||
+      null;
+    const kwMatch = !exactMatch ? findKeywordRule(keywordRules, type, searchableNorm) : null;
+    const matchedRule = exactMatch || kwMatch;
+
+    let category = 'Khác';
+    let finalNote = fallbackNote;
+    let tag = '';
+    let isSelfTransfer = false;
+    let needsReview = true;
     let matchedByRule = false;
 
     if (matchedRule) {
       matchedByRule = true;
       category = matchedRule.category;
       isSelfTransfer = matchedRule.category === 'Chuyển nội bộ';
-      const builtIn = classifyBuiltInRow({ type, detail, counterName });
-      finalNote = matchedRule.label || builtIn.note;
-      tag = isSelfTransfer ? 'Nội bộ' : 'Đã nhớ';
+      const baseLabel = matchedRule.label || fallbackNote;
+      finalNote = isCardFee && kwMatch ? `Phí ngoại tệ · ${baseLabel}` : baseLabel;
+      tag = isSelfTransfer ? 'Nội bộ' : exactMatch ? 'Theo TK' : 'Từ khóa';
       needsReview = false;
-    } else {
-      isSelfTransfer = isSelfTransferRow(ownerNorm, counterName, detail);
-      const builtIn = classifyBuiltInRow({ type, detail, counterName });
-
-      if (isSelfTransfer) {
-        category = 'Chuyển nội bộ';
-        finalNote = counterBank
-          ? type === 'income'
-            ? `Từ ${counterBank}`
-            : `Sang ${counterBank}`
-          : builtIn.note;
-        tag = 'Nội bộ';
-        needsReview = false;
-      } else {
-        category = builtIn.category;
-        finalNote = builtIn.note;
-        tag = builtIn.tag;
-        needsReview = !builtIn.certain;
-      }
+    } else if (isSelfTransferRow(ownerNorm, counterName, detail)) {
+      isSelfTransfer = true;
+      category = 'Chuyển nội bộ';
+      finalNote = counterBank
+        ? type === 'income'
+          ? `Từ ${counterBank}`
+          : `Sang ${counterBank}`
+        : fallbackNote;
+      tag = 'Nội bộ';
+      needsReview = false;
     }
 
     // Chống trùng
