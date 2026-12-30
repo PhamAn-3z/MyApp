@@ -363,13 +363,15 @@ label {
   font-weight: 600;
 }
 
-input[type='text'],
-input[type='password'],
-input[type='search'],
-input[type='date'],
-input[type='month'],
-select,
-textarea {
+:where(
+  input[type='text'],
+  input[type='password'],
+  input[type='search'],
+  input[type='date'],
+  input[type='month'],
+  select,
+  textarea
+) {
   font: inherit;
   font-size: max(1rem, 1em); /* >= 16px để Safari trên iPhone không tự zoom */
   min-height: 48px;
@@ -2369,7 +2371,7 @@ input:user-invalid {
 
 .docs-search-input {
   min-height: 40px;
-  padding-inline: 2.2rem 0.6rem;
+  padding-inline: 2.35rem 0.65rem;
   font-size: max(1rem, 0.9rem);
 }
 
@@ -2585,13 +2587,13 @@ input:user-invalid {
 
 /* Tiêu đề & vùng giấy soạn thảo trực quan */
 .doc-title-input {
-  border: 0 !important;
-  border-bottom: 1px solid var(--border) !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  padding: 0.25rem 0 0.55rem !important;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  padding: 0.25rem 0 0.55rem;
   min-height: 44px;
-  font-size: 1.55rem !important;
+  font-size: 1.55rem;
   font-weight: 750;
   line-height: 1.25;
   color: var(--text);
@@ -2599,7 +2601,7 @@ input:user-invalid {
 
 .doc-title-input:focus-visible {
   outline: none;
-  border-bottom-color: var(--primary) !important;
+  border-bottom-color: var(--primary);
 }
 
 .doc-editor {
