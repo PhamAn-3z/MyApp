@@ -57,6 +57,7 @@ MyApp/
 ├── worker/
 │   └── index.js                # API Cloudflare Worker + D1 + Gemini fallback
 ├── extension/                  # Chrome Extension (Manifest V3) OCR & học tiếng Nhật
+├── sample/                     # (Chỉ lưu cục bộ, bị chặn bởi .gitignore) File mẫu test sao kê / hóa đơn
 └── src/
     ├── main.jsx                # Điểm khởi chạy React
     ├── App.jsx                 # Điều hướng 4 tab: Tổng quan · Tài liệu · Mindmap · Chi tiêu
