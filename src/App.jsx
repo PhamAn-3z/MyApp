@@ -1,14 +1,17 @@
 import { useState } from 'react';
+import HomeView from './components/HomeView.jsx';
 import MindmapView from './components/MindmapView.jsx';
 import ExpenseView from './components/ExpenseView.jsx';
 import HarborLogo from './components/HarborLogo.jsx';
 
 function getInitialRouteState() {
   if (typeof window === 'undefined') {
-    return { tab: 'mindmap', focusQuick: false };
+    return { tab: 'home', focusQuick: false };
   }
   const params = new URLSearchParams(window.location.search);
-  const tab = params.get('tab') === 'expense' ? 'expense' : 'mindmap';
+  const tabParam = params.get('tab');
+  const tab =
+    tabParam === 'expense' ? 'expense' : tabParam === 'mindmap' ? 'mindmap' : 'home';
   const focusQuick = params.get('quick') === '1';
   return { tab, focusQuick };
 }
@@ -16,23 +19,48 @@ function getInitialRouteState() {
 export default function App() {
   const initial = getInitialRouteState();
   const [activeTab, setActiveTab] = useState(initial.tab);
+  const [focusQuick, setFocusQuick] = useState(initial.focusQuick);
+  const [targetMapId, setTargetMapId] = useState('');
+
+  function handleOpenExpense({ focusQuick: shouldFocus = false } = {}) {
+    setFocusQuick(shouldFocus);
+    setActiveTab('expense');
+  }
+
+  function handleOpenMindmap(mapId = '') {
+    setTargetMapId(mapId);
+    setActiveTab('mindmap');
+  }
 
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div className="brand">
+        <button
+          type="button"
+          className="brand brand-home-btn"
+          onClick={() => setActiveTab('home')}
+          aria-label="Về màn hình Tổng quan"
+        >
           <HarborLogo />
-          <div>
+          <div className="brand-text">
             <h1 className="app-title">Aoi Minato</h1>
             <p className="app-subtitle">Không gian học tập &amp; quản lý cá nhân</p>
           </div>
-        </div>
+        </button>
 
         <nav className="tab-nav" aria-label="Chuyển chức năng">
           <button
             type="button"
+            className={`tab-btn ${activeTab === 'home' ? 'is-active' : ''}`}
+            onClick={() => setActiveTab('home')}
+            aria-current={activeTab === 'home' ? 'page' : undefined}
+          >
+            Tổng quan
+          </button>
+          <button
+            type="button"
             className={`tab-btn ${activeTab === 'mindmap' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('mindmap')}
+            onClick={() => handleOpenMindmap()}
             aria-current={activeTab === 'mindmap' ? 'page' : undefined}
           >
             Mindmap
@@ -40,7 +68,7 @@ export default function App() {
           <button
             type="button"
             className={`tab-btn ${activeTab === 'expense' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('expense')}
+            onClick={() => handleOpenExpense()}
             aria-current={activeTab === 'expense' ? 'page' : undefined}
           >
             Chi tiêu
@@ -49,10 +77,15 @@ export default function App() {
       </header>
 
       <main>
-        {activeTab === 'mindmap' ? (
-          <MindmapView />
+        {activeTab === 'home' ? (
+          <HomeView
+            onOpenExpense={handleOpenExpense}
+            onOpenMindmap={handleOpenMindmap}
+          />
+        ) : activeTab === 'mindmap' ? (
+          <MindmapView initialMapId={targetMapId} />
         ) : (
-          <ExpenseView autoFocusQuick={initial.focusQuick} />
+          <ExpenseView autoFocusQuick={focusQuick} />
         )}
       </main>
     </div>

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-
-const MINDMAP_STORAGE_KEY = 'myapp_mindmaps_v1';
+import { MINDMAP_STORAGE_KEY } from '../constants.js';
 
 // Tạo ID ngắn gọn duy nhất cho mỗi nút / sơ đồ
 function createId() {
@@ -155,11 +154,27 @@ function TreeBranch({
   );
 }
 
-export default function MindmapView() {
+export default function MindmapView({ initialMapId = '' }) {
   const [maps, setMaps] = useState(loadMaps);
-  const [activeMapId, setActiveMapId] = useState(() => maps[0]?.id);
-  const [selectedNodeId, setSelectedNodeId] = useState(() => maps[0]?.root.id);
+  const [activeMapId, setActiveMapId] = useState(() => {
+    if (initialMapId && maps.some((m) => m.id === initialMapId)) return initialMapId;
+    return maps[0]?.id;
+  });
+  const [selectedNodeId, setSelectedNodeId] = useState(() => {
+    const startMap =
+      (initialMapId && maps.find((m) => m.id === initialMapId)) || maps[0];
+    return startMap?.root.id;
+  });
   const [newMapName, setNewMapName] = useState('');
+
+  useEffect(() => {
+    if (!initialMapId) return;
+    const target = maps.find((m) => m.id === initialMapId);
+    if (target) {
+      setActiveMapId(target.id);
+      setSelectedNodeId(target.root.id);
+    }
+  }, [initialMapId]);
 
   // Tự động lưu toàn bộ mindmap vào localStorage mỗi khi thay đổi
   useEffect(() => {
