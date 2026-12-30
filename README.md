@@ -32,14 +32,18 @@
 ### 4. Mindmap học tập
 - Tạo/xóa nhiều sơ đồ theo chủ đề, thêm/xóa nhánh con, thu gọn/mở rộng, ghi chú cho từng nút.
 
-### 5. Chrome Extension (`extension/`)
-- Side Panel chụp vùng màn hình hoặc dán ảnh từ Windows (`Win + Shift + S` → `Ctrl + V` / kéo thả) để OCR & dịch tiếng Nhật.
-- Hỗ trợ hiển thị **Hiragana (Furigana)**, **phân tích Ngữ pháp & Kanji** theo yêu cầu, chuỗi model dự phòng tự động.
+### 5. App Windows độc lập (`desktop/`) & Chrome Extension (`extension/`)
+- **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** chạy độc lập không cần Chrome, dùng chung 100% giao diện & bộ não dịch AI của `extension/`:
+  - **Tự động dịch ngay khi chụp `Win + Shift + S`** ở bất kỳ đâu trên Windows (game, PDF, truyện tranh, app khác…) nhờ theo dõi Win32 Clipboard siêu nhẹ (có nút bật/tắt ngay trên giao diện).
+  - Nút **Chụp & Dịch** mở thẳng Windows Snipping Tool (`ms-screenclip:`), nút **Ghim** giữ cửa sổ luôn nổi trên cùng (Always on Top), lưu API Key & cài đặt tại `%APPDATA%\AoiMinatoTranslator\storage.json`.
+  - Hỗ trợ hiển thị **Hiragana (Furigana)**, **phân tích Ngữ pháp & Kanji** theo yêu cầu, chuỗi 5 model dự phòng tự động.
+- **Chrome Extension (`extension/`):** bản Side Panel gắn trong Chrome dùng chung giao diện & logic dịch.
 
 ## Công nghệ sử dụng
 
 - **Frontend (PWA):** React 19 + Vite 6 + CSS thuần (không phụ thuộc thư viện biểu đồ nặng).
 - **Backend & Database:** Cloudflare Workers (`worker/index.js`) + Cloudflare D1 (`transactions`, `account_rules`, `categories`, `documents`).
+- **Windows Desktop App:** Python 3.12 + `pywebview` (dùng nhân Edge WebView2 có sẵn của Windows) + `Pillow`.
 - **AI (tùy chọn):** Gemini API (chuỗi dự phòng Flash Lite / Flash) dùng qua biến bí mật trên Worker.
 
 ## Cấu trúc thư mục
@@ -57,6 +61,13 @@ MyApp/
 │   └── quickParser.js          # Bộ tách câu nhập nhanh dùng chung Frontend & Worker
 ├── worker/
 │   └── index.js                # API Cloudflare Worker + D1 + Gemini fallback
+├── desktop/                    # App Windows độc lập (Python + Edge WebView2, tự dịch Win+Shift+S)
+│   ├── app.py                  # Backend Windows: Win32 Clipboard watcher, Snipping Tool, Always-on-Top
+│   ├── bridge.js               # Adapter ánh xạ chrome.* sang backend cục bộ (dùng chung UI với extension/)
+│   ├── desktop.css             # Thanh nút Tự dịch & Ghim riêng cho bản Windows
+│   ├── launch.vbs              # Mở app ẩn cửa sổ dòng lệnh đen
+│   ├── create-shortcut.ps1     # Tạo shortcut "Aoi Minato Dịch" ra màn hình Desktop Windows
+│   └── requirements.txt        # Thư viện Python (pywebview, Pillow)
 ├── extension/                  # Chrome Extension (Manifest V3) OCR & học tiếng Nhật
 ├── sample/                     # (Chỉ lưu cục bộ, bị chặn bởi .gitignore) File mẫu test sao kê / hóa đơn
 └── src/
@@ -85,7 +96,17 @@ MyApp/
 
 ## Cách cài đặt & Chạy thử
 
+### Web App (PWA)
 1. Cài đặt thư viện: `npm install`
 2. Chạy thử giao diện trên máy: `npm run dev`
 3. Build bản chính thức: `npm run build`
 4. Deploy tự động: push lên nhánh `main` để Cloudflare Workers tự build và cập nhật (yêu cầu cấu hình Runtime Secrets `APP_SECRET` và `GEMINI_API_KEY` trên Cloudflare Dashboard).
+
+### App Windows độc lập (`desktop/`)
+1. Tạo môi trường & cài thư viện nhẹ (~10 MB):
+   ```powershell
+   python -m venv desktop\.venv
+   .\desktop\.venv\Scripts\python.exe -m pip install -r desktop\requirements.txt
+   ```
+2. Tạo shortcut ngoài Desktop: `.\desktop\create-shortcut.ps1`
+3. Mở app bằng shortcut **Aoi Minato Dịch** trên Desktop (hoặc chạy `desktop\launch.vbs`).

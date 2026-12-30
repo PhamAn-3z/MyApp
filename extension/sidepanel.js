@@ -739,6 +739,7 @@ captureBtn.addEventListener('click', async () => {
     const res = await chrome.runtime.sendMessage({ type: 'START_CAPTURE' });
     if (res?.ok) {
       setCapturingState(true);
+      if (res.statusText) setStatus(res.statusText);
     } else {
       setStatus(res?.error || 'Không chụp được trang này.', true);
     }
@@ -1410,6 +1411,25 @@ pasteBtn.addEventListener('click', async () => {
   if (isCapturing) await cancelActiveCapture();
   pasteBtn.disabled = true;
   try {
+    // Nếu đang chạy trong Windows Desktop App -> đọc thẳng Win32 Clipboard (không hiện hộp xin quyền)
+    if (window.__AOI_DESKTOP__?.readClipboard) {
+      const clip = await window.__AOI_DESKTOP__.readClipboard();
+      if (clip?.ok && clip.kind === 'image' && clip.dataUrl) {
+        await translateImageDataUrl(clip.dataUrl);
+        return;
+      }
+      if (clip?.ok && clip.kind === 'text' && clip.text) {
+        previewImg.classList.add('hidden');
+        originalTextEl.value = clip.text;
+        autoResizeSource();
+        updateClearVisibility();
+        await runTextTranslation(clip.text);
+        return;
+      }
+      setStatus(clip?.error || 'Chưa có ảnh trong Clipboard (chụp bằng Win + Shift + S trước).', true);
+      return;
+    }
+
     const items = await navigator.clipboard.read();
     for (const item of items) {
       const imgType = item.types.find((t) => t.startsWith('image/'));
@@ -1502,6 +1522,16 @@ chrome.runtime.onMessage.addListener((message) => {
     setCapturingState(false);
     setStatus('');
     chrome.storage.local.remove(['pendingScreenshot', 'activeCaptureTabId']).catch(() => {});
+    return false;
+  }
+
+  // Ảnh chụp từ ứng dụng Windows Desktop (Win + Shift + S hoặc nút Chụp Snipping Tool)
+  if (message.type === 'DESKTOP_IMAGE' && message.dataUrl) {
+    setCapturingState(false);
+    if (translateView.classList.contains('hidden')) showView('translate');
+    translateImageDataUrl(message.dataUrl).catch((err) => {
+      setStatus(err?.message || 'Lỗi dịch ảnh.', true);
+    });
     return false;
   }
 

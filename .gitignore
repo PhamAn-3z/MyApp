@@ -3,6 +3,9 @@ dist
 .env
 .env.local
 *.log
+desktop/.venv/
+desktop/__pycache__/
+desktop/*.ico
 
 # Khóa an toàn: tuyệt đối không đưa file sao kê ngân hàng / dữ liệu mẫu cá nhân lên GitHub
 sample/
