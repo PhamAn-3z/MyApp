@@ -99,6 +99,7 @@ function detectColumnMap(rows) {
     let debitCol = '';
     let creditCol = '';
     let counterNameCol = '';
+    let counterBankCol = '';
     let refCol = '';
 
     for (const [col, rawVal] of Object.entries(cells)) {
@@ -113,6 +114,8 @@ function detectColumnMap(rows) {
         creditCol = col;
       } else if (!counterNameCol && (norm.includes('ten tai khoan doi ung') || norm.includes('corresponsive name'))) {
         counterNameCol = col;
+      } else if (!counterBankCol && (norm.includes('ngan hang doi ung') || norm.includes('corresponsive bank'))) {
+        counterBankCol = col;
       } else if (!refCol && (norm.includes('ma giao dich') || norm.includes('reference no') || norm.includes('so tham chieu'))) {
         refCol = col;
       }
@@ -126,11 +129,27 @@ function detectColumnMap(rows) {
         debitCol: debitCol || 'D',
         creditCol: creditCol || 'E',
         counterNameCol: counterNameCol || 'H',
+        counterBankCol: counterBankCol || 'I',
         refCol: refCol || 'J',
       };
     }
   }
   return null;
+}
+
+function formatShortBankName(rawBank) {
+  const norm = normalizeVietnamese(rawBank);
+  if (!norm) return '';
+  if (norm.includes('agribank')) return 'Agribank';
+  if (norm.includes('vietinbank') || norm.includes('cong thuong')) return 'VietinBank';
+  if (norm.includes('vietcombank')) return 'Vietcombank';
+  if (norm.includes('bidv')) return 'BIDV';
+  if (norm.includes('techcombank') || norm.includes('ky thuong')) return 'Techcombank';
+  if (norm.includes('quan doi') || norm.startsWith('mb')) return 'MB Bank';
+  if (norm.includes('vpbank')) return 'VPBank';
+  if (norm.includes('acb')) return 'ACB';
+  if (norm.includes('tpbank')) return 'TPBank';
+  return String(rawBank).split('_')[0].trim();
 }
 
 function isSelfTransferRow(ownerNorm, counterName, detail) {
@@ -310,6 +329,7 @@ export async function parseBankStatementXlsx(arrayBuffer, existingTransactions =
     const amount = debit > 0 ? debit : credit;
     const detail = cells[colMap.detailCol] || '';
     const counterName = cells[colMap.counterNameCol] || '';
+    const counterBank = formatShortBankName(cells[colMap.counterBankCol] || '');
     const refNo = String(cells[colMap.refCol] || '')
       .trim()
       .replace(/[^a-zA-Z0-9_-]/g, '');
@@ -324,6 +344,15 @@ export async function parseBankStatementXlsx(arrayBuffer, existingTransactions =
     const isSelfTransfer = isSelfTransferRow(ownerNorm, counterName, detail);
     const { category, note, tag } = classifyAndFormatRow({ type, detail, counterName });
 
+    let finalNote = note;
+    if (isSelfTransfer) {
+      if (counterBank) {
+        finalNote = type === 'income' ? `Từ ${counterBank}` : `Sang ${counterBank}`;
+      } else {
+        finalNote = note;
+      }
+    }
+
     // Kiểm tra trùng với dữ liệu đã có trong Aoi Minato
     const fuzzyKey = `${dateInfo.isoDate}|${type}|${amount}`;
     let isDuplicate = existingIds.has(id);
@@ -336,14 +365,15 @@ export async function parseBankStatementXlsx(arrayBuffer, existingTransactions =
       id,
       type,
       amount,
-      category,
+      category: isSelfTransfer ? 'Chuyển nội bộ' : category,
       date: dateInfo.isoDate,
-      note: isSelfTransfer ? `Chuyển nội bộ · ${note}` : note,
+      note: finalNote,
       createdAt: dateInfo.createdAt,
       isSelfTransfer,
       isDuplicate,
       tag: isSelfTransfer ? 'Nội bộ' : tag,
-      selected: !isSelfTransfer && !isDuplicate,
+      // Mặc định tick lưu luôn cả giao dịch Nội bộ để số dư không bị âm khi chỉ nhập 1 ngân hàng
+      selected: !isDuplicate,
     });
   }
 

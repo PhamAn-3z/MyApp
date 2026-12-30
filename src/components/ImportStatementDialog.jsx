@@ -116,9 +116,13 @@ export default function ImportStatementDialog({
     );
   }
 
-  function handleSelectSmart() {
+  function handleSelectAllValid() {
+    setItems((prev) => prev.map((it) => ({ ...it, selected: !it.isDuplicate })));
+  }
+
+  function handleExcludeSelf() {
     setItems((prev) =>
-      prev.map((it) => ({ ...it, selected: !it.isSelfTransfer && !it.isDuplicate })),
+      prev.map((it) => (it.isSelfTransfer ? { ...it, selected: false } : it)),
     );
   }
 
@@ -211,9 +215,14 @@ export default function ImportStatementDialog({
           </div>
 
           <div className="import-bulk-btns">
-            <button type="button" className="btn-link-reset" onClick={handleSelectSmart}>
-              Chọn hợp lệ
+            <button type="button" className="btn-link-reset" onClick={handleSelectAllValid}>
+              Chọn tất cả
             </button>
+            {stats.selfCount > 0 && (
+              <button type="button" className="btn-link-reset" onClick={handleExcludeSelf}>
+                Bỏ nội bộ
+              </button>
+            )}
             <button type="button" className="btn-link-reset" onClick={handleDeselectAll}>
               Bỏ hết
             </button>

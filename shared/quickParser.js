@@ -8,6 +8,7 @@ export const EXPENSE_CATEGORIES = [
   'Mua sắm',
   'Học tập',
   'Giải trí',
+  'Chuyển nội bộ',
   'Khác',
 ];
 
@@ -16,6 +17,7 @@ export const INCOME_CATEGORIES = [
   'Thưởng',
   'Làm thêm',
   'Được tặng',
+  'Chuyển nội bộ',
   'Khác',
 ];
 
