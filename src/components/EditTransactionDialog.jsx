@@ -4,9 +4,10 @@ import {
   combineDateTimeToTimestamp,
   getCurrentTimeHHMM,
   getTimeHHMM,
+  getTodayISO,
 } from '../utils.js';
 
-export default function EditTransactionDialog({ transaction, onSave, onClose }) {
+export default function EditTransactionDialog({ open, transaction, onSave, onClose }) {
   const dialogRef = useRef(null);
   const amountInputRef = useRef(null);
   const titleId = useId();
@@ -20,23 +21,34 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
   const [type, setType] = useState('expense');
   const [amountText, setAmountText] = useState('');
   const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
-  const [date, setDate] = useState('');
-  const [time, setTime] = useState('');
+  const [date, setDate] = useState(getTodayISO);
+  const [time, setTime] = useState(getCurrentTimeHHMM);
   const [note, setNote] = useState('');
   const [amountError, setAmountError] = useState('');
 
-  // Đồng bộ dữ liệu giao dịch và mở/đóng native <dialog>
+  const isEdit = Boolean(transaction);
+
+  // Đồng bộ dữ liệu (tạo mới hoặc sửa) và mở/đóng native <dialog>
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
-    if (transaction) {
-      setType(transaction.type);
-      setAmountText(String(transaction.amount));
-      setCategory(transaction.category);
-      setDate(transaction.date);
-      setTime(getTimeHHMM(transaction.createdAt) || getCurrentTimeHHMM());
-      setNote(transaction.note || '');
+    if (open) {
+      if (transaction) {
+        setType(transaction.type);
+        setAmountText(String(transaction.amount));
+        setCategory(transaction.category);
+        setDate(transaction.date);
+        setTime(getTimeHHMM(transaction.createdAt) || getCurrentTimeHHMM());
+        setNote(transaction.note || '');
+      } else {
+        setType('expense');
+        setAmountText('');
+        setCategory(EXPENSE_CATEGORIES[0]);
+        setDate(getTodayISO());
+        setTime(getCurrentTimeHHMM());
+        setNote('');
+      }
       setAmountError('');
 
       if (!dialog.open) {
@@ -46,7 +58,7 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [transaction]);
+  }, [open, transaction]);
 
   // Fallback chạm/bấm ra ngoài để đóng trên trình duyệt chưa hỗ trợ thuộc tính closedby (như Safari)
   useEffect(() => {
@@ -110,7 +122,6 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
 
   function handleSubmit(e) {
     e.preventDefault();
-    if (!transaction) return;
 
     const numericAmount = Number(amountText);
     if (!numericAmount || numericAmount <= 0) {
@@ -119,22 +130,42 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
       return;
     }
 
-    const nextDate = date || transaction.date;
-    const origTime = getTimeHHMM(transaction.createdAt);
-    const dateOrTimeChanged = nextDate !== transaction.date || (time && time !== origTime);
-    const nextCreatedAt = dateOrTimeChanged
-      ? combineDateTimeToTimestamp(nextDate, time)
-      : transaction.createdAt;
+    if (transaction) {
+      const nextDate = date || transaction.date;
+      const origTime = getTimeHHMM(transaction.createdAt);
+      const dateOrTimeChanged = nextDate !== transaction.date || (time && time !== origTime);
+      const nextCreatedAt = dateOrTimeChanged
+        ? combineDateTimeToTimestamp(nextDate, time)
+        : transaction.createdAt;
 
-    onSave({
-      ...transaction,
-      type,
-      amount: numericAmount,
-      category,
-      date: nextDate,
-      note: note.trim(),
-      createdAt: nextCreatedAt,
-    });
+      onSave(
+        {
+          ...transaction,
+          type,
+          amount: numericAmount,
+          category,
+          date: nextDate,
+          note: note.trim(),
+          createdAt: nextCreatedAt,
+        },
+        { isNew: false },
+      );
+      return;
+    }
+
+    const nextDate = date || getTodayISO();
+    onSave(
+      {
+        id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+        type,
+        amount: numericAmount,
+        category,
+        date: nextDate,
+        note: note.trim(),
+        createdAt: combineDateTimeToTimestamp(nextDate, time),
+      },
+      { isNew: true },
+    );
   }
 
   return (
@@ -147,7 +178,7 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
     >
       <div className="dialog-head">
         <h1 id={titleId} className="dialog-title">
-          Sửa giao dịch
+          {isEdit ? 'Sửa giao dịch' : 'Ghi thu / chi chi tiết'}
         </h1>
         <button
           type="button"
@@ -196,6 +227,7 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
             inputMode="numeric"
             enterKeyHint="next"
             autoComplete="off"
+            placeholder="VD: 50000"
             value={amountText ? Number(amountText).toLocaleString('vi-VN') : ''}
             onChange={handleAmountChange}
             aria-invalid={amountError ? 'true' : undefined}
@@ -271,7 +303,7 @@ export default function EditTransactionDialog({ transaction, onSave, onClose }) 
             Hủy
           </button>
           <button type="submit" className="btn-primary">
-            Lưu thay đổi
+            {isEdit ? 'Lưu thay đổi' : '+ Lưu giao dịch'}
           </button>
         </div>
       </form>

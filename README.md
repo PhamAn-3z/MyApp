@@ -21,7 +21,7 @@
   - **Tháng:** từng ngày **1–31**.
   - **Năm:** 12 tháng **T1–T12**.
   - Hỗ trợ điều hướng `‹ ›`, khoan sâu (`Xem buổi ›` / `Xem ngày ›`), bật/tắt `Gồm nội bộ`.
-- **Quản lý chi tiết:** chọn ngày & **giờ** khi ghi/sửa giao dịch, lọc theo loại/danh mục/từ khóa không dấu, hoàn tác khi xóa (Undo toast).
+- **Quản lý chi tiết:** nút **`+ Chi tiết`** trên thanh nhập nhanh mở hộp thoại ghi/sửa giao dịch (chọn ngày & **giờ**), lọc theo loại/danh mục/từ khóa không dấu, hoàn tác khi xóa (Undo toast).
 - **Đồng bộ đám mây (Cloudflare D1):** bảo vệ bằng Mã PIN (`APP_SECRET`), hỗ trợ API `/api/quick` cho Apple Shortcuts.
 
 ### 3. Tài liệu (Docs — kiểu Notion / Google Docs)
@@ -72,7 +72,7 @@ MyApp/
         ├── HomeView.jsx                # Màn hình Tổng quan mặc định
         ├── ExpenseView.jsx             # Quản lý Thu / Chi & lịch sử
         ├── ExpenseChart.jsx            # Biểu đồ cột Ngày (4 buổi) / Tuần / Tháng / Năm
-        ├── EditTransactionDialog.jsx   # Modal sửa giao dịch (kèm ngày & giờ)
+        ├── EditTransactionDialog.jsx   # Modal thêm chi tiết & sửa giao dịch (kèm ngày & giờ)
         ├── ImportStatementDialog.jsx   # Xem trước & nhập sao kê Excel
         ├── RulesDialog.jsx             # Quản lý CRUD Sổ quy tắc phân loại
         ├── SyncDialog.jsx              # Kết nối Cloud (PIN) & đồng bộ D1

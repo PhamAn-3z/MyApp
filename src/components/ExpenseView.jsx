@@ -22,11 +22,9 @@ import {
 } from '../constants.js';
 import { DEFAULT_STATEMENT_RULES } from '../defaultRules.js';
 import {
-  combineDateTimeToTimestamp,
   formatDayGroupLabel,
   formatVND,
   getCurrentMonth,
-  getCurrentTimeHHMM,
   getTimeHHMM,
   getTodayISO,
   groupItemsBy,
@@ -113,21 +111,13 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const [syncDialogOpen, setSyncDialogOpen] = useState(false);
   const [unsyncedLocalCount, setUnsyncedLocalCount] = useState(0);
 
-  // State cho biểu mẫu thêm giao dịch chi tiết
-  const [type, setType] = useState('expense');
-  const [amountText, setAmountText] = useState('');
-  const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
-  const [date, setDate] = useState(getTodayISO);
-  const [time, setTime] = useState(getCurrentTimeHHMM);
-  const [note, setNote] = useState('');
-  const [amountError, setAmountError] = useState('');
-
   // State tìm kiếm & lọc lịch sử
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState('all');
   const [filterCategory, setFilterCategory] = useState('all');
 
-  // State sửa giao dịch, quy tắc, nhập sao kê & hoàn tác xóa
+  // State thêm/sửa giao dịch (dùng chung modal), quy tắc, nhập sao kê & hoàn tác xóa
+  const [txDialogOpen, setTxDialogOpen] = useState(false);
   const [editingTx, setEditingTx] = useState(null);
   const [rulesDialogOpen, setRulesDialogOpen] = useState(false);
   const [importPreview, setImportPreview] = useState(null); // { bankName, items }
@@ -137,7 +127,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const [toastPaused, setToastPaused] = useState(false);
   const [liveMessage, setLiveMessage] = useState('');
 
-  const amountInputRef = useRef(null);
   const quickInputRef = useRef(null);
   const imageInputRef = useRef(null);
   const statementInputRef = useRef(null);
@@ -270,7 +259,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       if (
         toastOpen &&
         lastDeleted &&
-        !editingTx &&
+        !txDialogOpen &&
         !syncDialogOpen &&
         !importPreview &&
         !rulesDialogOpen
@@ -284,7 +273,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     } catch {
       // Bỏ qua nếu trạng thái popover đang chuyển tiếp
     }
-  }, [toastOpen, lastDeleted, editingTx, syncDialogOpen, importPreview, rulesDialogOpen]);
+  }, [toastOpen, lastDeleted, txDialogOpen, syncDialogOpen, importPreview, rulesDialogOpen]);
 
   // Đồng bộ ngược khi người dùng đóng toast bằng nút native popoverTargetAction="hide"
   useEffect(() => {
@@ -307,7 +296,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       !toastOpen ||
       !lastDeleted ||
       toastPaused ||
-      editingTx ||
+      txDialogOpen ||
       syncDialogOpen ||
       importPreview ||
       rulesDialogOpen
@@ -322,7 +311,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }, UNDO_TOAST_MS);
 
     return () => window.clearTimeout(timer);
-  }, [toastOpen, lastDeleted, toastPaused, editingTx, syncDialogOpen, importPreview, rulesDialogOpen]);
+  }, [toastOpen, lastDeleted, toastPaused, txDialogOpen, syncDialogOpen, importPreview, rulesDialogOpen]);
 
   // Tự ẩn dòng phản hồi nhập nhanh sau 4 giây
   useEffect(() => {
@@ -336,9 +325,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     if (!quickText.trim()) return null;
     return parseQuickInput(quickText, getTodayISO());
   }, [quickText]);
-
-  // Danh sách danh mục cho form thêm mới
-  const categories = type === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
 
   // Danh sách danh mục cho bộ lọc lịch sử
   const filterCategoryOptions = useMemo(() => {
@@ -594,12 +580,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }
   }
 
-  function handleTypeChange(nextType) {
-    setType(nextType);
-    const nextList = nextType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
-    setCategory(nextList[0]);
-  }
-
   function handleFilterTypeChange(nextFilterType) {
     setFilterType(nextFilterType);
     if (filterCategory === 'all') return;
@@ -630,47 +610,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     setSearchQuery('');
     setFilterType('all');
     setFilterCategory('all');
-  }
-
-  function handleAmountChange(e) {
-    const digitsOnly = e.target.value.replace(/\D/g, '');
-    setAmountText(digitsOnly);
-    if (amountError) setAmountError('');
-  }
-
-  function handleSubmit(e) {
-    e.preventDefault();
-    const numericAmount = Number(amountText);
-
-    if (!numericAmount || numericAmount <= 0) {
-      setAmountError('Nhập số tiền lớn hơn 0.');
-      amountInputRef.current?.focus();
-      return;
-    }
-
-    const newItem = {
-      id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-      type,
-      amount: numericAmount,
-      category,
-      date,
-      note: note.trim(),
-      createdAt: combineDateTimeToTimestamp(date, time),
-    };
-
-    setTransactions((prev) => [newItem, ...prev]);
-    setSelectedMonth(date.slice(0, 7));
-    setAmountText('');
-    setTime(getCurrentTimeHHMM());
-    setNote('');
-    setAmountError('');
-
-    if (syncPin && syncStatus === 'connected') {
-      createCloudTransactions(syncPin, [newItem]).catch((err) => {
-        setSyncStatus('error');
-        setSyncError(err.message);
-      });
-    }
   }
 
   function handleDelete(item) {
@@ -722,19 +661,53 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }
   }
 
+  function handleOpenCreate() {
+    setToastOpen(false);
+    setEditingTx(null);
+    setTxDialogOpen(true);
+  }
+
   function handleOpenEdit(item) {
     setToastOpen(false);
     setEditingTx(item);
+    setTxDialogOpen(true);
   }
 
-  function handleSaveEdit(updatedTx) {
-    setTransactions((prev) => prev.map((tx) => (tx.id === updatedTx.id ? updatedTx : tx)));
-    setSelectedMonth(updatedTx.date.slice(0, 7));
+  function handleCloseTxDialog() {
+    setTxDialogOpen(false);
     setEditingTx(null);
-    announce(`Đã lưu thay đổi ${updatedTx.category}`);
+  }
+
+  function handleSaveTransaction(savedTx, { isNew = false } = {}) {
+    if (isNew) {
+      setTransactions((prev) => [savedTx, ...prev]);
+      setSelectedMonth(savedTx.date.slice(0, 7));
+      setTxDialogOpen(false);
+      setEditingTx(null);
+      const sign = savedTx.type === 'income' ? '+' : '−';
+      setQuickFeedback({
+        kind: 'ok',
+        text: `Đã lưu: ${savedTx.category} ${sign}${formatVND(savedTx.amount)}`,
+      });
+      announce(`Đã lưu ${savedTx.category} ${formatVND(savedTx.amount)}`);
+
+      if (syncPin && syncStatus === 'connected') {
+        createCloudTransactions(syncPin, [savedTx]).catch((err) => {
+          setSyncStatus('error');
+          setSyncError(err.message);
+        });
+      }
+      return;
+    }
+
+    setTransactions((prev) => prev.map((tx) => (tx.id === savedTx.id ? savedTx : tx)));
+    setSelectedMonth(savedTx.date.slice(0, 7));
+    setTxDialogOpen(false);
+    setEditingTx(null);
+    announce(`Đã lưu thay đổi ${savedTx.category}`);
 
     if (syncPin && syncStatus === 'connected') {
-      updateCloudTransaction(syncPin, updatedTx).catch((err) => {
+      updateCloudTransaction(syncPin, savedTx).catch((err) => {
         setSyncStatus('error');
         setSyncError(err.message);
       });
@@ -998,6 +971,16 @@ export default function ExpenseView({ autoFocusQuick = false }) {
             </button>
 
             <button
+              type="button"
+              className="btn-detail-add"
+              onClick={handleOpenCreate}
+              disabled={quickBusy}
+              title="Ghi thu / chi chi tiết"
+            >
+              + Chi tiết
+            </button>
+
+            <button
               type="submit"
               className="btn-primary quick-submit-btn"
               disabled={quickBusy || !quickText.trim()}
@@ -1050,122 +1033,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
           onSelectMonth={setSelectedMonth}
         />
 
-        <section className="panel" aria-labelledby="add-heading">
-          <h2 id="add-heading" className="panel-title">
-            Ghi thu / chi chi tiết
-          </h2>
-
-          <form onSubmit={handleSubmit} noValidate>
-            <fieldset className="type-toggle">
-              <legend className="visually-hidden">Loại giao dịch</legend>
-              <label className={`toggle-option ${type === 'expense' ? 'is-active-expense' : ''}`}>
-                <input
-                  type="radio"
-                  name="type"
-                  value="expense"
-                  checked={type === 'expense'}
-                  onChange={() => handleTypeChange('expense')}
-                />
-                Chi tiền
-              </label>
-              <label className={`toggle-option ${type === 'income' ? 'is-active-income' : ''}`}>
-                <input
-                  type="radio"
-                  name="type"
-                  value="income"
-                  checked={type === 'income'}
-                  onChange={() => handleTypeChange('income')}
-                />
-                Thu tiền
-              </label>
-            </fieldset>
-
-            <div className="field">
-              <label htmlFor="amount">
-                Số tiền (VNĐ) <span aria-hidden="true">*</span>
-              </label>
-              <input
-                ref={amountInputRef}
-                id="amount"
-                name="amount"
-                type="text"
-                inputMode="numeric"
-                enterKeyHint="next"
-                autoComplete="off"
-                placeholder="VD: 50000"
-                value={amountText ? Number(amountText).toLocaleString('vi-VN') : ''}
-                onChange={handleAmountChange}
-                aria-invalid={amountError ? 'true' : undefined}
-                aria-describedby={amountError ? 'amount-error' : undefined}
-                required
-              />
-              {amountError && (
-                <span id="amount-error" className="field-error" role="alert" aria-live="polite">
-                  {amountError}
-                </span>
-              )}
-            </div>
-
-            <div className="field">
-              <label htmlFor="category">Danh mục</label>
-              <select
-                id="category"
-                name="category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-              >
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="field-row">
-              <div className="field">
-                <label htmlFor="date">Ngày</label>
-                <input
-                  id="date"
-                  name="date"
-                  type="date"
-                  value={date}
-                  onChange={(e) => e.target.value && setDate(e.target.value)}
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="time">Giờ</label>
-                <input
-                  id="time"
-                  name="time"
-                  type="time"
-                  value={time}
-                  onChange={(e) => setTime(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="field">
-              <label htmlFor="note">Ghi chú</label>
-              <input
-                id="note"
-                name="note"
-                type="text"
-                enterKeyHint="done"
-                placeholder="VD: Ăn sáng, đổ xăng..."
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-              />
-            </div>
-
-            <button type="submit" className="btn-primary">
-              + Lưu giao dịch
-            </button>
-          </form>
-        </section>
-
-        <section className="panel" aria-labelledby="breakdown-heading">
+        <section className="panel panel-wide" aria-labelledby="breakdown-heading">
           <h2 id="breakdown-heading" className="panel-title">
             Chi tiêu theo danh mục
           </h2>
@@ -1409,9 +1277,10 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       </div>
 
       <EditTransactionDialog
+        open={txDialogOpen}
         transaction={editingTx}
-        onSave={handleSaveEdit}
-        onClose={() => setEditingTx(null)}
+        onSave={handleSaveTransaction}
+        onClose={handleCloseTxDialog}
       />
 
       <ImportStatementDialog
@@ -1453,7 +1322,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
           popover="manual"
           className="undo-toast"
           data-open={
-            toastOpen && lastDeleted && !editingTx && !syncDialogOpen && !importPreview && !rulesDialogOpen
+            toastOpen && lastDeleted && !txDialogOpen && !syncDialogOpen && !importPreview && !rulesDialogOpen
               ? 'true'
               : 'false'
           }

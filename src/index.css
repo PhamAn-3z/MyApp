@@ -442,9 +442,16 @@ input:user-invalid {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.45rem;
+}
+
+@media (min-width: 720px) {
+  .breakdown-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1rem;
+  }
 }
 
 .breakdown-btn {
@@ -967,14 +974,14 @@ input:user-invalid {
 
 .quick-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
   gap: 0.45rem;
   align-items: center;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 560px) {
   .quick-form {
-    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-columns: auto auto auto minmax(0, 1fr);
   }
   .quick-input {
     grid-column: 1 / -1;
@@ -985,17 +992,30 @@ input:user-invalid {
   min-height: 48px;
 }
 
-.btn-camera {
+.btn-camera,
+.btn-detail-add {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 48px;
   height: 48px;
   border: 1.5px solid var(--border-strong);
   border-radius: 12px;
   background: var(--surface);
   color: var(--text-muted);
+  font: inherit;
   cursor: pointer;
+}
+
+.btn-camera {
+  width: 48px;
+}
+
+.btn-detail-add {
+  padding: 0 0.85rem;
+  font-size: 0.88rem;
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
 }
 
 .btn-camera svg {
@@ -1003,7 +1023,8 @@ input:user-invalid {
   height: 22px;
 }
 
-.btn-camera:hover:not(:disabled) {
+.btn-camera:hover:not(:disabled),
+.btn-detail-add:hover:not(:disabled) {
   border-color: var(--primary);
   color: var(--primary);
   background: #f0f9ff;
@@ -1016,7 +1037,8 @@ input:user-invalid {
 }
 
 .quick-submit-btn:disabled,
-.btn-camera:disabled {
+.btn-camera:disabled,
+.btn-detail-add:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
