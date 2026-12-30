@@ -2,25 +2,18 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { parseQuickInput } from '../../shared/quickParser.js';
 import {
   createCloudTransactions,
+  fetchCloudDocs,
   fetchCloudTransactions,
   loadSavedPin,
+  saveCloudDoc,
   submitQuickCloud,
 } from '../api.js';
-import { MINDMAP_STORAGE_KEY, STORAGE_KEY } from '../constants.js';
+import { DOCS_STORAGE_KEY, MINDMAP_STORAGE_KEY, STORAGE_KEY } from '../constants.js';
 import { formatDateVN, formatVND, getCurrentMonth, getTodayISO } from '../utils.js';
 
-function loadStoredTransactions() {
+function loadStoredList(key) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function loadStoredMindmaps() {
-  try {
-    const raw = localStorage.getItem(MINDMAP_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -55,9 +48,20 @@ function formatTodayHeader() {
   }).format(new Date());
 }
 
-export default function HomeView({ onOpenExpense, onOpenMindmap }) {
-  const [transactions, setTransactions] = useState(loadStoredTransactions);
-  const [maps, setMaps] = useState(loadStoredMindmaps);
+function formatShortTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (iso === getTodayISO()) {
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+  return formatDateVN(iso).slice(0, 5);
+}
+
+export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
+  const [transactions, setTransactions] = useState(() => loadStoredList(STORAGE_KEY));
+  const [docs, setDocs] = useState(() => loadStoredList(DOCS_STORAGE_KEY));
+  const [maps, setMaps] = useState(() => loadStoredList(MINDMAP_STORAGE_KEY));
   const [cloudReady, setCloudReady] = useState(() => Boolean(loadSavedPin()));
 
   const [quickText, setQuickText] = useState('');
@@ -68,29 +72,38 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
   const quickInputId = useId();
   const newMapInputId = useId();
 
-  // Nếu đã lưu Mã PIN Cloud -> âm thầm đồng bộ dữ liệu mới nhất khi mở Trang chủ
+  // Nếu đã lưu Mã PIN Cloud -> âm thầm đồng bộ Chi tiêu & Tài liệu mới nhất khi mở Trang chủ
   useEffect(() => {
     const pin = loadSavedPin();
     if (!pin) return;
 
     let cancelled = false;
-    fetchCloudTransactions(pin)
-      .then((res) => {
-        if (cancelled) return;
-        const cloudItems = Array.isArray(res.transactions) ? res.transactions : [];
-        if (cloudItems.length > 0) {
-          setTransactions(cloudItems);
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudItems));
-          } catch {
-            // ignore
-          }
+    Promise.all([
+      fetchCloudTransactions(pin).catch(() => null),
+      fetchCloudDocs(pin).catch(() => null),
+    ]).then(([txRes, docRes]) => {
+      if (cancelled) return;
+
+      if (txRes && Array.isArray(txRes.transactions) && txRes.transactions.length > 0) {
+        setTransactions(txRes.transactions);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(txRes.transactions));
+        } catch {
+          // ignore
         }
-        setCloudReady(true);
-      })
-      .catch(() => {
-        if (!cancelled) setCloudReady(false);
-      });
+      }
+
+      if (docRes && Array.isArray(docRes.docs) && docRes.docs.length > 0) {
+        setDocs(docRes.docs);
+        try {
+          localStorage.setItem(DOCS_STORAGE_KEY, JSON.stringify(docRes.docs));
+        } catch {
+          // ignore
+        }
+      }
+
+      setCloudReady(Boolean(txRes || docRes));
+    });
 
     return () => {
       cancelled = true;
@@ -110,7 +123,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
     const inMonth = transactions
       .filter((tx) => tx.date && tx.date.startsWith(currentMonth))
       .slice()
-      .sort((a, b) => (b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0)));
+      .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
 
     let income = 0;
     let expense = 0;
@@ -127,6 +140,11 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
     };
   }, [transactions, currentMonth]);
 
+  const recentDocs = useMemo(
+    () => docs.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 4),
+    [docs],
+  );
+
   async function handleQuickAdd(e) {
     e.preventDefault();
     const raw = quickText.trim();
@@ -136,7 +154,6 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
     const pin = loadSavedPin();
     const parsed = parseQuickInput(raw, today);
 
-    // Câu đơn -> JS thuần (0ms, 0 token)
     if (parsed.ok) {
       const newItem = {
         id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
@@ -163,7 +180,6 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
       return;
     }
 
-    // Câu nhiều món / chữ viết số -> gọi Worker AI nếu đã kết nối Cloud
     if (!pin) {
       onOpenExpense({ focusQuick: true });
       return;
@@ -189,6 +205,30 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
     } finally {
       setQuickBusy(false);
     }
+  }
+
+  function handleQuickCreateDoc() {
+    const now = Date.now();
+    const newDoc = {
+      id: crypto.randomUUID ? crypto.randomUUID() : `doc-${now}`,
+      title: '',
+      content: '<p><br></p>',
+      excerpt: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    const nextDocs = [newDoc, ...docs];
+    setDocs(nextDocs);
+    try {
+      localStorage.setItem(DOCS_STORAGE_KEY, JSON.stringify(nextDocs));
+    } catch {
+      // ignore
+    }
+    const pin = loadSavedPin();
+    if (pin) {
+      saveCloudDoc(pin, newDoc).catch(() => {});
+    }
+    onOpenDocs(newDoc.id);
   }
 
   function handleQuickCreateMap(e) {
@@ -241,6 +281,13 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
           <button
             type="button"
             className="home-shortcut-btn"
+            onClick={handleQuickCreateDoc}
+          >
+            + Tài liệu
+          </button>
+          <button
+            type="button"
+            className="home-shortcut-btn"
             onClick={() => onOpenMindmap()}
           >
             Mindmap
@@ -248,7 +295,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
         </div>
       </div>
 
-      {/* Lưới 2 thẻ tổng quan: Chi tiêu & Mindmap */}
+      {/* Lưới 2 cột: Chi tiêu bên trái · Tài liệu & Mindmap bên phải */}
       <div className="home-grid">
         {/* Thẻ 1: Chi tiêu tháng hiện tại */}
         <section className="panel home-card" aria-labelledby="home-expense-heading">
@@ -339,68 +386,119 @@ export default function HomeView({ onOpenExpense, onOpenMindmap }) {
           )}
         </section>
 
-        {/* Thẻ 2: Mindmap gần đây */}
-        <section className="panel home-card" aria-labelledby="home-mm-heading">
-          <div className="home-card-head">
-            <div className="home-card-title-wrap">
-              <h3 id="home-mm-heading" className="panel-title">
-                Mindmap
-              </h3>
-              <span className="history-count">{maps.length}</span>
+        <div className="home-side-col">
+          {/* Thẻ 2: Tài liệu gần đây */}
+          <section className="panel home-card" aria-labelledby="home-docs-heading">
+            <div className="home-card-head">
+              <div className="home-card-title-wrap">
+                <h3 id="home-docs-heading" className="panel-title">
+                  Tài liệu
+                </h3>
+                <span className="history-count">{docs.length}</span>
+              </div>
+              <button
+                type="button"
+                className="btn-link-reset"
+                onClick={() => onOpenDocs()}
+              >
+                Mở tất cả →
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn-link-reset"
-              onClick={() => onOpenMindmap()}
-            >
-              Mở tất cả →
-            </button>
-          </div>
 
-          {maps.length > 0 ? (
-            <ul className="home-mm-list">
-              {maps.slice(0, 5).map((m) => {
-                const nodeCount = countTreeNodes(m.root);
-                return (
-                  <li key={m.id}>
+            {recentDocs.length > 0 ? (
+              <ul className="home-mm-list">
+                {recentDocs.map((doc) => (
+                  <li key={doc.id}>
                     <button
                       type="button"
-                      className="home-mm-item"
-                      onClick={() => onOpenMindmap(m.id)}
+                      className="home-doc-item"
+                      onClick={() => onOpenDocs(doc.id)}
                     >
-                      <span className="home-mm-dot" aria-hidden="true" />
-                      <span className="home-mm-name">{m.name}</span>
-                      <span className="home-mm-count">{nodeCount} mục</span>
-                      <span className="home-mm-arrow" aria-hidden="true">→</span>
+                      <div className="home-doc-top">
+                        <span className="home-mm-name">{doc.title || 'Chưa có tiêu đề'}</span>
+                        <span className="home-mm-count">{formatShortTime(doc.updatedAt)}</span>
+                      </div>
+                      {doc.excerpt && <span className="home-doc-excerpt">{doc.excerpt}</span>}
                     </button>
                   </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="empty-state">Chưa có sơ đồ nào.</p>
-          )}
+                ))}
+              </ul>
+            ) : (
+              <p className="empty-state">Chưa có tài liệu nào.</p>
+            )}
 
-          <form className="home-mini-form home-mm-create" onSubmit={handleQuickCreateMap}>
-            <label htmlFor={newMapInputId} className="visually-hidden">
-              Tạo mindmap mới
-            </label>
-            <input
-              id={newMapInputId}
-              type="text"
-              placeholder="Tạo mindmap mới..."
-              value={newMapTitle}
-              onChange={(e) => setNewMapTitle(e.target.value)}
-            />
             <button
-              type="submit"
-              className="btn-primary home-mini-btn"
-              disabled={!newMapTitle.trim()}
+              type="button"
+              className="btn-secondary-sm home-new-doc-btn"
+              onClick={handleQuickCreateDoc}
             >
-              + Tạo
+              + Trang mới
             </button>
-          </form>
-        </section>
+          </section>
+
+          {/* Thẻ 3: Mindmap gần đây */}
+          <section className="panel home-card" aria-labelledby="home-mm-heading">
+            <div className="home-card-head">
+              <div className="home-card-title-wrap">
+                <h3 id="home-mm-heading" className="panel-title">
+                  Mindmap
+                </h3>
+                <span className="history-count">{maps.length}</span>
+              </div>
+              <button
+                type="button"
+                className="btn-link-reset"
+                onClick={() => onOpenMindmap()}
+              >
+                Mở tất cả →
+              </button>
+            </div>
+
+            {maps.length > 0 ? (
+              <ul className="home-mm-list">
+                {maps.slice(0, 4).map((m) => {
+                  const nodeCount = countTreeNodes(m.root);
+                  return (
+                    <li key={m.id}>
+                      <button
+                        type="button"
+                        className="home-mm-item"
+                        onClick={() => onOpenMindmap(m.id)}
+                      >
+                        <span className="home-mm-dot" aria-hidden="true" />
+                        <span className="home-mm-name">{m.name}</span>
+                        <span className="home-mm-count">{nodeCount} mục</span>
+                        <span className="home-mm-arrow" aria-hidden="true">→</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="empty-state">Chưa có sơ đồ nào.</p>
+            )}
+
+            <form className="home-mini-form home-mm-create" onSubmit={handleQuickCreateMap}>
+              <label htmlFor={newMapInputId} className="visually-hidden">
+                Tạo mindmap mới
+              </label>
+              <input
+                id={newMapInputId}
+                type="text"
+                placeholder="Tạo mindmap mới..."
+                value={newMapTitle}
+                onChange={(e) => setNewMapTitle(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="btn-primary home-mini-btn"
+                disabled={!newMapTitle.trim()}
+              >
+                + Tạo
+              </button>
+            </form>
+          </section>
+        </div>
       </div>
     </div>
   );

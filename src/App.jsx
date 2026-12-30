@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import HomeView from './components/HomeView.jsx';
+import DocsView from './components/DocsView.jsx';
 import MindmapView from './components/MindmapView.jsx';
 import ExpenseView from './components/ExpenseView.jsx';
 import HarborLogo from './components/HarborLogo.jsx';
@@ -11,7 +12,13 @@ function getInitialRouteState() {
   const params = new URLSearchParams(window.location.search);
   const tabParam = params.get('tab');
   const tab =
-    tabParam === 'expense' ? 'expense' : tabParam === 'mindmap' ? 'mindmap' : 'home';
+    tabParam === 'expense'
+      ? 'expense'
+      : tabParam === 'mindmap'
+        ? 'mindmap'
+        : tabParam === 'docs'
+          ? 'docs'
+          : 'home';
   const focusQuick = params.get('quick') === '1';
   return { tab, focusQuick };
 }
@@ -21,6 +28,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState(initial.tab);
   const [focusQuick, setFocusQuick] = useState(initial.focusQuick);
   const [targetMapId, setTargetMapId] = useState('');
+  const [targetDocId, setTargetDocId] = useState('');
 
   function handleOpenExpense({ focusQuick: shouldFocus = false } = {}) {
     setFocusQuick(shouldFocus);
@@ -30,6 +38,11 @@ export default function App() {
   function handleOpenMindmap(mapId = '') {
     setTargetMapId(mapId);
     setActiveTab('mindmap');
+  }
+
+  function handleOpenDocs(docId = '') {
+    setTargetDocId(docId);
+    setActiveTab('docs');
   }
 
   return (
@@ -59,6 +72,14 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`tab-btn ${activeTab === 'docs' ? 'is-active' : ''}`}
+            onClick={() => handleOpenDocs()}
+            aria-current={activeTab === 'docs' ? 'page' : undefined}
+          >
+            Tài liệu
+          </button>
+          <button
+            type="button"
             className={`tab-btn ${activeTab === 'mindmap' ? 'is-active' : ''}`}
             onClick={() => handleOpenMindmap()}
             aria-current={activeTab === 'mindmap' ? 'page' : undefined}
@@ -81,7 +102,10 @@ export default function App() {
           <HomeView
             onOpenExpense={handleOpenExpense}
             onOpenMindmap={handleOpenMindmap}
+            onOpenDocs={handleOpenDocs}
           />
+        ) : activeTab === 'docs' ? (
+          <DocsView initialDocId={targetDocId} />
         ) : activeTab === 'mindmap' ? (
           <MindmapView initialMapId={targetMapId} />
         ) : (

@@ -105,6 +105,33 @@ export function deleteCloudRule(pin, ruleKey) {
   });
 }
 
+export function fetchCloudDocs(pin) {
+  return apiRequest('/api/docs', { pin });
+}
+
+export function saveCloudDoc(pin, doc) {
+  return apiRequest(`/api/docs/${encodeURIComponent(doc.id)}`, {
+    method: 'PUT',
+    pin,
+    body: doc,
+  });
+}
+
+export function saveCloudDocsBatch(pin, docs) {
+  return apiRequest('/api/docs', {
+    method: 'POST',
+    pin,
+    body: { docs },
+  });
+}
+
+export function deleteCloudDoc(pin, id) {
+  return apiRequest(`/api/docs/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    pin,
+  });
+}
+
 export function submitQuickCloud(pin, payload) {
   return apiRequest('/api/quick', {
     method: 'POST',

@@ -97,8 +97,54 @@ async function ensureSchema(db) {
         updated_at INTEGER NOT NULL
       )
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS documents (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '',
+        excerpt TEXT NOT NULL DEFAULT '',
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_documents_updated
+      ON documents(updated_at DESC)
+    `),
   ]);
   schemaInitialized = true;
+}
+
+// Phòng vệ tầng server: loại bỏ thẻ script/iframe và thuộc tính sự kiện on* khỏi HTML tài liệu
+function stripUnsafeHtmlServer(rawHtml) {
+  return String(rawHtml || '')
+    .replace(/<(script|style|iframe|object|embed)\b[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|iframe|object|embed)\b[^>]*\/?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript\s*:/gi, '');
+}
+
+function sanitizeDoc(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim().slice(0, 80) || crypto.randomUUID();
+  const title = String(raw.title || '').trim().slice(0, 200);
+  const content = stripUnsafeHtmlServer(raw.content).slice(0, 200_000);
+  const plainFallback = content
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const excerpt = String(raw.excerpt || plainFallback)
+    .trim()
+    .slice(0, 180);
+  const now = Date.now();
+  const createdAt = Number.isFinite(Number(raw.createdAt))
+    ? Math.round(Number(raw.createdAt))
+    : now;
+  const updatedAt = Number.isFinite(Number(raw.updatedAt))
+    ? Math.round(Number(raw.updatedAt))
+    : now;
+
+  return { id, title, content, excerpt, createdAt, updatedAt };
 }
 
 function sanitizeRule(raw) {
@@ -535,6 +581,59 @@ async function handleApiRequest(request, env, url) {
     const key = decodeURIComponent(ruleKeyMatch[1]);
     await env.DB.prepare('DELETE FROM account_rules WHERE rule_key = ?1').bind(key).run();
     return jsonResponse({ ok: true, ruleKey: key });
+  }
+
+  // 6. GET / POST / PUT / DELETE /api/docs -> Tài liệu cá nhân (WYSIWYG) đồng bộ Cloudflare D1
+  if (path === '/api/docs' && method === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT id, title, content, excerpt, created_at AS createdAt, updated_at AS updatedAt FROM documents ORDER BY updated_at DESC',
+    ).all();
+    return jsonResponse({ ok: true, docs: results || [] });
+  }
+
+  if (path === '/api/docs' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const rawList = Array.isArray(body?.docs) ? body.docs : body ? [body] : [];
+    const validDocs = rawList.map(sanitizeDoc).filter(Boolean);
+    if (validDocs.length === 0) {
+      return jsonResponse({ ok: false, error: 'Dữ liệu tài liệu không hợp lệ.' }, 400);
+    }
+
+    const stmt = env.DB.prepare(`
+      INSERT OR REPLACE INTO documents (id, title, content, excerpt, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    `);
+    await env.DB.batch(
+      validDocs.map((d) =>
+        stmt.bind(d.id, d.title, d.content, d.excerpt, d.createdAt, d.updatedAt),
+      ),
+    );
+    return jsonResponse({ ok: true, docs: validDocs }, 201);
+  }
+
+  const docIdMatch = path.match(/^\/api\/docs\/([^/]+)$/);
+  if (docIdMatch) {
+    const id = decodeURIComponent(docIdMatch[1]);
+
+    if (method === 'PUT') {
+      const body = await request.json().catch(() => null);
+      const doc = sanitizeDoc({ ...body, id });
+      if (!doc) {
+        return jsonResponse({ ok: false, error: 'Dữ liệu tài liệu không hợp lệ.' }, 400);
+      }
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO documents (id, title, content, excerpt, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+      `)
+        .bind(doc.id, doc.title, doc.content, doc.excerpt, doc.createdAt, doc.updatedAt)
+        .run();
+      return jsonResponse({ ok: true, doc });
+    }
+
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM documents WHERE id = ?1').bind(id).run();
+      return jsonResponse({ ok: true, id });
+    }
   }
 
   return jsonResponse({ ok: false, error: 'Không tìm thấy API.' }, 404);
