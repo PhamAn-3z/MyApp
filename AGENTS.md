@@ -13,3 +13,4 @@
 - Giải thích ngắn gọn "tại sao" khi đưa ra khái niệm hoặc cấu trúc code mới.
 - **KISS / YAGNI:** Ưu tiên giải pháp đơn giản, dễ hiểu trước khi tối ưu phức tạp.
 - **Don't Make Me Think / Show, don't tell:** Khi thiết kế giao diện web (frontend), tránh viết chữ giải thích dài dòng trên UI — ưu tiên bố cục, nhãn ngắn, icon và phân cấp trực quan sao cho nhìn vào là hiểu.
+- Cập nhật README.md mỗi khi push.
