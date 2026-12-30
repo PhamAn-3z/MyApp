@@ -2731,6 +2731,318 @@ input:user-invalid {
   line-height: 1;
 }
 
+/* Biểu đồ cột Thu / Chi thuần CSS (Ngày / Tuần / Tháng / Năm) */
+.chart-panel {
+  --chart-plot-h: 168px;
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-block-end: 0.7rem;
+}
+
+.chart-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.chart-title-wrap .panel-title {
+  margin: 0;
+}
+
+.chart-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.legend-dot.is-income {
+  background: var(--income);
+}
+
+.legend-dot.is-expense {
+  background: var(--expense);
+}
+
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.chart-internal-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  padding: 0.25rem 0.45rem;
+  border-radius: 8px;
+}
+
+.chart-internal-toggle input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.chart-range-pills {
+  display: inline-grid;
+  grid-template-columns: repeat(4, minmax(0, auto));
+  gap: 0.2rem;
+  padding: 0.2rem;
+  background: #f1f5f9;
+  border-radius: 10px;
+}
+
+.chart-range-pill {
+  min-height: 34px;
+  padding: 0 0.65rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chart-range-pill.is-active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+
+.chart-focus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.48rem 0.75rem;
+  margin-block-end: 0.9rem;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-focus-label {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.chart-focus-nums {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.chart-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.55rem;
+  align-items: start;
+}
+
+.chart-y-axis {
+  height: var(--chart-plot-h);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  user-select: none;
+  padding-top: 1px;
+}
+
+.chart-scroll {
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  scrollbar-width: thin;
+}
+
+.chart-canvas {
+  position: relative;
+  min-width: 100%;
+}
+
+.chart-canvas.is-range-week {
+  min-width: max(100%, 420px);
+}
+
+.chart-canvas.is-range-month {
+  min-width: max(100%, 440px);
+}
+
+.chart-canvas.is-dense {
+  min-width: max(100%, 640px);
+}
+
+.chart-gridlines {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: var(--chart-plot-h);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.chart-gridlines span {
+  display: block;
+  width: 100%;
+  border-top: 1px dashed var(--border);
+}
+
+.chart-gridlines span:last-child {
+  border-top-style: solid;
+  border-top-color: #cbd5e1;
+}
+
+.chart-cols {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: stretch;
+  gap: 0.2rem;
+}
+
+.chart-canvas.is-dense .chart-cols {
+  gap: 2px;
+}
+
+.chart-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 0.1rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: hover) {
+  .chart-col:hover {
+    background: rgba(14, 165, 233, 0.08);
+  }
+}
+
+.chart-col.is-selected {
+  background: rgba(14, 165, 233, 0.13);
+}
+
+.chart-bars {
+  width: 100%;
+  height: var(--chart-plot-h);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+}
+
+.chart-canvas.is-dense .chart-bars {
+  gap: 1.5px;
+}
+
+.chart-bar {
+  width: min(14px, 42%);
+  height: 0;
+  border-radius: 5px 5px 0 0;
+  transition: height 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.chart-canvas.is-range-year .chart-bar {
+  width: min(26px, 38%);
+}
+
+.chart-canvas.is-range-week .chart-bar {
+  width: min(18px, 40%);
+}
+
+.chart-canvas.is-dense .chart-bar {
+  width: min(7px, 46%);
+  border-radius: 3px 3px 0 0;
+}
+
+.chart-bar.is-income {
+  background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+}
+
+.chart-bar.is-expense {
+  background: linear-gradient(180deg, #fb7185 0%, #e11d48 100%);
+}
+
+.chart-bar.has-val {
+  min-height: 3px;
+}
+
+.chart-x-label {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.2rem;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chart-col.is-current .chart-x-label {
+  color: var(--primary);
+  font-weight: 750;
+}
+
+.chart-col.is-selected .chart-x-label {
+  color: var(--text);
+  font-weight: 750;
+}
+
 /* Logo động SVG + CSS thuần */
 .brand {
   display: flex;
@@ -2820,7 +3132,8 @@ input:user-invalid {
   }
 
   .undo-toast,
-  .btn-primary {
+  .btn-primary,
+  .chart-bar {
     transition: none;
     transform: none;
   }

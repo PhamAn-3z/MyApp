@@ -31,6 +31,7 @@ import {
 } from '../utils.js';
 import { parseBankStatementXlsx } from '../statementParser.js';
 import EditTransactionDialog from './EditTransactionDialog.jsx';
+import ExpenseChart from './ExpenseChart.jsx';
 import ImportStatementDialog from './ImportStatementDialog.jsx';
 import RulesDialog from './RulesDialog.jsx';
 import SyncDialog from './SyncDialog.jsx';
@@ -1037,6 +1038,12 @@ export default function ExpenseView({ autoFocusQuick = false }) {
             </p>
           )}
         </section>
+
+        <ExpenseChart
+          transactions={transactions}
+          selectedMonth={selectedMonth}
+          onSelectMonth={setSelectedMonth}
+        />
 
         <section className="panel" aria-labelledby="add-heading">
           <h2 id="add-heading" className="panel-title">
