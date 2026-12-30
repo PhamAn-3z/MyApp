@@ -21,6 +21,8 @@ function buildRuleKey(kind, rawValue) {
 export default function RulesDialog({
   open,
   rules = [],
+  expenseCategories = EXPENSE_CATEGORIES,
+  incomeCategories = INCOME_CATEGORIES,
   onSaveRule,
   onDeleteRule,
   onSeedDefaults,
@@ -91,10 +93,14 @@ export default function RulesDialog({
   }, []);
 
   const categoryOptions = useMemo(() => {
-    if (txType === 'income') return INCOME_CATEGORIES;
-    if (txType === 'expense') return EXPENSE_CATEGORIES;
-    return Array.from(new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES]));
-  }, [txType]);
+    const base =
+      txType === 'income'
+        ? incomeCategories
+        : txType === 'expense'
+          ? expenseCategories
+          : Array.from(new Set([...expenseCategories, ...incomeCategories]));
+    return category && !base.includes(category) ? [category, ...base] : base;
+  }, [txType, expenseCategories, incomeCategories, category]);
 
   function resetForm() {
     setEditingKey('');
@@ -102,7 +108,7 @@ export default function RulesDialog({
     setMatchValue('');
     setLabel('');
     setTxType('expense');
-    setCategory(EXPENSE_CATEGORIES[0]);
+    setCategory(expenseCategories[0] || EXPENSE_CATEGORIES[0]);
     setFormError('');
   }
 
@@ -110,12 +116,12 @@ export default function RulesDialog({
     setTxType(nextType);
     const allowed =
       nextType === 'income'
-        ? INCOME_CATEGORIES
+        ? incomeCategories
         : nextType === 'expense'
-          ? EXPENSE_CATEGORIES
-          : Array.from(new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES]));
+          ? expenseCategories
+          : Array.from(new Set([...expenseCategories, ...incomeCategories]));
     if (!allowed.includes(category)) {
-      setCategory(allowed[0]);
+      setCategory(allowed[0] || 'Khác');
     }
   }
 

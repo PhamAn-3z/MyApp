@@ -98,6 +98,16 @@ async function ensureSchema(db) {
       )
     `),
     db.prepare(`
+      CREATE TABLE IF NOT EXISTS categories (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(type, name)
+      )
+    `),
+    db.prepare(`
       CREATE TABLE IF NOT EXISTS documents (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL DEFAULT '',
@@ -147,14 +157,35 @@ function sanitizeDoc(raw) {
   return { id, title, content, excerpt, createdAt, updatedAt };
 }
 
+const SYSTEM_CATEGORY_NAMES = new Set(['Chuyển nội bộ', 'Khác']);
+
+function sanitizeCategoryName(raw) {
+  const cleaned = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  return cleaned || 'Khác';
+}
+
+function sanitizeCategoryRow(raw) {
+  const type = raw?.type === 'income' ? 'income' : raw?.type === 'expense' ? 'expense' : '';
+  const name = String(raw?.name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!type || !name) return null;
+
+  const id = String(raw?.id || '').trim().slice(0, 80) || crypto.randomUUID();
+  const sortOrder = Number.isFinite(Number(raw?.sortOrder ?? raw?.sort_order))
+    ? Math.round(Number(raw?.sortOrder ?? raw?.sort_order))
+    : 0;
+  const updatedAt = Number.isFinite(Number(raw?.updatedAt ?? raw?.updated_at))
+    ? Math.round(Number(raw?.updatedAt ?? raw?.updated_at))
+    : Date.now();
+
+  return { id, name, type, sortOrder, updatedAt };
+}
+
 function sanitizeRule(raw) {
   const ruleKey = String(raw?.ruleKey || raw?.rule_key || '').trim().slice(0, 120);
   if (!ruleKey) return null;
 
   const type = raw?.type === 'income' || raw?.type === 'expense' ? raw.type : 'any';
-  const allCats = new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES]);
-  const rawCategory = String(raw?.category || '').trim();
-  const category = allCats.has(rawCategory) ? rawCategory : 'Khác';
+  const category = sanitizeCategoryName(raw?.category);
   const label = String(raw?.label || '').trim().slice(0, 120);
   const updatedAt = Number.isFinite(Number(raw?.updatedAt))
     ? Math.round(Number(raw.updatedAt))
@@ -168,9 +199,7 @@ function sanitizeTransaction(raw, fallbackDate) {
   const amount = Math.round(Number(raw?.amount));
   if (!Number.isFinite(amount) || amount <= 0) return null;
 
-  const allowedCats = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-  const rawCategory = String(raw?.category || '').trim();
-  const category = allowedCats.includes(rawCategory) ? rawCategory : 'Khác';
+  const category = sanitizeCategoryName(raw?.category);
 
   const rawDate = String(raw?.date || '').trim();
   const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : fallbackDate;
@@ -303,13 +332,23 @@ function parseAiJsonItems(rawJsonText, fallbackDate) {
   return validItems;
 }
 
-async function extractTransactionsWithAI({ text, imageBase64, mimeType, todayVN, apiKey }) {
+async function extractTransactionsWithAI({
+  text,
+  imageBase64,
+  mimeType,
+  todayVN,
+  apiKey,
+  expenseCategories,
+  incomeCategories,
+}) {
+  const expList = expenseCategories?.length ? expenseCategories : EXPENSE_CATEGORIES;
+  const incList = incomeCategories?.length ? incomeCategories : INCOME_CATEGORIES;
   const prompt = [
     `Hôm nay là ${todayVN} (giờ Việt Nam).`,
     'Hãy trích xuất tất cả các khoản thu/chi từ nội dung (văn bản và/hoặc ảnh hóa đơn, ảnh chuyển khoản ngân hàng).',
     'Chỉ trả về JSON hợp lệ dạng: {"items":[{"type":"expense"|"income","amount":number,"category":string,"date":"YYYY-MM-DD","note":string}]}',
-    `Danh mục expense hợp lệ: ${EXPENSE_CATEGORIES.join(', ')}.`,
-    `Danh mục income hợp lệ: ${INCOME_CATEGORIES.join(', ')}.`,
+    `Danh mục expense hợp lệ: ${expList.join(', ')}.`,
+    `Danh mục income hợp lệ: ${incList.join(', ')}.`,
     'Quy tắc: amount là số nguyên VNĐ (> 0); nếu không rõ ngày dùng hôm nay; note ngắn gọn rõ món/nội dung; không bịa thêm khoản không có.',
     text ? `Nội dung người dùng nhập: ${text}` : '',
   ]
@@ -531,12 +570,23 @@ async function handleApiRequest(request, env, url) {
     }
 
     try {
+      const catRows = await env.DB.prepare(
+        'SELECT name, type FROM categories ORDER BY sort_order ASC, name ASC',
+      )
+        .all()
+        .then((r) => r.results || [])
+        .catch(() => []);
+      const expenseCategories = catRows.filter((c) => c.type === 'expense').map((c) => c.name);
+      const incomeCategories = catRows.filter((c) => c.type === 'income').map((c) => c.name);
+
       const { items, model } = await extractTransactionsWithAI({
         text,
         imageBase64,
         mimeType,
         todayVN: refToday,
         apiKey: env.GEMINI_API_KEY,
+        expenseCategories,
+        incomeCategories,
       });
 
       await insertTransactions(env.DB, items);
@@ -589,6 +639,97 @@ async function handleApiRequest(request, env, url) {
     const key = decodeURIComponent(ruleKeyMatch[1]);
     await env.DB.prepare('DELETE FROM account_rules WHERE rule_key = ?1').bind(key).run();
     return jsonResponse({ ok: true, ruleKey: key });
+  }
+
+  // 5b. GET / POST /api/categories (+ /rename, /delete) -> Quản lý CRUD danh mục Thu / Chi
+  if (path === '/api/categories' && method === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT id, name, type, sort_order AS sortOrder, updated_at AS updatedAt FROM categories ORDER BY type ASC, sort_order ASC, name ASC',
+    ).all();
+    return jsonResponse({ ok: true, categories: results || [] });
+  }
+
+  if (path === '/api/categories' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const rawList = Array.isArray(body?.categories) ? body.categories : body ? [body] : [];
+    const validCats = rawList.map(sanitizeCategoryRow).filter(Boolean);
+    if (validCats.length === 0) {
+      return jsonResponse({ ok: false, error: 'Dữ liệu danh mục không hợp lệ.' }, 400);
+    }
+
+    const stmt = env.DB.prepare(`
+      INSERT INTO categories (id, name, type, sort_order, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5)
+      ON CONFLICT(type, name) DO UPDATE SET
+        sort_order = excluded.sort_order,
+        updated_at = excluded.updated_at
+    `);
+    await env.DB.batch(
+      validCats.map((c) => stmt.bind(c.id, c.name, c.type, c.sortOrder, c.updatedAt)),
+    );
+    return jsonResponse({ ok: true, categories: validCats }, 201);
+  }
+
+  if (path === '/api/categories/rename' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const type = body?.type === 'income' ? 'income' : body?.type === 'expense' ? 'expense' : '';
+    const oldName = String(body?.oldName || '').trim();
+    const newName = String(body?.newName || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+
+    if (!type || !oldName || !newName) {
+      return jsonResponse({ ok: false, error: 'Thiếu thông tin đổi tên danh mục.' }, 400);
+    }
+    if (SYSTEM_CATEGORY_NAMES.has(oldName) || SYSTEM_CATEGORY_NAMES.has(newName)) {
+      return jsonResponse({ ok: false, error: 'Không thể đổi tên danh mục hệ thống.' }, 400);
+    }
+
+    const existing = await env.DB.prepare(
+      'SELECT id FROM categories WHERE type = ?1 AND lower(name) = lower(?2) AND name != ?3',
+    )
+      .bind(type, newName, oldName)
+      .first();
+    if (existing) {
+      return jsonResponse({ ok: false, error: 'Danh mục này đã tồn tại.' }, 409);
+    }
+
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        'UPDATE categories SET name = ?1, updated_at = ?2 WHERE type = ?3 AND name = ?4',
+      ).bind(newName, now, type, oldName),
+      env.DB.prepare(
+        'UPDATE transactions SET category = ?1 WHERE type = ?2 AND category = ?3',
+      ).bind(newName, type, oldName),
+      env.DB.prepare(
+        "UPDATE account_rules SET category = ?1, updated_at = ?2 WHERE category = ?3 AND (type = ?4 OR type = 'any')",
+      ).bind(newName, now, oldName, type),
+    ]);
+    return jsonResponse({ ok: true, type, oldName, newName });
+  }
+
+  if (path === '/api/categories/delete' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const type = body?.type === 'income' ? 'income' : body?.type === 'expense' ? 'expense' : '';
+    const name = String(body?.name || '').trim();
+
+    if (!type || !name) {
+      return jsonResponse({ ok: false, error: 'Thiếu thông tin danh mục cần xóa.' }, 400);
+    }
+    if (SYSTEM_CATEGORY_NAMES.has(name)) {
+      return jsonResponse({ ok: false, error: 'Không thể xóa danh mục hệ thống.' }, 400);
+    }
+
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM categories WHERE type = ?1 AND name = ?2').bind(type, name),
+      env.DB.prepare(
+        "UPDATE transactions SET category = 'Khác' WHERE type = ?1 AND category = ?2",
+      ).bind(type, name),
+      env.DB.prepare(
+        "UPDATE account_rules SET category = 'Khác', updated_at = ?1 WHERE category = ?2 AND (type = ?3 OR type = 'any')",
+      ).bind(now, name, type),
+    ]);
+    return jsonResponse({ ok: true, type, name });
   }
 
   // 6. GET / POST / PUT / DELETE /api/docs -> Tài liệu cá nhân (WYSIWYG) đồng bộ Cloudflare D1

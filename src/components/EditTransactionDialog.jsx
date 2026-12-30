@@ -7,7 +7,14 @@ import {
   getTodayISO,
 } from '../utils.js';
 
-export default function EditTransactionDialog({ open, transaction, onSave, onClose }) {
+export default function EditTransactionDialog({
+  open,
+  transaction,
+  expenseCategories = EXPENSE_CATEGORIES,
+  incomeCategories = INCOME_CATEGORIES,
+  onSave,
+  onClose,
+}) {
   const dialogRef = useRef(null);
   const amountInputRef = useRef(null);
   const titleId = useId();
@@ -20,7 +27,7 @@ export default function EditTransactionDialog({ open, transaction, onSave, onClo
 
   const [type, setType] = useState('expense');
   const [amountText, setAmountText] = useState('');
-  const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
+  const [category, setCategory] = useState(expenseCategories[0] || EXPENSE_CATEGORIES[0]);
   const [date, setDate] = useState(getTodayISO);
   const [time, setTime] = useState(getCurrentTimeHHMM);
   const [note, setNote] = useState('');
@@ -44,7 +51,7 @@ export default function EditTransactionDialog({ open, transaction, onSave, onClo
       } else {
         setType('expense');
         setAmountText('');
-        setCategory(EXPENSE_CATEGORIES[0]);
+        setCategory(expenseCategories[0] || EXPENSE_CATEGORIES[0]);
         setDate(getTodayISO());
         setTime(getCurrentTimeHHMM());
         setNote('');
@@ -58,7 +65,7 @@ export default function EditTransactionDialog({ open, transaction, onSave, onClo
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [open, transaction]);
+  }, [open, transaction, expenseCategories]);
 
   // Fallback chạm/bấm ra ngoài để đóng trên trình duyệt chưa hỗ trợ thuộc tính closedby (như Safari)
   useEffect(() => {
@@ -94,15 +101,15 @@ export default function EditTransactionDialog({ open, transaction, onSave, onClo
     };
   }, []);
 
-  const baseCategories = type === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
+  const baseCategories = type === 'expense' ? expenseCategories : incomeCategories;
   const categories =
     category && !baseCategories.includes(category) ? [category, ...baseCategories] : baseCategories;
 
   function handleTypeChange(nextType) {
     setType(nextType);
-    const nextList = nextType === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
+    const nextList = nextType === 'expense' ? expenseCategories : incomeCategories;
     if (!nextList.includes(category)) {
-      setCategory(nextList[0]);
+      setCategory(nextList[0] || 'Khác');
     }
   }
 

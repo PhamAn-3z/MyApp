@@ -18,6 +18,8 @@ export default function ImportStatementDialog({
   open,
   bankName,
   initialItems,
+  expenseCategories = EXPENSE_CATEGORIES,
+  incomeCategories = INCOME_CATEGORIES,
   saving,
   onConfirm,
   onClose,
@@ -289,7 +291,8 @@ export default function ImportStatementDialog({
 
       <ul className="import-list">
         {visibleItems.map((it) => {
-          const cats = it.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+          const baseCats = it.type === 'income' ? incomeCategories : expenseCategories;
+          const cats = it.category && !baseCats.includes(it.category) ? [it.category, ...baseCats] : baseCats;
           return (
             <li
               key={it.id}

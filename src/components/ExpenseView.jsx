@@ -3,19 +3,25 @@ import { parseQuickInput } from '../../shared/quickParser.js';
 import {
   compressImageToBase64,
   createCloudTransactions,
+  deleteCloudCategory,
   deleteCloudRule,
   deleteCloudTransaction,
+  fetchCloudCategories,
   fetchCloudRules,
   fetchCloudTransactions,
   loadSavedPin,
+  renameCloudCategory,
+  saveCloudCategories,
   saveCloudRules,
   savePin,
   submitQuickCloud,
   updateCloudTransaction,
 } from '../api.js';
 import {
-  EXPENSE_CATEGORIES,
-  INCOME_CATEGORIES,
+  buildDefaultCategories,
+  CATEGORIES_STORAGE_KEY,
+  isSystemCategory,
+  normalizeCategoryList,
   RULES_SEEDED_KEY,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
@@ -31,6 +37,7 @@ import {
   normalizeText,
 } from '../utils.js';
 import { parseBankStatementXlsx } from '../statementParser.js';
+import CategoriesDialog from './CategoriesDialog.jsx';
 import EditTransactionDialog from './EditTransactionDialog.jsx';
 import ExpenseChart from './ExpenseChart.jsx';
 import ImportStatementDialog from './ImportStatementDialog.jsx';
@@ -81,6 +88,21 @@ function mergeRules(existingRules, incomingRules) {
   return Array.from(byKey.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
+function loadCategories() {
+  try {
+    const raw = localStorage.getItem(CATEGORIES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return normalizeCategoryList(parsed);
+      }
+    }
+  } catch {
+    // fallback mặc định
+  }
+  return buildDefaultCategories();
+}
+
 function insertAt(list, index, item) {
   const safeIndex = Math.max(0, Math.min(index, list.length));
   if (typeof list.toSpliced === 'function') {
@@ -92,9 +114,10 @@ function insertAt(list, index, item) {
 }
 
 export default function ExpenseView({ autoFocusQuick = false }) {
-  // State lưu toàn bộ danh sách giao dịch & Sổ nhớ đối tác theo Số TK đối ứng
+  // State lưu toàn bộ danh sách giao dịch, Sổ nhớ đối tác & Danh mục tùy chỉnh
   const [transactions, setTransactions] = useState(loadTransactions);
   const [accountRules, setAccountRules] = useState(loadAccountRules);
+  const [categories, setCategories] = useState(loadCategories);
 
   // Tháng đang xem (mặc định là tháng hiện tại, VD: "2026-12")
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth);
@@ -116,9 +139,10 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const [filterType, setFilterType] = useState('all');
   const [filterCategory, setFilterCategory] = useState('all');
 
-  // State thêm/sửa giao dịch (dùng chung modal), quy tắc, nhập sao kê & hoàn tác xóa
+  // State thêm/sửa giao dịch (dùng chung modal), danh mục, quy tắc, nhập sao kê & hoàn tác xóa
   const [txDialogOpen, setTxDialogOpen] = useState(false);
   const [editingTx, setEditingTx] = useState(null);
+  const [categoriesDialogOpen, setCategoriesDialogOpen] = useState(false);
   const [rulesDialogOpen, setRulesDialogOpen] = useState(false);
   const [importPreview, setImportPreview] = useState(null); // { bankName, items }
   const [importSaving, setImportSaving] = useState(false);
@@ -134,6 +158,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const historyHeadingRef = useRef(null);
   const transactionsRef = useRef(transactions);
   const accountRulesRef = useRef(accountRules);
+  const categoriesRef = useRef(categories);
 
   useEffect(() => {
     if (autoFocusQuick) {
@@ -158,6 +183,25 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       // Bỏ qua nếu trình duyệt chặn lưu trữ
     }
   }, [accountRules]);
+
+  useEffect(() => {
+    categoriesRef.current = categories;
+    try {
+      localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify(categories));
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn lưu trữ
+    }
+  }, [categories]);
+
+  const expenseCategoryNames = useMemo(
+    () => categories.filter((c) => c.type === 'expense').map((c) => c.name),
+    [categories],
+  );
+
+  const incomeCategoryNames = useMemo(
+    () => categories.filter((c) => c.type === 'income').map((c) => c.name),
+    [categories],
+  );
 
   // Thông báo trạng thái bằng ariaNotify() (chuẩn mới) với fallback ARIA live region
   const announce = useCallback((message, { hasActions = false } = {}) => {
@@ -190,9 +234,10 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     setSyncError('');
 
     try {
-      const [res, rulesRes] = await Promise.all([
+      const [res, rulesRes, catsRes] = await Promise.all([
         fetchCloudTransactions(pinToUse),
         fetchCloudRules(pinToUse).catch(() => null),
+        fetchCloudCategories(pinToUse).catch(() => null),
       ]);
       const cloudItems = Array.isArray(res.transactions) ? res.transactions : [];
       const currentLocal = transactionsRef.current;
@@ -218,6 +263,14 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         } else if (accountRulesRef.current.length > 0) {
           // Cloud chưa có quy tắc nào -> đẩy bộ quy tắc cục bộ lên D1 để đồng bộ sang iPhone
           saveCloudRules(pinToUse, accountRulesRef.current).catch(() => {});
+        }
+      }
+
+      if (catsRes && Array.isArray(catsRes.categories)) {
+        if (catsRes.categories.length > 0) {
+          setCategories(normalizeCategoryList(catsRes.categories));
+        } else if (categoriesRef.current.length > 0) {
+          saveCloudCategories(pinToUse, categoriesRef.current).catch(() => {});
         }
       }
 
@@ -260,6 +313,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         toastOpen &&
         lastDeleted &&
         !txDialogOpen &&
+        !categoriesDialogOpen &&
         !syncDialogOpen &&
         !importPreview &&
         !rulesDialogOpen
@@ -273,7 +327,15 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     } catch {
       // Bỏ qua nếu trạng thái popover đang chuyển tiếp
     }
-  }, [toastOpen, lastDeleted, txDialogOpen, syncDialogOpen, importPreview, rulesDialogOpen]);
+  }, [
+    toastOpen,
+    lastDeleted,
+    txDialogOpen,
+    categoriesDialogOpen,
+    syncDialogOpen,
+    importPreview,
+    rulesDialogOpen,
+  ]);
 
   // Đồng bộ ngược khi người dùng đóng toast bằng nút native popoverTargetAction="hide"
   useEffect(() => {
@@ -297,6 +359,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       !lastDeleted ||
       toastPaused ||
       txDialogOpen ||
+      categoriesDialogOpen ||
       syncDialogOpen ||
       importPreview ||
       rulesDialogOpen
@@ -311,7 +374,16 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }, UNDO_TOAST_MS);
 
     return () => window.clearTimeout(timer);
-  }, [toastOpen, lastDeleted, toastPaused, txDialogOpen, syncDialogOpen, importPreview, rulesDialogOpen]);
+  }, [
+    toastOpen,
+    lastDeleted,
+    toastPaused,
+    txDialogOpen,
+    categoriesDialogOpen,
+    syncDialogOpen,
+    importPreview,
+    rulesDialogOpen,
+  ]);
 
   // Tự ẩn dòng phản hồi nhập nhanh sau 4 giây
   useEffect(() => {
@@ -325,13 +397,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     if (!quickText.trim()) return null;
     return parseQuickInput(quickText, getTodayISO());
   }, [quickText]);
-
-  // Danh sách danh mục cho bộ lọc lịch sử
-  const filterCategoryOptions = useMemo(() => {
-    if (filterType === 'expense') return EXPENSE_CATEGORIES;
-    if (filterType === 'income') return INCOME_CATEGORIES;
-    return Array.from(new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES]));
-  }, [filterType]);
 
   function handleConnectCloud(nextPin) {
     savePin(nextPin);
@@ -580,20 +645,136 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }
   }
 
-  function handleFilterTypeChange(nextFilterType) {
-    setFilterType(nextFilterType);
-    if (filterCategory === 'all') return;
+  function handleAddCategory(catType, name) {
+    const cleanName = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!cleanName) return;
 
-    const allowed =
-      nextFilterType === 'expense'
-        ? EXPENSE_CATEGORIES
-        : nextFilterType === 'income'
-          ? INCOME_CATEGORIES
-          : [...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES];
+    const existing = categoriesRef.current;
+    if (
+      existing.some(
+        (c) => c.type === catType && c.name.toLowerCase() === cleanName.toLowerCase(),
+      )
+    ) {
+      return;
+    }
 
-    if (!allowed.includes(filterCategory)) {
+    const customSameType = existing.filter(
+      (c) => c.type === catType && !isSystemCategory(c.name),
+    );
+    const maxOrder = customSameType.reduce((acc, c) => Math.max(acc, c.sortOrder || 0), -1);
+    const newCat = {
+      id: crypto.randomUUID ? crypto.randomUUID() : `${catType}-${Date.now()}`,
+      name: cleanName,
+      type: catType,
+      sortOrder: maxOrder + 1,
+      updatedAt: Date.now(),
+    };
+
+    setCategories((prev) => normalizeCategoryList([...prev, newCat]));
+    announce(`Đã thêm danh mục ${cleanName}`);
+
+    if (syncPin && syncStatus === 'connected') {
+      saveCloudCategories(syncPin, [newCat]).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
+  }
+
+  function handleRenameCategory(catType, oldName, newName) {
+    const cleanNew = String(newName || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!cleanNew || cleanNew === oldName || isSystemCategory(oldName) || isSystemCategory(cleanNew)) {
+      return;
+    }
+
+    const now = Date.now();
+    setCategories((prev) =>
+      normalizeCategoryList(
+        prev.map((c) =>
+          c.type === catType && c.name === oldName ? { ...c, name: cleanNew, updatedAt: now } : c,
+        ),
+      ),
+    );
+    setTransactions((prev) =>
+      prev.map((tx) =>
+        tx.type === catType && tx.category === oldName ? { ...tx, category: cleanNew } : tx,
+      ),
+    );
+    setAccountRules((prev) =>
+      prev.map((r) =>
+        r.category === oldName && (r.type === catType || r.type === 'any')
+          ? { ...r, category: cleanNew, updatedAt: now }
+          : r,
+      ),
+    );
+    if (filterCategory === oldName) {
+      setFilterCategory(cleanNew);
+    }
+    announce(`Đã đổi danh mục ${oldName} thành ${cleanNew}`);
+
+    if (syncPin && syncStatus === 'connected') {
+      renameCloudCategory(syncPin, { type: catType, oldName, newName: cleanNew }).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
+  }
+
+  function handleDeleteCategory(catType, name) {
+    if (!name || isSystemCategory(name)) return;
+
+    const now = Date.now();
+    setCategories((prev) =>
+      normalizeCategoryList(prev.filter((c) => !(c.type === catType && c.name === name))),
+    );
+    setTransactions((prev) =>
+      prev.map((tx) =>
+        tx.type === catType && tx.category === name ? { ...tx, category: 'Khác' } : tx,
+      ),
+    );
+    setAccountRules((prev) =>
+      prev.map((r) =>
+        r.category === name && (r.type === catType || r.type === 'any')
+          ? { ...r, category: 'Khác', updatedAt: now }
+          : r,
+      ),
+    );
+    if (filterCategory === name) {
       setFilterCategory('all');
     }
+    announce(`Đã xóa danh mục ${name}`);
+
+    if (syncPin && syncStatus === 'connected') {
+      deleteCloudCategory(syncPin, { type: catType, name }).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
+  }
+
+  function handleRestoreDefaultCategories() {
+    const defaults = buildDefaultCategories();
+    const existingPairs = new Set(
+      categoriesRef.current.map((c) => `${c.type}::${c.name.toLowerCase()}`),
+    );
+    const missing = defaults.filter(
+      (c) => !existingPairs.has(`${c.type}::${c.name.toLowerCase()}`),
+    );
+    if (missing.length === 0) return;
+
+    setCategories((prev) => normalizeCategoryList([...prev, ...missing]));
+    announce('Đã khôi phục danh mục mặc định');
+
+    if (syncPin && syncStatus === 'connected') {
+      saveCloudCategories(syncPin, missing).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
+  }
+
+  function handleFilterTypeChange(nextFilterType) {
+    setFilterType(nextFilterType);
   }
 
   function handleBreakdownFilter(categoryName) {
@@ -721,6 +902,28 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     return typeof inMonth.toSorted === 'function' ? inMonth.toSorted(cmp) : inMonth.slice().sort(cmp);
   }, [transactions, selectedMonth]);
 
+  // Chỉ hiện các danh mục thực sự có giao dịch trong tháng đang xem (kèm số lượng)
+  const filterCategoryOptions = useMemo(() => {
+    const counts = new Map();
+    for (const item of monthlyTransactions) {
+      if (filterType !== 'all' && item.type !== filterType) continue;
+      counts.set(item.category, (counts.get(item.category) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'vi'))
+      .map(([name, count]) => ({ name, count }));
+  }, [monthlyTransactions, filterType]);
+
+  // Tự đặt lại bộ lọc danh mục nếu tháng mới / loại lọc mới không có danh mục đang chọn
+  useEffect(() => {
+    if (
+      filterCategory !== 'all' &&
+      !filterCategoryOptions.some((opt) => opt.name === filterCategory)
+    ) {
+      setFilterCategory('all');
+    }
+  }, [filterCategory, filterCategoryOptions]);
+
   const summary = useMemo(() => {
     let income = 0;
     let expense = 0;
@@ -822,6 +1025,19 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         <p className="toolbar-caption">Dòng tiền &amp; Chi tiêu</p>
 
         <div className="toolbar-controls">
+          <button
+            type="button"
+            className="btn-sync-pill"
+            onClick={() => {
+              setToastOpen(false);
+              setCategoriesDialogOpen(true);
+            }}
+            aria-label="Quản lý danh mục thu chi"
+          >
+            <span>Danh mục</span>
+            <span className="pill-count">{categories.length}</span>
+          </button>
+
           <button
             type="button"
             className="btn-sync-pill"
@@ -1128,10 +1344,12 @@ export default function ExpenseView({ autoFocusQuick = false }) {
                   value={filterCategory}
                   onChange={(e) => setFilterCategory(e.target.value)}
                 >
-                  <option value="all">Mọi danh mục</option>
-                  {filterCategoryOptions.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
+                  <option value="all">
+                    Mọi danh mục ({filterCategoryOptions.reduce((sum, opt) => sum + opt.count, 0)})
+                  </option>
+                  {filterCategoryOptions.map((opt) => (
+                    <option key={opt.name} value={opt.name}>
+                      {opt.name} ({opt.count})
                     </option>
                   ))}
                 </select>
@@ -1279,6 +1497,8 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       <EditTransactionDialog
         open={txDialogOpen}
         transaction={editingTx}
+        expenseCategories={expenseCategoryNames}
+        incomeCategories={incomeCategoryNames}
         onSave={handleSaveTransaction}
         onClose={handleCloseTxDialog}
       />
@@ -1287,14 +1507,29 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         open={Boolean(importPreview)}
         bankName={importPreview?.bankName}
         initialItems={importPreview?.items}
+        expenseCategories={expenseCategoryNames}
+        incomeCategories={incomeCategoryNames}
         saving={importSaving}
         onConfirm={handleConfirmImport}
         onClose={() => setImportPreview(null)}
       />
 
+      <CategoriesDialog
+        open={categoriesDialogOpen}
+        categories={categories}
+        transactions={transactions}
+        onAddCategory={handleAddCategory}
+        onRenameCategory={handleRenameCategory}
+        onDeleteCategory={handleDeleteCategory}
+        onRestoreDefaults={handleRestoreDefaultCategories}
+        onClose={() => setCategoriesDialogOpen(false)}
+      />
+
       <RulesDialog
         open={rulesDialogOpen}
         rules={accountRules}
+        expenseCategories={expenseCategoryNames}
+        incomeCategories={incomeCategoryNames}
         onSaveRule={handleSaveRule}
         onDeleteRule={handleDeleteRule}
         onSeedDefaults={handleSeedDefaultRules}
@@ -1322,7 +1557,13 @@ export default function ExpenseView({ autoFocusQuick = false }) {
           popover="manual"
           className="undo-toast"
           data-open={
-            toastOpen && lastDeleted && !txDialogOpen && !syncDialogOpen && !importPreview && !rulesDialogOpen
+            toastOpen &&
+            lastDeleted &&
+            !txDialogOpen &&
+            !categoriesDialogOpen &&
+            !syncDialogOpen &&
+            !importPreview &&
+            !rulesDialogOpen
               ? 'true'
               : 'false'
           }

@@ -105,6 +105,34 @@ export function deleteCloudRule(pin, ruleKey) {
   });
 }
 
+export function fetchCloudCategories(pin) {
+  return apiRequest('/api/categories', { pin });
+}
+
+export function saveCloudCategories(pin, categories) {
+  return apiRequest('/api/categories', {
+    method: 'POST',
+    pin,
+    body: { categories },
+  });
+}
+
+export function renameCloudCategory(pin, { type, oldName, newName }) {
+  return apiRequest('/api/categories/rename', {
+    method: 'POST',
+    pin,
+    body: { type, oldName, newName },
+  });
+}
+
+export function deleteCloudCategory(pin, { type, name }) {
+  return apiRequest('/api/categories/delete', {
+    method: 'POST',
+    pin,
+    body: { type, name },
+  });
+}
+
 export function fetchCloudDocs(pin) {
   return apiRequest('/api/docs', { pin });
 }

@@ -3182,6 +3182,189 @@ input:user-invalid {
   font-weight: 750;
 }
 
+/* Hộp thoại quản lý CRUD Danh mục Thu / Chi */
+.cat-dialog {
+  width: min(520px, calc(100vw - 1.5rem));
+}
+
+.cat-type-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  background: #f1f5f9;
+  border-radius: 11px;
+  margin-block-end: 0.85rem;
+}
+
+.cat-add-form {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.cat-add-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.cat-add-btn {
+  width: auto;
+  min-height: 44px;
+  padding: 0 0.95rem;
+  white-space: nowrap;
+}
+
+.cat-form-error {
+  display: block;
+  margin-top: 0.35rem;
+}
+
+.cat-list-scroll {
+  margin-top: 0.85rem;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.cat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.cat-row:last-child {
+  border-bottom: 0;
+}
+
+.cat-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.cat-row-name {
+  font-weight: 600;
+  font-size: 0.94rem;
+  overflow-wrap: anywhere;
+}
+
+.cat-row-count {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: #f1f5f9;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cat-sys-badge {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: #64748b;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+}
+
+.cat-rename-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.cat-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+}
+
+.cat-rename-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0.35rem 0.6rem;
+}
+
+.cat-inline-save {
+  width: auto;
+  min-height: 38px;
+  padding: 0 0.85rem;
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+
+.cat-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.cat-confirm-text {
+  font-size: 0.85rem;
+  color: var(--expense);
+}
+
+.cat-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-inline-start: auto;
+}
+
+.btn-danger-sm {
+  min-height: 38px;
+  padding: 0 0.85rem;
+  border: 0;
+  border-radius: 9px;
+  background: var(--expense);
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-danger-sm:hover {
+  background: #be123c;
+}
+
+.cat-dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.cat-close-footer {
+  margin-inline-start: auto;
+}
+
 /* Logo động SVG + CSS thuần */
 .brand {
   display: flex;
