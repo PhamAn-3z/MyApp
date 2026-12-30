@@ -157,7 +157,7 @@ function sanitizeDoc(raw) {
   return { id, title, content, excerpt, createdAt, updatedAt };
 }
 
-const SYSTEM_CATEGORY_NAMES = new Set(['Chuyển nội bộ', 'Khác']);
+const SYSTEM_CATEGORY_NAMES = new Set(['Khác']);
 
 function sanitizeCategoryName(raw) {
   const cleaned = String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 40);

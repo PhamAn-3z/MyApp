@@ -47,19 +47,6 @@ function parseBankDate(raw) {
   };
 }
 
-function detectOwnerName(rows) {
-  for (const row of rows.slice(0, 25)) {
-    for (const val of Object.values(row.cells)) {
-      const text = String(val || '');
-      const m = text.match(/(?:Quý khách hàng|Customer)\s*:\s*(.+)$/i);
-      if (m && m[1].trim()) {
-        return normalizeVietnamese(m[1]);
-      }
-    }
-  }
-  return '';
-}
-
 function detectColumnMap(rows) {
   for (let i = 0; i < Math.min(rows.length, 35); i += 1) {
     const cells = rows[i].cells;
@@ -69,7 +56,6 @@ function detectColumnMap(rows) {
     let creditCol = '';
     let counterAccountCol = '';
     let counterNameCol = '';
-    let counterBankCol = '';
     let refCol = '';
 
     for (const [col, rawVal] of Object.entries(cells)) {
@@ -96,11 +82,6 @@ function detectColumnMap(rows) {
       ) {
         counterNameCol = col;
       } else if (
-        !counterBankCol &&
-        (norm.includes('ngan hang doi ung') || norm.includes('corresponsive bank'))
-      ) {
-        counterBankCol = col;
-      } else if (
         !refCol &&
         (norm.includes('ma giao dich') || norm.includes('reference no') || norm.includes('so tham chieu'))
       ) {
@@ -117,46 +98,11 @@ function detectColumnMap(rows) {
         creditCol: creditCol || 'E',
         counterAccountCol: counterAccountCol || 'G',
         counterNameCol: counterNameCol || 'H',
-        counterBankCol: counterBankCol || 'I',
         refCol: refCol || 'J',
       };
     }
   }
   return null;
-}
-
-function formatShortBankName(rawBank) {
-  const norm = normalizeVietnamese(rawBank);
-  if (!norm) return '';
-  if (norm.includes('agribank')) return 'Agribank';
-  if (norm.includes('vietinbank') || norm.includes('cong thuong')) return 'VietinBank';
-  if (norm.includes('vietcombank')) return 'Vietcombank';
-  if (norm.includes('bidv')) return 'BIDV';
-  if (norm.includes('techcombank') || norm.includes('ky thuong')) return 'Techcombank';
-  if (norm.includes('quan doi') || norm.startsWith('mb')) return 'MB Bank';
-  if (norm.includes('vpbank')) return 'VPBank';
-  if (norm.includes('acb')) return 'ACB';
-  if (norm.includes('tpbank')) return 'TPBank';
-  return String(rawBank).split('_')[0].trim();
-}
-
-function isSelfTransferRow(ownerNorm, counterName, detail) {
-  if (!ownerNorm) return false;
-  const counterNorm = normalizeVietnamese(counterName);
-  if (!counterNorm) return false;
-
-  if (counterNorm === ownerNorm) return true;
-  if (
-    counterNorm.includes(ownerNorm) &&
-    /(dnse|ssi|vndirect|tcbs|vps|mbs|hsc|chung khoan|jsc|securities)/i.test(counterNorm)
-  ) {
-    return true;
-  }
-  const detailNorm = normalizeVietnamese(detail);
-  if (counterNorm.includes(ownerNorm) && detailNorm.includes(ownerNorm)) {
-    return true;
-  }
-  return false;
 }
 
 // Tạo khóa tra cứu Sổ nhớ: ưu tiên Số TK đối ứng ổn định, dự phòng bằng tên đối ứng (cho mã đơn 1 lần như PSP/CHR)
@@ -189,7 +135,7 @@ function buildRuleKeys(counterAccount, counterName, detail) {
   };
 }
 
-// Dọn sạch ghi chú gốc từ sao kê (chỉ làm gọn chữ, không tự đoán danh mục)
+// Làm gọn chuỗi ghi chú gốc từ sao kê (chỉ hiển thị rõ tên đối tác, không tự đoán danh mục)
 function extractCleanFallbackNote(detail, counterName) {
   const detailStr = String(detail || '').trim();
   const counterStr = String(counterName || '').trim();
@@ -232,7 +178,7 @@ function extractCleanFallbackNote(detail, counterName) {
   );
 }
 
-// Khớp quy tắc từ khóa do người dùng quản lý (ưu tiên từ khóa dài hơn)
+// Khớp quy tắc từ khóa do người dùng tự cấu hình (ưu tiên từ khóa dài hơn)
 function findKeywordRule(keywordRules, type, searchableNorm) {
   for (const entry of keywordRules) {
     if (entry.rule.type !== 'any' && entry.rule.type !== type) continue;
@@ -244,12 +190,11 @@ function findKeywordRule(keywordRules, type, searchableNorm) {
 }
 
 /**
- * Phân tích file sao kê .xlsx (VietinBank) hoàn toàn theo bảng Quy tắc CRUD của người dùng:
+ * Phân tích file sao kê .xlsx (VietinBank) 100% minh bạch theo bảng Quy tắc do người dùng tự đặt:
  * 1) Khớp chính xác theo Số TK đối ứng (acct:...)
  * 2) Khớp theo Tên đối ứng (name:...)
- * 3) Khớp theo Từ khóa người dùng cấu hình (kw:...)
- * 4) Tự phát hiện Nội bộ khi trùng tên chủ tài khoản trong sao kê
- * 5) Còn lại -> gắn needsReview = true đưa vào tab "Cần phân loại" (không đoán bừa!)
+ * 3) Khớp theo Từ khóa do người dùng cấu hình (kw:...)
+ * 4) Còn lại -> giữ danh mục 'Khác' và gắn needsReview = true (KHÔNG tự đoán mò!)
  */
 export async function parseBankStatementXlsx(
   arrayBuffer,
@@ -262,8 +207,6 @@ export async function parseBankStatementXlsx(
   if (!colMap) {
     throw new Error('Không nhận diện được bảng sao kê (cần cột Ngày giao dịch & Ghi Nợ/Ghi Có).');
   }
-
-  const ownerNorm = detectOwnerName(rows);
 
   // Tách bảng quy tắc thành 2 chỉ mục: tra cứu chính xác (acct/name) và danh sách từ khóa (kw) xếp dài -> ngắn
   const exactRulesMap = new Map();
@@ -304,7 +247,6 @@ export async function parseBankStatementXlsx(
     const detail = cells[colMap.detailCol] || '';
     const counterAccount = cells[colMap.counterAccountCol] || '';
     const counterName = cells[colMap.counterNameCol] || '';
-    const counterBank = formatShortBankName(cells[colMap.counterBankCol] || '');
     const refNo = String(cells[colMap.refCol] || '')
       .trim()
       .replace(/[^a-zA-Z0-9_-]/g, '');
@@ -325,7 +267,7 @@ export async function parseBankStatementXlsx(
     const searchableNorm = normalizeMatchText(`${counterName} ${detail}`);
     const isCardFee = /^phi gd thanh toan tai\b/i.test(normalizeVietnamese(detail));
 
-    // Tra cứu theo thứ tự ưu tiên: 1. Số TK / Tên đối ứng -> 2. Từ khóa của bạn -> 3. Nội bộ -> 4. Cần phân loại
+    // Chỉ áp đúng quy tắc do người dùng tự đặt: 1. Số TK / Tên đối ứng -> 2. Từ khóa của bạn -> 3. Cần phân loại
     const exactMatch =
       (primaryKey && exactRulesMap.get(primaryKey)) ||
       (fallbackKey && exactRulesMap.get(fallbackKey)) ||
@@ -336,27 +278,15 @@ export async function parseBankStatementXlsx(
     let category = 'Khác';
     let finalNote = fallbackNote;
     let tag = '';
-    let isSelfTransfer = false;
     let needsReview = true;
     let matchedByRule = false;
 
     if (matchedRule) {
       matchedByRule = true;
       category = matchedRule.category;
-      isSelfTransfer = matchedRule.category === 'Chuyển nội bộ';
       const baseLabel = matchedRule.label || fallbackNote;
       finalNote = isCardFee && kwMatch ? `Phí ngoại tệ · ${baseLabel}` : baseLabel;
-      tag = isSelfTransfer ? 'Nội bộ' : exactMatch ? 'Theo TK' : 'Từ khóa';
-      needsReview = false;
-    } else if (isSelfTransferRow(ownerNorm, counterName, detail)) {
-      isSelfTransfer = true;
-      category = 'Chuyển nội bộ';
-      finalNote = counterBank
-        ? type === 'income'
-          ? `Từ ${counterBank}`
-          : `Sang ${counterBank}`
-        : fallbackNote;
-      tag = 'Nội bộ';
+      tag = exactMatch ? 'Theo TK' : 'Từ khóa';
       needsReview = false;
     }
 
@@ -379,7 +309,6 @@ export async function parseBankStatementXlsx(
       ruleKey: primaryKey,
       fallbackRuleKey: fallbackKey,
       acctSuffix,
-      isSelfTransfer,
       isDuplicate,
       needsReview: needsReview && !isDuplicate,
       matchedByRule,

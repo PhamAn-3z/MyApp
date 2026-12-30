@@ -1,5 +1,5 @@
 // Bộ phân tích câu nhập thu/chi nhanh bằng JS thuần (dùng chung cho cả Web App và Cloudflare Worker)
-// Mục tiêu: câu đơn giản ("phở 45k", "đổ xăng 60k", "+lương 10tr") xử lý trong 0ms, không tốn token AI.
+// Nguyên tắc: chỉ tách các thành phần chắc chắn 100% (số tiền, dấu + / - / "thu", ngày tương đối, ghi chú) — KHÔNG đoán mò danh mục.
 
 export const EXPENSE_CATEGORIES = [
   'Ăn uống',
@@ -8,7 +8,6 @@ export const EXPENSE_CATEGORIES = [
   'Mua sắm',
   'Học tập',
   'Giải trí',
-  'Chuyển nội bộ',
   'Khác',
 ];
 
@@ -17,67 +16,7 @@ export const INCOME_CATEGORIES = [
   'Thưởng',
   'Làm thêm',
   'Được tặng',
-  'Chuyển nội bộ',
   'Khác',
-];
-
-const EXPENSE_KEYWORDS = [
-  {
-    category: 'Ăn uống',
-    words: [
-      'an', 'pho', 'bun', 'com', 'mi', 'my', 'banh', 'chao', 'lau', 'nuong',
-      'tra', 'ca phe', 'cafe', 'coffee', 'cf', 'sua', 'nuoc', 'sinh to', 'bia',
-      'nhau', 'kem', 'do an', 'an vat', 'sang', 'trua', 'toi', 'khuya', 'ga ran',
-      'pizza', 'sushi', 'oc', 'che', 'trai cay', 'hoa qua', 'sieu thi', 'di cho', 'rau', 'thit',
-    ],
-  },
-  {
-    category: 'Di chuyển',
-    words: [
-      'xang', 'do xang', 'grab', 'be', 'xanh sm', 'taxi', 'xe om', 'gui xe',
-      've xe', 've tau', 've may bay', 'sua xe', 'rua xe', 'thay nhot', 'bus', 'buyt', 'metro', 'cau duong',
-    ],
-  },
-  {
-    category: 'Nhà cửa & Hóa đơn',
-    words: [
-      'tien nha', 'thue nha', 'tien phong', 'phong tro', 'tro', 'tien dien', 'dien',
-      'tien nuoc', 'tien mang', 'mang', 'wifi', 'internet',
-      'dien thoai', 'nap the', '4g', '5g', 'gas', 'tien rac', 'chung cu', 'phi quan ly', 'hoa don', 'bill',
-    ],
-  },
-  {
-    category: 'Học tập',
-    words: [
-      'sach', 'vo', 'but', 'hoc phi', 'khoa hoc', 'udemy', 'coursera', 'chatgpt',
-      'claude', 'gemini', 'ai', 'tieng anh', 'tieng nhat', 'tieng trung', 'in an', 'photocopy', 'hoc',
-    ],
-  },
-  {
-    category: 'Giải trí',
-    words: [
-      'phim', 'rap', 'cgv', 'lotte', 'game', 'steam', 'netflix', 'spotify', 'youtube',
-      'du lich', 'karaoke', 'bi a', 'bida', 'bowling', 'concert', 've xem', 'truyen', 'manga',
-    ],
-  },
-  {
-    category: 'Mua sắm',
-    words: [
-      'mua', 'shopee', 'lazada', 'tiki', 'tiktok', 'ao', 'quan', 'giay', 'dep',
-      'tui', 'balo', 'my pham', 'sua rua mat', 'dau goi', 'thuoc', 'do gia dung', 'phu kien', 'op lung',
-    ],
-  },
-];
-
-const INCOME_KEYWORDS = [
-  { category: 'Lương', words: ['luong', 'salary'] },
-  { category: 'Thưởng', words: ['thuong', 'bonus', 'kpi'] },
-  { category: 'Làm thêm', words: ['lam them', 'freelance', 'part time', 'parttime', 'job', 'du an', 'ban do', 'hoa hong'] },
-  { category: 'Được tặng', words: ['duoc tang', 'tang', 'li xi', 'cho tien', 'bo cho', 'me cho', 'hoan tien', 'cashback'] },
-];
-
-const INCOME_TRIGGER_WORDS = [
-  'thu ', 'nhan tien', 'luong', 'thuong', 'duoc tang', 'li xi', 'lam them', 'freelance', 'hoan tien', 'cashback',
 ];
 
 export function normalizeVietnamese(text) {
@@ -184,7 +123,6 @@ function parseAmountToken(token) {
     };
     const mult = multMap[unit] ?? 1;
 
-    // Nếu phân cách hàng nghìn (VD 50.000đ) thì bỏ dấu chấm/phẩy; nếu thập phân (VD 1.5tr, 2,5k) thì đổi dấu thành "."
     let value;
     if (/^\d{1,3}(?:[.,]\d{3})+$/.test(numStr) && mult === 1) {
       value = Number(numStr.replace(/[.,]/g, ''));
@@ -232,40 +170,13 @@ function detectDate(rawText, todayISO) {
   return { date: todayISO, cleanedText: rawText };
 }
 
-function detectTypeAndCategory(rawText, explicitSign) {
+// Chỉ nhận diện Thu khi người dùng ghi tường minh "+" hoặc bắt đầu bằng "thu "
+function detectExplicitType(rawText, explicitSign) {
   const trimmed = rawText.trim();
-  const norm = normalizeVietnamese(trimmed);
-
-  let type = 'expense';
-  if (explicitSign === '+' || trimmed.startsWith('+')) {
-    type = 'income';
-  } else if (explicitSign === '-' || trimmed.startsWith('-') || trimmed.startsWith('−')) {
-    type = 'expense';
-  } else if (INCOME_TRIGGER_WORDS.some((w) => hasKeyword(norm, w.trim()))) {
-    type = 'income';
+  if (explicitSign === '+' || trimmed.startsWith('+') || /^thu\s+/iu.test(trimmed)) {
+    return 'income';
   }
-
-  if (type === 'income') {
-    return { type, category: findBestCategory(norm, INCOME_KEYWORDS) };
-  }
-
-  return { type, category: findBestCategory(norm, EXPENSE_KEYWORDS) };
-}
-
-// Ưu tiên từ khóa dài hơn (VD: "tiền nước" -> Nhà cửa & Hóa đơn thay vì "nước" -> Ăn uống)
-function findBestCategory(normalizedText, groups) {
-  let bestCategory = 'Khác';
-  let bestLength = 0;
-
-  for (const group of groups) {
-    for (const word of group.words) {
-      if (word.length > bestLength && hasKeyword(normalizedText, word)) {
-        bestLength = word.length;
-        bestCategory = group.category;
-      }
-    }
-  }
-  return bestCategory;
+  return 'expense';
 }
 
 function cleanNote(text, amountMatch) {
@@ -285,10 +196,9 @@ function cleanNote(text, amountMatch) {
 }
 
 /**
- * Phân tích 1 chuỗi nhập nhanh (VD: "phở 45k", "+lương 10tr", "sáng phở 45k, trưa trà sữa 35k").
- * Trả về:
- * - { ok: true, needsAI: false, item } nếu JS tách chắc chắn 1 giao dịch đơn.
- * - { ok: false, needsAI: true, reason } nếu câu có nhiều món, chữ số viết bằng chữ, hoặc câu dài nên gửi AI.
+ * Phân tích 1 chuỗi nhập nhanh (VD: "phở 45k", "+10tr lương", "hôm qua đổ xăng 60k").
+ * - Không đoán mò danh mục: luôn gán mặc định "Khác" (người dùng chọn nhanh trên UI nếu muốn).
+ * - Trả về { ok: true, item } nếu tách chắc chắn 1 giao dịch đơn, ngược lại { ok: false, needsAI: true }.
  */
 export function parseQuickInput(rawInput, todayISO) {
   const raw = String(rawInput ?? '').trim();
@@ -310,7 +220,7 @@ export function parseQuickInput(rawInput, todayISO) {
   }
 
   const chosen = amountMatches[0];
-  const { type, category } = detectTypeAndCategory(cleanedText, chosen.explicitSign);
+  const type = detectExplicitType(cleanedText, chosen.explicitSign);
   const note = cleanNote(cleanedText, chosen);
 
   return {
@@ -319,7 +229,7 @@ export function parseQuickInput(rawInput, todayISO) {
     item: {
       type,
       amount: chosen.amount,
-      category,
+      category: 'Khác',
       date,
       note,
     },

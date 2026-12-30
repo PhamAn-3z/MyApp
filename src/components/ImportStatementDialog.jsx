@@ -28,7 +28,7 @@ export default function ImportStatementDialog({
   const titleId = useId();
 
   const [items, setItems] = useState([]);
-  const [viewFilter, setViewFilter] = useState('all'); // 'review' | 'all' | 'selected' | 'self' | 'dupe'
+  const [viewFilter, setViewFilter] = useState('all'); // 'review' | 'all' | 'selected' | 'dupe'
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -74,7 +74,6 @@ export default function ImportStatementDialog({
   const stats = useMemo(() => {
     let selectedCount = 0;
     let reviewCount = 0;
-    let selfCount = 0;
     let dupeCount = 0;
     let learnedCount = 0;
     let selectedExpense = 0;
@@ -83,7 +82,6 @@ export default function ImportStatementDialog({
 
     for (const it of items) {
       if (it.needsReview) reviewCount += 1;
-      if (it.isSelfTransfer) selfCount += 1;
       if (it.isDuplicate) dupeCount += 1;
       if (it.saveRule && it.ruleKey) learnedKeys.add(it.ruleKey);
       if (it.selected) {
@@ -98,7 +96,6 @@ export default function ImportStatementDialog({
       total: items.length,
       selectedCount,
       reviewCount,
-      selfCount,
       dupeCount,
       learnedCount,
       selectedExpense,
@@ -109,7 +106,6 @@ export default function ImportStatementDialog({
   const visibleItems = useMemo(() => {
     if (viewFilter === 'review') return items.filter((it) => it.needsReview);
     if (viewFilter === 'selected') return items.filter((it) => it.selected);
-    if (viewFilter === 'self') return items.filter((it) => it.isSelfTransfer);
     if (viewFilter === 'dupe') return items.filter((it) => it.isDuplicate);
     return items;
   }, [items, viewFilter]);
@@ -128,7 +124,6 @@ export default function ImportStatementDialog({
         return {
           ...it,
           category: nextCategory,
-          isSelfTransfer: nextCategory === 'Chuyển nội bộ',
           needsReview: false,
           saveRule: Boolean(it.ruleKey),
         };
@@ -153,12 +148,6 @@ export default function ImportStatementDialog({
 
   function handleSelectAllValid() {
     setItems((prev) => prev.map((it) => ({ ...it, selected: !it.isDuplicate })));
-  }
-
-  function handleExcludeSelf() {
-    setItems((prev) =>
-      prev.map((it) => (it.isSelfTransfer ? { ...it, selected: false } : it)),
-    );
   }
 
   function handleDeselectAll() {
@@ -253,15 +242,6 @@ export default function ImportStatementDialog({
             >
               Sẽ lưu ({stats.selectedCount})
             </button>
-            {stats.selfCount > 0 && (
-              <button
-                type="button"
-                className={`import-tab ${viewFilter === 'self' ? 'is-active' : ''}`}
-                onClick={() => setViewFilter('self')}
-              >
-                Nội bộ ({stats.selfCount})
-              </button>
-            )}
             {stats.dupeCount > 0 && (
               <button
                 type="button"
@@ -277,11 +257,6 @@ export default function ImportStatementDialog({
             <button type="button" className="btn-link-reset" onClick={handleSelectAllValid}>
               Chọn tất cả
             </button>
-            {stats.selfCount > 0 && (
-              <button type="button" className="btn-link-reset" onClick={handleExcludeSelf}>
-                Bỏ nội bộ
-              </button>
-            )}
             <button type="button" className="btn-link-reset" onClick={handleDeselectAll}>
               Bỏ hết
             </button>
@@ -323,8 +298,7 @@ export default function ImportStatementDialog({
                   {!it.saveRule && !it.matchedByRule && it.needsReview && (
                     <span className="import-badge is-review">Chưa rõ</span>
                   )}
-                  {it.isSelfTransfer && <span className="import-badge is-self">Nội bộ</span>}
-                  {!it.isSelfTransfer && !it.matchedByRule && it.tag && (
+                  {!it.matchedByRule && it.tag && (
                     <span className="import-badge is-tag">{it.tag}</span>
                   )}
                 </div>

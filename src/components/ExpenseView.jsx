@@ -22,11 +22,9 @@ import {
   CATEGORIES_STORAGE_KEY,
   isSystemCategory,
   normalizeCategoryList,
-  RULES_SEEDED_KEY,
   RULES_STORAGE_KEY,
   STORAGE_KEY,
 } from '../constants.js';
-import { DEFAULT_STATEMENT_RULES } from '../defaultRules.js';
 import {
   formatDayGroupLabel,
   formatVND,
@@ -62,14 +60,6 @@ function loadAccountRules() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
-    }
-    // Lần đầu sử dụng -> nạp sẵn bộ quy tắc mẫu để dùng luôn (người dùng toàn quyền Sửa / Xóa)
-    if (!localStorage.getItem(RULES_SEEDED_KEY)) {
-      const now = Date.now();
-      const seeded = DEFAULT_STATEMENT_RULES.map((r, i) => ({ ...r, updatedAt: now - i }));
-      localStorage.setItem(RULES_SEEDED_KEY, '1');
-      localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(seeded));
-      return seeded;
     }
     return [];
   } catch {
@@ -124,6 +114,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
 
   // State thanh Nhập nhanh 1 dòng (+ chụp/chọn ảnh hóa đơn)
   const [quickText, setQuickText] = useState('');
+  const [quickCategory, setQuickCategory] = useState('Khác');
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickFeedback, setQuickFeedback] = useState(null); // { kind: 'ok' | 'err', text }
 
@@ -255,11 +246,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       if (rulesRes && Array.isArray(rulesRes.rules)) {
         if (rulesRes.rules.length > 0) {
           setAccountRules(rulesRes.rules);
-          try {
-            localStorage.setItem(RULES_SEEDED_KEY, '1');
-          } catch {
-            // ignore
-          }
         } else if (accountRulesRef.current.length > 0) {
           // Cloud chưa có quy tắc nào -> đẩy bộ quy tắc cục bộ lên D1 để đồng bộ sang iPhone
           saveCloudRules(pinToUse, accountRulesRef.current).catch(() => {});
@@ -437,15 +423,20 @@ export default function ExpenseView({ autoFocusQuick = false }) {
 
     // Nhánh 1: JS thuần tách được 1 giao dịch đơn -> lưu ngay trong 0ms, 0 token AI
     if (parsed.ok) {
+      const allowedQuickCats =
+        parsed.item.type === 'income' ? incomeCategoryNames : expenseCategoryNames;
+      const chosenCategory = allowedQuickCats.includes(quickCategory) ? quickCategory : 'Khác';
       const newItem = {
         id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
         ...parsed.item,
+        category: chosenCategory,
         createdAt: Date.now(),
       };
 
       setTransactions((prev) => [newItem, ...prev]);
       setSelectedMonth(newItem.date.slice(0, 7));
       setQuickText('');
+      setQuickCategory('Khác');
       const sign = newItem.type === 'income' ? '+' : '−';
       setQuickFeedback({
         kind: 'ok',
@@ -571,23 +562,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       const ops = [saveCloudRules(syncPin, [rule])];
       if (oldRuleKey) ops.push(deleteCloudRule(syncPin, oldRuleKey));
       Promise.all(ops).catch((err) => {
-        setSyncStatus('error');
-        setSyncError(err.message);
-      });
-    }
-  }
-
-  function handleSeedDefaultRules() {
-    const existingKeys = new Set(accountRulesRef.current.map((r) => r.ruleKey));
-    const now = Date.now();
-    const missing = DEFAULT_STATEMENT_RULES.filter((r) => !existingKeys.has(r.ruleKey)).map(
-      (r, idx) => ({ ...r, updatedAt: now - idx }),
-    );
-    if (missing.length === 0) return;
-
-    setAccountRules((prev) => mergeRules(prev, missing));
-    if (syncPin && syncStatus === 'connected') {
-      saveCloudRules(syncPin, missing).catch((err) => {
         setSyncStatus('error');
         setSyncError(err.message);
       });
@@ -1214,7 +1188,28 @@ export default function ExpenseView({ autoFocusQuick = false }) {
                   >
                     {quickPreview.item.type === 'income' ? 'Thu' : 'Chi'}
                   </span>
-                  <span className="preview-cat">{quickPreview.item.category}</span>
+                  <select
+                    className="preview-cat-select"
+                    aria-label="Chọn danh mục cho giao dịch nhập nhanh"
+                    value={
+                      (quickPreview.item.type === 'income'
+                        ? incomeCategoryNames
+                        : expenseCategoryNames
+                      ).includes(quickCategory)
+                        ? quickCategory
+                        : 'Khác'
+                    }
+                    onChange={(e) => setQuickCategory(e.target.value)}
+                  >
+                    {(quickPreview.item.type === 'income'
+                      ? incomeCategoryNames
+                      : expenseCategoryNames
+                    ).map((catName) => (
+                      <option key={catName} value={catName}>
+                        {catName}
+                      </option>
+                    ))}
+                  </select>
                   <strong
                     className={`preview-amt ${quickPreview.item.type === 'income' ? 'is-income' : 'is-expense'}`}
                   >
@@ -1532,7 +1527,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         incomeCategories={incomeCategoryNames}
         onSaveRule={handleSaveRule}
         onDeleteRule={handleDeleteRule}
-        onSeedDefaults={handleSeedDefaultRules}
         onClose={() => setRulesDialogOpen(false)}
       />
 

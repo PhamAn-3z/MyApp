@@ -86,15 +86,8 @@ function getMondayOf(isoDate) {
 export default function ExpenseChart({ transactions, selectedMonth, onSelectMonth }) {
   const [range, setRange] = useState('month'); // 'day' | 'week' | 'month' | 'year'
   const [selectedDate, setSelectedDate] = useState(getTodayISO);
-  const [includeInternal, setIncludeInternal] = useState(false);
   const [hoveredKey, setHoveredKey] = useState('');
   const [selectedKey, setSelectedKey] = useState('');
-
-  // Lọc bỏ "Chuyển nội bộ" nếu người dùng chưa bật (tránh cột nạp tiền làm lùn hết cột chi tiêu thật)
-  const sourceTx = useMemo(() => {
-    if (includeInternal) return transactions;
-    return transactions.filter((tx) => tx.category !== 'Chuyển nội bộ');
-  }, [transactions, includeInternal]);
 
   // Khi người dùng đổi tháng ở thanh chọn trên cùng, tự kéo selectedDate sang tháng đó
   useEffect(() => {
@@ -136,7 +129,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         return bucket;
       });
 
-      for (const tx of sourceTx) {
+      for (const tx of transactions) {
         if (tx.date !== selectedDate) continue;
         const sessionId = getDaySessionId(tx.createdAt);
         const b = bySession[sessionId];
@@ -179,7 +172,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         byDay[iso] = bucket;
       }
 
-      for (const tx of sourceTx) {
+      for (const tx of transactions) {
         const b = byDay[tx.date];
         if (!b) continue;
         if (tx.type === 'income') b.income += tx.amount;
@@ -224,7 +217,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         byDay[iso] = bucket;
       }
 
-      for (const tx of sourceTx) {
+      for (const tx of transactions) {
         const b = byDay[tx.date];
         if (!b) continue;
         if (tx.type === 'income') b.income += tx.amount;
@@ -261,7 +254,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
       byMonth[ym] = bucket;
     }
 
-    for (const tx of sourceTx) {
+    for (const tx of transactions) {
       if (!tx.date) continue;
       const b = byMonth[tx.date.slice(0, 7)];
       if (!b) continue;
@@ -277,7 +270,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
       prevAria: 'Năm trước',
       nextAria: 'Năm sau',
     };
-  }, [sourceTx, range, selectedDate, selectedMonth]);
+  }, [transactions, range, selectedDate, selectedMonth]);
 
   const { maxVal, totalIncome, totalExpense } = useMemo(() => {
     let peak = 0;
@@ -414,15 +407,6 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         </div>
 
         <div className="chart-controls">
-          <label className="chart-internal-toggle">
-            <input
-              type="checkbox"
-              checked={includeInternal}
-              onChange={(e) => setIncludeInternal(e.target.checked)}
-            />
-            <span>Gồm nội bộ</span>
-          </label>
-
           <div className="chart-range-pills" role="group" aria-label="Khung thời gian biểu đồ">
             {RANGES.map((r) => (
               <button

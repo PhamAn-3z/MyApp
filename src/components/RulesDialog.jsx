@@ -25,7 +25,6 @@ export default function RulesDialog({
   incomeCategories = INCOME_CATEGORIES,
   onSaveRule,
   onDeleteRule,
-  onSeedDefaults,
   onClose,
 }) {
   const dialogRef = useRef(null);
@@ -353,14 +352,6 @@ export default function RulesDialog({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <button
-              type="button"
-              className="btn-link-reset"
-              onClick={onSeedDefaults}
-              title="Thêm các từ khóa mẫu cơ bản còn thiếu"
-            >
-              + Nạp mẫu
-            </button>
           </div>
         </div>
       </div>
@@ -370,7 +361,7 @@ export default function RulesDialog({
         <div className="rules-empty">
           <p className="empty-state">
             {rules.length === 0
-              ? 'Chưa có quy tắc nào. Hãy thêm mới hoặc bấm "+ Nạp mẫu".'
+              ? 'Chưa có quy tắc nào. Hãy thêm mới hoặc nhập sao kê để dạy lần đầu.'
               : 'Không có quy tắc khớp từ khóa tìm kiếm.'}
           </p>
         </div>
