@@ -1,7 +1,7 @@
 import { normalizeVietnamese } from '../shared/quickParser.js';
 import { readXlsxRows } from './xlsxReader.js';
 
-// Quy tắc dọn sạch tên cửa hàng & phân loại danh mục thông minh cho sao kê ngân hàng VN
+// Cửa hàng / dịch vụ nhận diện rõ ràng (chỉ đưa các tên thương hiệu chắc chắn, không đoán bừa cá nhân)
 const MERCHANT_RULES = [
   { test: /\bfamilymart\b/i, label: 'FamilyMart', category: 'Ăn uống' },
   { test: /\bcheers\b/i, label: 'Cheers', category: 'Ăn uống' },
@@ -45,7 +45,6 @@ function toTitleCaseSimple(str) {
 function parseVndNumber(raw) {
   if (raw === undefined || raw === null || raw === '') return 0;
   const cleaned = String(raw).trim().replace(/\s+/g, '');
-  // Hỗ trợ cả "1.000.000", "1,000,000" và số thập phân kiểu Excel "271667.0"
   if (/^\d{1,3}(?:[.,]\d{3})+$/.test(cleaned)) {
     return Number(cleaned.replace(/[.,]/g, '')) || 0;
   }
@@ -69,7 +68,6 @@ function parseBankDate(raw) {
   const ss = (match[6] || '00').padStart(2, '0');
 
   const isoDate = `${yyyy}-${mm}-${dd}`;
-  // Tính timestamp theo giờ Việt Nam (+07:00)
   const ts = Date.parse(`${isoDate}T${hh}:${mi}:${ss}+07:00`);
   return {
     isoDate,
@@ -98,6 +96,7 @@ function detectColumnMap(rows) {
     let detailCol = '';
     let debitCol = '';
     let creditCol = '';
+    let counterAccountCol = '';
     let counterNameCol = '';
     let counterBankCol = '';
     let refCol = '';
@@ -106,17 +105,34 @@ function detectColumnMap(rows) {
       const norm = normalizeVietnamese(rawVal);
       if (!dateCol && (norm.includes('ngay giao dich') || norm.includes('transaction date'))) {
         dateCol = col;
-      } else if (!detailCol && (norm.includes('noi dung') || norm.includes('transaction details') || norm.includes('dien giai'))) {
+      } else if (
+        !detailCol &&
+        (norm.includes('noi dung') || norm.includes('transaction details') || norm.includes('dien giai'))
+      ) {
         detailCol = col;
       } else if (!debitCol && (norm === 'ghi no' || norm.includes('phat sinh no') || norm === 'debit')) {
         debitCol = col;
       } else if (!creditCol && (norm === 'ghi co' || norm.includes('phat sinh co') || norm === 'credit')) {
         creditCol = col;
-      } else if (!counterNameCol && (norm.includes('ten tai khoan doi ung') || norm.includes('corresponsive name'))) {
+      } else if (
+        !counterAccountCol &&
+        (norm.includes('so tai khoan doi ung') || norm.includes('corresponsive account'))
+      ) {
+        counterAccountCol = col;
+      } else if (
+        !counterNameCol &&
+        (norm.includes('ten tai khoan doi ung') || norm.includes('corresponsive name'))
+      ) {
         counterNameCol = col;
-      } else if (!counterBankCol && (norm.includes('ngan hang doi ung') || norm.includes('corresponsive bank'))) {
+      } else if (
+        !counterBankCol &&
+        (norm.includes('ngan hang doi ung') || norm.includes('corresponsive bank'))
+      ) {
         counterBankCol = col;
-      } else if (!refCol && (norm.includes('ma giao dich') || norm.includes('reference no') || norm.includes('so tham chieu'))) {
+      } else if (
+        !refCol &&
+        (norm.includes('ma giao dich') || norm.includes('reference no') || norm.includes('so tham chieu'))
+      ) {
         refCol = col;
       }
     }
@@ -128,6 +144,7 @@ function detectColumnMap(rows) {
         detailCol: detailCol || 'C',
         debitCol: debitCol || 'D',
         creditCol: creditCol || 'E',
+        counterAccountCol: counterAccountCol || 'G',
         counterNameCol: counterNameCol || 'H',
         counterBankCol: counterBankCol || 'I',
         refCol: refCol || 'J',
@@ -157,93 +174,102 @@ function isSelfTransferRow(ownerNorm, counterName, detail) {
   const counterNorm = normalizeVietnamese(counterName);
   if (!counterNorm) return false;
 
-  // Khớp trực tiếp tên chủ tài khoản (VD tự chuyển từ Agribank sang VietinBank)
   if (counterNorm === ownerNorm) return true;
-
-  // Khớp tài khoản chứng khoán/đầu tư chính chủ (VD "DNSE JSC-PHAM PHUOC AN")
   if (
     counterNorm.includes(ownerNorm) &&
     /(dnse|ssi|vndirect|tcbs|vps|mbs|hsc|chung khoan|jsc|securities)/i.test(counterNorm)
   ) {
     return true;
   }
-
-  // Trường hợp tự chuyển nội bộ ghi rõ trong nội dung
   const detailNorm = normalizeVietnamese(detail);
   if (counterNorm.includes(ownerNorm) && detailNorm.includes(ownerNorm)) {
     return true;
   }
-
   return false;
 }
 
-function classifyAndFormatRow({ type, detail, counterName }) {
+// Tạo khóa tra cứu Sổ nhớ: ưu tiên Số TK đối ứng ổn định, dự phòng bằng tên đối ứng (cho mã QR 1 lần như PSP/CHR)
+function buildRuleKeys(counterAccount, counterName, detail) {
+  const cleanAcct = String(counterAccount || '').trim().replace(/\s+/g, '');
+  const isEphemeralOrderCode = /^(PSP|CHR)\d/i.test(cleanAcct);
+  const acctKey = cleanAcct && !isEphemeralOrderCode ? `acct:${cleanAcct}` : '';
+
+  let cleanName = String(counterName || '').trim();
+  if (/dich vu di dong truc\s*tuyen/i.test(normalizeVietnamese(cleanName))) {
+    const momoPerson = String(detail || '').match(/\d+-([A-Z\s]+?)\s+chuyen tien/i);
+    if (momoPerson) cleanName = momoPerson[1].trim();
+  }
+  const nameNorm = normalizeVietnamese(cleanName);
+  const nameKey = nameNorm ? `name:${nameNorm}` : '';
+
+  // Với giao dịch thẻ quốc tế không có số TK đối ứng -> dùng tên dịch vụ
+  let merchantKey = '';
+  if (!acctKey && !nameKey) {
+    const cardMatch = String(detail || '').match(/GD thanh toan tai\s+([^,;]+)/i);
+    if (cardMatch) {
+      const mNorm = normalizeVietnamese(cardMatch[1].replace(/\s*,\s*the\s+\d+.*$/i, ''));
+      if (mNorm) merchantKey = `merchant:${mNorm}`;
+    }
+  }
+
+  return {
+    primaryKey: acctKey || nameKey || merchantKey,
+    fallbackKey: acctKey && nameKey ? nameKey : '',
+    acctSuffix: cleanAcct && !isEphemeralOrderCode ? cleanAcct.slice(-4) : '',
+  };
+}
+
+function classifyBuiltInRow({ type, detail, counterName }) {
   const detailStr = String(detail || '').trim();
   const counterStr = String(counterName || '').trim();
   const combinedNorm = normalizeVietnamese(`${counterStr} ${detailStr}`);
 
-  // 1. Lãi tài khoản ngân hàng
+  // 1. Lãi ngân hàng, ATM, phí ngân hàng -> chắc chắn
   if (/\btra lai tai khoan\b/i.test(combinedNorm)) {
-    return {
-      category: 'Khác',
-      note: 'Lãi tài khoản ngân hàng',
-      tag: 'Lãi NH',
-    };
+    return { category: 'Khác', note: 'Lãi tài khoản ngân hàng', tag: 'Lãi NH', certain: true };
   }
-
-  // 2. Rút tiền mặt ATM & phí rút ATM
   if (/\bphi rut tien mat\b/i.test(combinedNorm)) {
-    return {
-      category: 'Nhà cửa & Hóa đơn',
-      note: 'Phí rút ATM',
-      tag: 'Phí NH',
-    };
+    return { category: 'Nhà cửa & Hóa đơn', note: 'Phí rút ATM', tag: 'Phí NH', certain: true };
   }
   if (/\brut tien mat tai atm\b/i.test(combinedNorm)) {
-    return {
-      category: 'Khác',
-      note: 'Rút tiền mặt ATM',
-      tag: 'ATM',
-    };
+    return { category: 'Khác', note: 'Rút tiền mặt ATM', tag: 'ATM', certain: true };
   }
-
-  // 3. Phí thường niên thẻ
   if (/\bphi thuong nien\b/i.test(combinedNorm)) {
-    return {
-      category: 'Nhà cửa & Hóa đơn',
-      note: 'Phí thường niên thẻ',
-      tag: 'Phí NH',
-    };
+    return { category: 'Nhà cửa & Hóa đơn', note: 'Phí thường niên thẻ', tag: 'Phí NH', certain: true };
   }
 
-  // 4. Giao dịch thẻ quốc tế + phí chuyển đổi ngoại tệ
+  // 2. Thương hiệu / dịch vụ lớn rõ ràng
   const isCardFee = /^phi gd thanh toan tai\b/i.test(normalizeVietnamese(detailStr));
   const cardMerchantMatch = detailStr.match(/GD thanh toan tai\s+([^,;]+)/i);
 
   for (const rule of MERCHANT_RULES) {
     if (rule.test.test(combinedNorm)) {
-      let note = rule.label || (cardMerchantMatch ? cardMerchantMatch[1].trim() : toTitleCaseSimple(counterStr));
+      let note =
+        rule.label ||
+        (cardMerchantMatch ? cardMerchantMatch[1].trim() : toTitleCaseSimple(counterStr));
       if (isCardFee) note = `Phí ngoại tệ · ${note}`;
       return {
         category: type === 'income' ? 'Khác' : rule.category,
         note,
         tag: isCardFee ? 'Phí thẻ' : '',
+        certain: true,
       };
     }
   }
 
+  // Giao dịch thẻ quốc tế lạ -> đánh dấu chưa chắc để người dùng xem lại
   if (cardMerchantMatch) {
     const merchant = cardMerchantMatch[1].replace(/\s*,\s*the\s+\d+.*$/i, '').trim();
     return {
-      category: type === 'income' ? 'Khác' : 'Mua sắm',
+      category: 'Khác',
       note: isCardFee ? `Phí ngoại tệ · ${merchant}` : merchant,
       tag: isCardFee ? 'Phí thẻ' : '',
+      certain: false,
     };
   }
 
-  // 5. Giao dịch có tên đối ứng rõ ràng (quét QR cửa hàng, quán ăn, chuyển khoản cá nhân)
+  // 3. Đối ứng có tên cửa hàng / quán ăn hoặc cá nhân
   if (counterStr) {
-    // Nếu tên đối ứng có dạng "COM BINH DAN_NGUYEN CHI DUC" hoặc "TRA TAC - ..._PHAM THI HANH" -> lấy phần tên quán
     let cleanCounter = counterStr
       .replace(/^MOMO[_\s]+/i, '')
       .replace(/_[^_]+$/, '')
@@ -255,30 +281,23 @@ function classifyAndFormatRow({ type, detail, counterName }) {
     const viaZalo = /\bqua zalo\b/i.test(combinedNorm);
     const viaMomo = /\bqua momo\b/i.test(combinedNorm);
 
-    // Nếu người nhận là công ty MoMo nhưng nội dung ghi rõ tên người gửi thật
     if (/dich vu di dong truc\s*tuyen/i.test(cleanCounterNorm)) {
       const momoPerson = detailStr.match(/\d+-([A-Z\s]+?)\s+chuyen tien/i);
-      if (momoPerson) {
-        cleanCounter = momoPerson[1].trim();
-      }
+      if (momoPerson) cleanCounter = momoPerson[1].trim();
     }
 
     let note = toTitleCaseSimple(cleanCounter);
     if (viaZalo && !note.toLowerCase().includes('zalo')) note += ' (Zalo)';
     else if (viaMomo && !note.toLowerCase().includes('momo')) note += ' (MoMo)';
 
-    let category = 'Khác';
-    if (type === 'expense') {
-      if (isFood) category = 'Ăn uống';
-      else if (/\b(cong ty|thuong mai|shop|store|mart|tnhh)\b/i.test(cleanCounterNorm)) {
-        category = 'Mua sắm';
-      }
+    if (type === 'expense' && isFood) {
+      return { category: 'Ăn uống', note, tag: '', certain: true };
     }
 
-    return { category, note, tag: '' };
+    // Chuyển khoản cá nhân / công ty lạ chưa nằm trong Sổ nhớ -> KHÔNG đoán bừa, đưa vào tab Cần phân loại!
+    return { category: 'Khác', note, tag: '', certain: false };
   }
 
-  // 6. Fallback lấy phần nội dung đã bỏ mã kỹ thuật
   const shortDetail = detailStr
     .replace(/;\s*thoi gian GD:.*$/i, '')
     .replace(/^(?:CT\s+(?:DI|DEN):\S+\s*)/i, '')
@@ -288,13 +307,21 @@ function classifyAndFormatRow({ type, detail, counterName }) {
     category: 'Khác',
     note: shortDetail.slice(0, 80) || 'Giao dịch ngân hàng',
     tag: '',
+    certain: false,
   };
 }
 
 /**
- * Phân tích file sao kê .xlsx (VietinBank) và đối chiếu chống trùng với danh sách hiện có.
+ * Phân tích file sao kê .xlsx (VietinBank):
+ * - Ưu tiên 1: Sổ nhớ cá nhân theo Số TK đối ứng (100% chắc chắn do bạn dạy)
+ * - Ưu tiên 2: Thương hiệu / ngân hàng rõ ràng & Nội bộ
+ * - Còn lại: Gắn cờ needsReview = true để bạn rà nhanh trong tab "Cần phân loại"
  */
-export async function parseBankStatementXlsx(arrayBuffer, existingTransactions = []) {
+export async function parseBankStatementXlsx(
+  arrayBuffer,
+  existingTransactions = [],
+  accountRules = [],
+) {
   const rows = await readXlsxRows(arrayBuffer);
   const colMap = detectColumnMap(rows);
 
@@ -304,7 +331,13 @@ export async function parseBankStatementXlsx(arrayBuffer, existingTransactions =
 
   const ownerNorm = detectOwnerName(rows);
 
-  // Bảng đối chiếu chống trùng 2 lớp: (1) theo ID cố định, (2) theo ngày + loại + số tiền
+  // Map Sổ nhớ cá nhân tra cứu O(1)
+  const rulesMap = new Map();
+  for (const r of accountRules) {
+    if (r?.ruleKey) rulesMap.set(r.ruleKey, r);
+  }
+
+  // Bảng đối chiếu chống trùng 2 lớp
   const existingIds = new Set(existingTransactions.map((tx) => tx.id));
   const existingFuzzyCounts = Object.create(null);
   for (const tx of existingTransactions) {
@@ -317,8 +350,7 @@ export async function parseBankStatementXlsx(arrayBuffer, existingTransactions =
 
   for (let i = colMap.headerRowIndex + 1; i < rows.length; i += 1) {
     const cells = rows[i].cells;
-    const rawDate = cells[colMap.dateCol];
-    const dateInfo = parseBankDate(rawDate);
+    const dateInfo = parseBankDate(cells[colMap.dateCol]);
     if (!dateInfo) continue;
 
     const debit = parseVndNumber(cells[colMap.debitCol]);
@@ -328,32 +360,68 @@ export async function parseBankStatementXlsx(arrayBuffer, existingTransactions =
     const type = debit > 0 ? 'expense' : 'income';
     const amount = debit > 0 ? debit : credit;
     const detail = cells[colMap.detailCol] || '';
+    const counterAccount = cells[colMap.counterAccountCol] || '';
     const counterName = cells[colMap.counterNameCol] || '';
     const counterBank = formatShortBankName(cells[colMap.counterBankCol] || '');
     const refNo = String(cells[colMap.refCol] || '')
       .trim()
       .replace(/[^a-zA-Z0-9_-]/g, '');
 
-    // Tạo ID cố định để dù thả lại file sao kê nhiều lần cũng không nhập đúp
     const baseId = refNo
       ? `vtb_${refNo}_${type}_${amount}`
       : `vtb_${dateInfo.stamp}_${type}_${amount}`;
     seenIdCount[baseId] = (seenIdCount[baseId] || 0) + 1;
     const id = seenIdCount[baseId] > 1 ? `${baseId}_${seenIdCount[baseId]}` : baseId;
 
-    const isSelfTransfer = isSelfTransferRow(ownerNorm, counterName, detail);
-    const { category, note, tag } = classifyAndFormatRow({ type, detail, counterName });
+    const { primaryKey, fallbackKey, acctSuffix } = buildRuleKeys(
+      counterAccount,
+      counterName,
+      detail,
+    );
 
-    let finalNote = note;
-    if (isSelfTransfer) {
-      if (counterBank) {
-        finalNote = type === 'income' ? `Từ ${counterBank}` : `Sang ${counterBank}`;
+    // Kiểm tra Sổ nhớ cá nhân trước (100% chắc chắn)
+    const matchedRule =
+      (primaryKey && rulesMap.get(primaryKey)) ||
+      (fallbackKey && rulesMap.get(fallbackKey)) ||
+      null;
+
+    let category;
+    let finalNote;
+    let tag;
+    let isSelfTransfer;
+    let needsReview;
+    let matchedByRule = false;
+
+    if (matchedRule) {
+      matchedByRule = true;
+      category = matchedRule.category;
+      isSelfTransfer = matchedRule.category === 'Chuyển nội bộ';
+      const builtIn = classifyBuiltInRow({ type, detail, counterName });
+      finalNote = matchedRule.label || builtIn.note;
+      tag = isSelfTransfer ? 'Nội bộ' : 'Đã nhớ';
+      needsReview = false;
+    } else {
+      isSelfTransfer = isSelfTransferRow(ownerNorm, counterName, detail);
+      const builtIn = classifyBuiltInRow({ type, detail, counterName });
+
+      if (isSelfTransfer) {
+        category = 'Chuyển nội bộ';
+        finalNote = counterBank
+          ? type === 'income'
+            ? `Từ ${counterBank}`
+            : `Sang ${counterBank}`
+          : builtIn.note;
+        tag = 'Nội bộ';
+        needsReview = false;
       } else {
-        finalNote = note;
+        category = builtIn.category;
+        finalNote = builtIn.note;
+        tag = builtIn.tag;
+        needsReview = !builtIn.certain;
       }
     }
 
-    // Kiểm tra trùng với dữ liệu đã có trong Aoi Minato
+    // Chống trùng
     const fuzzyKey = `${dateInfo.isoDate}|${type}|${amount}`;
     let isDuplicate = existingIds.has(id);
     if (!isDuplicate && existingFuzzyCounts[fuzzyKey] > 0) {
@@ -365,14 +433,19 @@ export async function parseBankStatementXlsx(arrayBuffer, existingTransactions =
       id,
       type,
       amount,
-      category: isSelfTransfer ? 'Chuyển nội bộ' : category,
+      category,
       date: dateInfo.isoDate,
       note: finalNote,
       createdAt: dateInfo.createdAt,
+      ruleKey: primaryKey,
+      fallbackRuleKey: fallbackKey,
+      acctSuffix,
       isSelfTransfer,
       isDuplicate,
-      tag: isSelfTransfer ? 'Nội bộ' : tag,
-      // Mặc định tick lưu luôn cả giao dịch Nội bộ để số dư không bị âm khi chỉ nhập 1 ngân hàng
+      needsReview: needsReview && !isDuplicate,
+      matchedByRule,
+      saveRule: false,
+      tag,
       selected: !isDuplicate,
     });
   }
@@ -381,7 +454,6 @@ export async function parseBankStatementXlsx(arrayBuffer, existingTransactions =
     throw new Error('Không tìm thấy giao dịch nào trong file Excel này.');
   }
 
-  // Sắp xếp mới nhất lên trên cho dễ rà soát
   parsedItems.sort((a, b) => b.createdAt - a.createdAt);
 
   return {

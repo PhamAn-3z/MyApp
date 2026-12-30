@@ -80,6 +80,31 @@ export function deleteCloudTransaction(pin, id) {
   });
 }
 
+export function fetchCloudRules(pin) {
+  return apiRequest('/api/rules', { pin });
+}
+
+export async function saveCloudRules(pin, rules) {
+  const CHUNK_SIZE = 40;
+  let lastRes = null;
+  for (let i = 0; i < rules.length; i += CHUNK_SIZE) {
+    const chunk = rules.slice(i, i + CHUNK_SIZE);
+    lastRes = await apiRequest('/api/rules', {
+      method: 'POST',
+      pin,
+      body: { rules: chunk },
+    });
+  }
+  return lastRes;
+}
+
+export function deleteCloudRule(pin, ruleKey) {
+  return apiRequest(`/api/rules/${encodeURIComponent(ruleKey)}`, {
+    method: 'DELETE',
+    pin,
+  });
+}
+
 export function submitQuickCloud(pin, payload) {
   return apiRequest('/api/quick', {
     method: 'POST',

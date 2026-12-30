@@ -2,4 +2,5 @@
 export { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../shared/quickParser.js';
 
 export const STORAGE_KEY = 'myapp_transactions_v1';
+export const RULES_STORAGE_KEY = 'myapp_account_rules_v1';
 export const SYNC_PIN_KEY = 'myapp_sync_pin_v1';

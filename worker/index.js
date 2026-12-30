@@ -88,8 +88,33 @@ async function ensureSchema(db) {
       CREATE INDEX IF NOT EXISTS idx_transactions_date
       ON transactions(date DESC, created_at DESC)
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS account_rules (
+        rule_key TEXT PRIMARY KEY,
+        label TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'any' CHECK (type IN ('income', 'expense', 'any')),
+        updated_at INTEGER NOT NULL
+      )
+    `),
   ]);
   schemaInitialized = true;
+}
+
+function sanitizeRule(raw) {
+  const ruleKey = String(raw?.ruleKey || raw?.rule_key || '').trim().slice(0, 120);
+  if (!ruleKey) return null;
+
+  const type = raw?.type === 'income' || raw?.type === 'expense' ? raw.type : 'any';
+  const allCats = new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES]);
+  const rawCategory = String(raw?.category || '').trim();
+  const category = allCats.has(rawCategory) ? rawCategory : 'Khác';
+  const label = String(raw?.label || '').trim().slice(0, 120);
+  const updatedAt = Number.isFinite(Number(raw?.updatedAt))
+    ? Math.round(Number(raw.updatedAt))
+    : Date.now();
+
+  return { ruleKey, label, category, type, updatedAt };
 }
 
 function sanitizeTransaction(raw, fallbackDate) {
@@ -481,7 +506,44 @@ async function handleApiRequest(request, env, url) {
     }
   }
 
+  // 5. GET / POST / DELETE /api/rules -> Sổ nhớ cá nhân theo Số TK đối ứng (dạy 1 lần, nhớ mãi mãi)
+  if (path === '/api/rules' && method === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT rule_key AS ruleKey, label, category, type, updated_at AS updatedAt FROM account_rules ORDER BY updated_at DESC',
+    ).all();
+    return jsonResponse({ ok: true, rules: results || [] });
+  }
+
+  if (path === '/api/rules' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const rawList = Array.isArray(body?.rules) ? body.rules : body ? [body] : [];
+    const validRules = rawList.map(sanitizeRule).filter(Boolean);
+    if (validRules.length === 0) {
+      return jsonResponse({ ok: false, error: 'Dữ liệu quy tắc không hợp lệ.' }, 400);
+    }
+
+    const stmt = env.DB.prepare(`
+      INSERT OR REPLACE INTO account_rules (rule_key, label, category, type, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5)
+    `);
+    await dbBatchRules(env.DB, stmt, validRules);
+    return jsonResponse({ ok: true, rules: validRules }, 201);
+  }
+
+  const ruleKeyMatch = path.match(/^\/api\/rules\/(.+)$/);
+  if (ruleKeyMatch && method === 'DELETE') {
+    const key = decodeURIComponent(ruleKeyMatch[1]);
+    await env.DB.prepare('DELETE FROM account_rules WHERE rule_key = ?1').bind(key).run();
+    return jsonResponse({ ok: true, ruleKey: key });
+  }
+
   return jsonResponse({ ok: false, error: 'Không tìm thấy API.' }, 404);
+}
+
+async function dbBatchRules(db, stmt, rules) {
+  await db.batch(
+    rules.map((r) => stmt.bind(r.ruleKey, r.label, r.category, r.type, r.updatedAt)),
+  );
 }
 
 export default {

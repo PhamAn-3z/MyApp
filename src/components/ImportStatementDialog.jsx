@@ -2,6 +2,18 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../constants.js';
 import { formatDateVN, formatVND } from '../utils.js';
 
+function isSameCounterparty(a, b) {
+  if (a.id === b.id) return true;
+  if (a.type !== b.type) return false;
+  if (a.ruleKey && b.ruleKey && a.ruleKey === b.ruleKey) return true;
+  if (a.fallbackRuleKey && b.fallbackRuleKey && a.fallbackRuleKey === b.fallbackRuleKey) {
+    return true;
+  }
+  if (a.fallbackRuleKey && b.ruleKey && a.fallbackRuleKey === b.ruleKey) return true;
+  if (a.ruleKey && b.fallbackRuleKey && a.ruleKey === b.fallbackRuleKey) return true;
+  return false;
+}
+
 export default function ImportStatementDialog({
   open,
   bankName,
@@ -14,14 +26,15 @@ export default function ImportStatementDialog({
   const titleId = useId();
 
   const [items, setItems] = useState([]);
-  const [viewFilter, setViewFilter] = useState('all'); // 'all' | 'selected' | 'self' | 'dupe'
+  const [viewFilter, setViewFilter] = useState('all'); // 'review' | 'all' | 'selected' | 'self' | 'dupe'
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (open) {
-      setItems(initialItems || []);
+      const next = initialItems || [];
+      setItems(next);
       setViewFilter('all');
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
@@ -58,32 +71,41 @@ export default function ImportStatementDialog({
 
   const stats = useMemo(() => {
     let selectedCount = 0;
+    let reviewCount = 0;
     let selfCount = 0;
     let dupeCount = 0;
+    let learnedCount = 0;
     let selectedExpense = 0;
     let selectedIncome = 0;
+    const learnedKeys = new Set();
 
     for (const it of items) {
+      if (it.needsReview) reviewCount += 1;
       if (it.isSelfTransfer) selfCount += 1;
       if (it.isDuplicate) dupeCount += 1;
+      if (it.saveRule && it.ruleKey) learnedKeys.add(it.ruleKey);
       if (it.selected) {
         selectedCount += 1;
         if (it.type === 'income') selectedIncome += it.amount;
         else selectedExpense += it.amount;
       }
     }
+    learnedCount = learnedKeys.size;
 
     return {
       total: items.length,
       selectedCount,
+      reviewCount,
       selfCount,
       dupeCount,
+      learnedCount,
       selectedExpense,
       selectedIncome,
     };
   }, [items]);
 
   const visibleItems = useMemo(() => {
+    if (viewFilter === 'review') return items.filter((it) => it.needsReview);
     if (viewFilter === 'selected') return items.filter((it) => it.selected);
     if (viewFilter === 'self') return items.filter((it) => it.isSelfTransfer);
     if (viewFilter === 'dupe') return items.filter((it) => it.isDuplicate);
@@ -96,22 +118,33 @@ export default function ImportStatementDialog({
     );
   }
 
-  // Đổi danh mục 1 dòng -> tự áp dụng cho các dòng khác cùng ghi chú & cùng loại (tiện khi 1 quán lặp nhiều lần)
+  // Đổi danh mục 1 dòng -> tự cập nhật mọi dòng cùng Số TK/đối tác & ghi vào Sổ nhớ cá nhân
   function handleCategoryChange(targetItem, nextCategory) {
     setItems((prev) =>
       prev.map((it) => {
-        if (it.id === targetItem.id) {
-          return { ...it, category: nextCategory };
-        }
-        if (
-          targetItem.note &&
-          it.type === targetItem.type &&
-          it.note === targetItem.note &&
-          it.category === targetItem.category
-        ) {
-          return { ...it, category: nextCategory };
-        }
-        return it;
+        if (!isSameCounterparty(targetItem, it)) return it;
+        return {
+          ...it,
+          category: nextCategory,
+          isSelfTransfer: nextCategory === 'Chuyển nội bộ',
+          needsReview: false,
+          saveRule: Boolean(it.ruleKey),
+        };
+      }),
+    );
+  }
+
+  // Đổi tên gợi nhớ 1 dòng -> tự cập nhật mọi dòng cùng Số TK/đối tác & ghi vào Sổ nhớ cá nhân
+  function handleNoteChange(targetItem, nextNote) {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (!isSameCounterparty(targetItem, it)) return it;
+        return {
+          ...it,
+          note: nextNote,
+          needsReview: false,
+          saveRule: Boolean(it.ruleKey),
+        };
       }),
     );
   }
@@ -144,11 +177,26 @@ export default function ImportStatementDialog({
         amount,
         category,
         date,
-        note,
+        note: String(note || '').trim(),
         createdAt,
       }));
+
+    // Gom các quy tắc Sổ nhớ mới từ các dòng người dùng đã dạy
+    const rulesByKey = new Map();
+    const now = Date.now();
+    for (const it of items) {
+      if (!it.saveRule || !it.ruleKey) continue;
+      rulesByKey.set(it.ruleKey, {
+        ruleKey: it.ruleKey,
+        label: String(it.note || '').trim(),
+        category: it.category,
+        type: it.type,
+        updatedAt: now,
+      });
+    }
+
     if (chosen.length === 0) return;
-    onConfirm(chosen);
+    onConfirm(chosen, Array.from(rulesByKey.values()));
   }
 
   return (
@@ -187,6 +235,15 @@ export default function ImportStatementDialog({
             >
               Tất cả ({stats.total})
             </button>
+            {stats.reviewCount > 0 && (
+              <button
+                type="button"
+                className={`import-tab is-warn-tab ${viewFilter === 'review' ? 'is-active' : ''}`}
+                onClick={() => setViewFilter('review')}
+              >
+                Cần phân loại ({stats.reviewCount})
+              </button>
+            )}
             <button
               type="button"
               className={`import-tab ${viewFilter === 'selected' ? 'is-active' : ''}`}
@@ -248,16 +305,34 @@ export default function ImportStatementDialog({
 
               <div className="import-main">
                 <div className="import-top-line">
-                  <span className="import-note">{it.note}</span>
+                  <input
+                    type="text"
+                    className="import-note-input"
+                    value={it.note}
+                    aria-label="Tên gợi nhớ"
+                    onChange={(e) => handleNoteChange(it, e.target.value)}
+                  />
                   {it.isDuplicate && <span className="import-badge is-dupe">Trùng</span>}
+                  {it.saveRule && <span className="import-badge is-learn">Sẽ nhớ</span>}
+                  {!it.saveRule && it.matchedByRule && (
+                    <span className="import-badge is-rule">Đã nhớ</span>
+                  )}
+                  {!it.saveRule && !it.matchedByRule && it.needsReview && (
+                    <span className="import-badge is-review">Chưa rõ</span>
+                  )}
                   {it.isSelfTransfer && <span className="import-badge is-self">Nội bộ</span>}
-                  {!it.isSelfTransfer && it.tag && (
+                  {!it.isSelfTransfer && !it.matchedByRule && it.tag && (
                     <span className="import-badge is-tag">{it.tag}</span>
                   )}
                 </div>
 
                 <div className="import-sub-line">
                   <span className="import-date">{formatDateVN(it.date)}</span>
+                  {it.acctSuffix && (
+                    <span className="import-acct" title={it.ruleKey}>
+                      ···{it.acctSuffix}
+                    </span>
+                  )}
                   <select
                     className="import-cat-select"
                     value={it.category}
@@ -289,6 +364,9 @@ export default function ImportStatementDialog({
           )}
           {stats.selectedIncome > 0 && (
             <span className="day-total-in">Thu +{formatVND(stats.selectedIncome)}</span>
+          )}
+          {stats.learnedCount > 0 && (
+            <span className="import-learned-pill">+ Nhớ {stats.learnedCount} đối tác</span>
           )}
           {stats.selectedCount === 0 && (
             <span className="empty-state">Chưa chọn giao dịch nào</span>

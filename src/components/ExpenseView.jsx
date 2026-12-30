@@ -3,14 +3,22 @@ import { parseQuickInput } from '../../shared/quickParser.js';
 import {
   compressImageToBase64,
   createCloudTransactions,
+  deleteCloudRule,
   deleteCloudTransaction,
+  fetchCloudRules,
   fetchCloudTransactions,
   loadSavedPin,
+  saveCloudRules,
   savePin,
   submitQuickCloud,
   updateCloudTransaction,
 } from '../api.js';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, STORAGE_KEY } from '../constants.js';
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  RULES_STORAGE_KEY,
+  STORAGE_KEY,
+} from '../constants.js';
 import {
   formatDayGroupLabel,
   formatVND,
@@ -36,6 +44,26 @@ function loadTransactions() {
   }
 }
 
+function loadAccountRules() {
+  try {
+    const raw = localStorage.getItem(RULES_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function mergeRules(existingRules, incomingRules) {
+  const byKey = new Map();
+  for (const r of existingRules) {
+    if (r?.ruleKey) byKey.set(r.ruleKey, r);
+  }
+  for (const r of incomingRules) {
+    if (r?.ruleKey) byKey.set(r.ruleKey, r);
+  }
+  return Array.from(byKey.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
 function insertAt(list, index, item) {
   const safeIndex = Math.max(0, Math.min(index, list.length));
   if (typeof list.toSpliced === 'function') {
@@ -47,8 +75,9 @@ function insertAt(list, index, item) {
 }
 
 export default function ExpenseView({ autoFocusQuick = false }) {
-  // State lưu toàn bộ danh sách giao dịch
+  // State lưu toàn bộ danh sách giao dịch & Sổ nhớ đối tác theo Số TK đối ứng
   const [transactions, setTransactions] = useState(loadTransactions);
+  const [accountRules, setAccountRules] = useState(loadAccountRules);
 
   // Tháng đang xem (mặc định là tháng hiện tại, VD: "2026-12")
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth);
@@ -94,6 +123,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const toastRef = useRef(null);
   const historyHeadingRef = useRef(null);
   const transactionsRef = useRef(transactions);
+  const accountRulesRef = useRef(accountRules);
 
   useEffect(() => {
     if (autoFocusQuick) {
@@ -109,6 +139,15 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   useEffect(() => {
     transactionsRef.current = transactions;
   }, [transactions]);
+
+  useEffect(() => {
+    accountRulesRef.current = accountRules;
+    try {
+      localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(accountRules));
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn lưu trữ
+    }
+  }, [accountRules]);
 
   // Thông báo trạng thái bằng ariaNotify() (chuẩn mới) với fallback ARIA live region
   const announce = useCallback((message, { hasActions = false } = {}) => {
@@ -141,7 +180,10 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     setSyncError('');
 
     try {
-      const res = await fetchCloudTransactions(pinToUse);
+      const [res, rulesRes] = await Promise.all([
+        fetchCloudTransactions(pinToUse),
+        fetchCloudRules(pinToUse).catch(() => null),
+      ]);
       const cloudItems = Array.isArray(res.transactions) ? res.transactions : [];
       const currentLocal = transactionsRef.current;
 
@@ -153,6 +195,12 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         const onlyLocal = currentLocal.filter((it) => !cloudIds.has(it.id));
         setUnsyncedLocalCount(onlyLocal.length);
         setTransactions(cloudItems);
+      }
+
+      if (rulesRes && Array.isArray(rulesRes.rules)) {
+        if (rulesRes.rules.length > 0 || accountRulesRef.current.length === 0) {
+          setAccountRules(rulesRes.rules);
+        }
       }
 
       setSyncStatus('connected');
@@ -357,7 +405,11 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     setQuickFeedback(null);
     try {
       const buffer = await file.arrayBuffer();
-      const parsed = await parseBankStatementXlsx(buffer, transactionsRef.current);
+      const parsed = await parseBankStatementXlsx(
+        buffer,
+        transactionsRef.current,
+        accountRulesRef.current,
+      );
       setToastOpen(false);
       setImportPreview(parsed);
     } catch (err) {
@@ -365,7 +417,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }
   }
 
-  async function handleConfirmImport(chosenItems) {
+  async function handleConfirmImport(chosenItems, learnedRules = []) {
     if (!chosenItems.length || importSaving) return;
     setImportSaving(true);
     try {
@@ -386,11 +438,19 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         }
       }
 
+      if (learnedRules.length > 0) {
+        setAccountRules((prev) => mergeRules(prev, learnedRules));
+        if (syncPin && syncStatus === 'connected') {
+          await saveCloudRules(syncPin, learnedRules);
+        }
+      }
+
       const bankLabel = importPreview?.bankName || 'Excel';
+      const learnedNote = learnedRules.length > 0 ? ` · Đã nhớ ${learnedRules.length} đối tác` : '';
       setImportPreview(null);
       setQuickFeedback({
         kind: 'ok',
-        text: `Đã nhập ${freshItems.length} giao dịch từ ${bankLabel}.`,
+        text: `Đã nhập ${freshItems.length} giao dịch từ ${bankLabel}${learnedNote}.`,
       });
       announce(`Đã nhập ${freshItems.length} giao dịch từ sao kê`);
     } catch (err) {
@@ -403,6 +463,16 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       setImportPreview(null);
     } finally {
       setImportSaving(false);
+    }
+  }
+
+  function handleDeleteRule(ruleKey) {
+    setAccountRules((prev) => prev.filter((r) => r.ruleKey !== ruleKey));
+    if (syncPin && syncStatus === 'connected') {
+      deleteCloudRule(syncPin, ruleKey).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
     }
   }
 
@@ -1243,10 +1313,12 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         syncStatus={syncStatus}
         syncError={syncError}
         localCount={unsyncedLocalCount}
+        rules={accountRules}
         onConnect={handleConnectCloud}
         onDisconnect={handleDisconnectCloud}
         onSyncNow={() => syncFromCloud(syncPin)}
         onUploadLocal={handleUploadLocalToCloud}
+        onDeleteRule={handleDeleteRule}
         onClose={() => setSyncDialogOpen(false)}
       />
 
