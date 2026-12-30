@@ -1,7 +1,7 @@
-"""Aoi Minato Dịch — Ứng dụng Windows độc lập (Python + Edge WebView2).
+"""Aoi Minato Dịch — Ứng dụng Windows độc lập 100% (Python + Edge WebView2).
 
-Tái sử dụng trực tiếp giao diện & bộ não dịch AI từ thư mục extension/,
-đồng thời mở khóa công cụ gốc của Windows:
+Kiến trúc tách biệt hoàn toàn với extension/ (không dùng bridge giả lập chrome.*):
+- Giao diện riêng trong desktop/ui/ (index.html, styles.css, app.js) gọi thẳng backend Python cục bộ
 - Khung kéo chụp sạch 100% trong RAM (snip_overlay.py, không đụng Clipboard / ổ cứng) + phím tắt toàn cục Alt + Q
 - Tùy chọn tự theo dõi ảnh mới từ Win + Shift + S (GetClipboardSequenceNumber, gần 0% CPU)
 - Ghim cửa sổ nổi trên cùng (Always on Top) và nhớ vị trí/kích thước cửa sổ
@@ -34,14 +34,14 @@ import webview
 from PIL import Image, ImageGrab
 
 DESKTOP_DIR = Path(__file__).resolve().parent
-ROOT_DIR = DESKTOP_DIR.parent
-EXT_DIR = ROOT_DIR / 'extension'
+UI_DIR = DESKTOP_DIR / 'ui'
+ASSETS_DIR = DESKTOP_DIR / 'assets'
 SNIP_OVERLAY_SCRIPT = DESKTOP_DIR / 'snip_overlay.py'
 APPDATA_DIR = Path(os.environ.get('APPDATA', str(Path.home()))) / 'AoiMinatoTranslator'
 STORAGE_FILE = APPDATA_DIR / 'storage.json'
 WEBVIEW_CACHE_DIR = APPDATA_DIR / 'webview2'
 ICO_FILE = DESKTOP_DIR / 'aoi-minato.ico'
-PNG_ICON = EXT_DIR / 'icons' / 'icon-128.png'
+PNG_ICON = ASSETS_DIR / 'icon-128.png'
 
 MAX_IMAGE_SIDE = 1600
 CLIPBOARD_POLL_SEC = 0.25
@@ -536,9 +536,9 @@ def make_handler(state: DesktopState):
                 self._send_json({'ok': True, 'dataUrl': data_url})
                 return
 
-            # 3. Trang chính: đọc extension/sidepanel.html và tiêm cầu nối Desktop Adapter
-            if path in ('/', '/sidepanel.html'):
-                html = (EXT_DIR / 'sidepanel.html').read_text(encoding='utf-8')
+            # 3. Trang chính: đọc desktop/ui/index.html và truyền dữ liệu khởi tạo __AOI_BOOT__
+            if path in ('/', '/index.html'):
+                html = (UI_DIR / 'index.html').read_text(encoding='utf-8')
                 with state.lock:
                     boot_payload = {
                         'token': state.token,
@@ -548,35 +548,18 @@ def make_handler(state: DesktopState):
                     }
                 boot_json = json.dumps(boot_payload, ensure_ascii=False).replace('</', '<\\/')
                 html = html.replace(
-                    '</head>',
-                    '  <link rel="stylesheet" href="/desktop/desktop.css" />\n  </head>',
-                    1,
-                )
-                html = html.replace(
-                    '<script src="sidepanel.js"></script>',
+                    '<script src="app.js"></script>',
                     f'<script>window.__AOI_BOOT__ = {boot_json};</script>\n'
-                    '    <script src="/desktop/bridge.js"></script>\n'
-                    '    <script src="sidepanel.js"></script>',
+                    '    <script src="app.js"></script>',
                     1,
                 )
                 self._send_bytes(html.encode('utf-8'), 'text/html; charset=utf-8')
                 return
 
-            # 4. File tĩnh từ desktop/ hoặc extension/
-            if path.startswith('/desktop/'):
-                rel = path[len('/desktop/'):]
-                target = (DESKTOP_DIR / rel).resolve()
-                if not str(target).startswith(str(DESKTOP_DIR)) or target.suffix not in ('.js', '.css'):
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                    return
-            else:
-                rel = path.lstrip('/')
-                target = (EXT_DIR / rel).resolve()
-                if not str(target).startswith(str(EXT_DIR)):
-                    self.send_error(HTTPStatus.NOT_FOUND)
-                    return
-
-            if not target.is_file():
+            # 4. File tĩnh từ desktop/ui/ (chỉ phục vụ trong phạm vi thư mục ui)
+            rel = path.lstrip('/')
+            target = (UI_DIR / rel).resolve()
+            if not str(target).startswith(str(UI_DIR)) or not target.is_file():
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
 
@@ -686,7 +669,7 @@ def main() -> None:
     bounds = state.get_initial_bounds()
     window = webview.create_window(
         title='Aoi Minato — Dịch nhanh',
-        url=f'http://127.0.0.1:{port}/sidepanel.html',
+        url=f'http://127.0.0.1:{port}/index.html',
         width=bounds['w'],
         height=bounds['h'],
         x=bounds['x'],

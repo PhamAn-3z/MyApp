@@ -33,12 +33,12 @@
 - Tạo/xóa nhiều sơ đồ theo chủ đề, thêm/xóa nhánh con, thu gọn/mở rộng, ghi chú cho từng nút.
 
 ### 5. App Windows độc lập (`desktop/`) & Chrome Extension (`extension/`)
-- **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** chạy độc lập không cần Chrome, dùng chung 100% giao diện & bộ não dịch AI của `extension/`:
+- **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** mã nguồn độc lập 100% (không phụ thuộc `extension/`, không giả lập `chrome.*`), tự do phát triển riêng cho Windows:
   - **Chụp sạch 100% trong RAM (`Alt + Q` hoặc nút `Chụp & Dịch`):** khung kéo chụp độc lập (`snip_overlay.py`, hỗ trợ DPI 125%/150%/4K và đa màn hình), cắt ảnh trực tiếp trong RAM rồi giải phóng ngay — **không đè Clipboard, không sinh file rác trong `Pictures\Screenshots`**.
   - **Tự động dịch từ `Win + Shift + S` (song song):** theo dõi Win32 Clipboard siêu nhẹ (có nút bật/tắt ngay trên giao diện), kèm dán thủ công `📋` / `Ctrl + V` / kéo thả file ảnh.
   - Nút **Ghim** giữ cửa sổ luôn nổi trên cùng (Always on Top), lưu API Key & cài đặt tại `%APPDATA%\AoiMinatoTranslator\storage.json`.
   - Hỗ trợ hiển thị **Hiragana (Furigana)**, **phân tích Ngữ pháp & Kanji** theo yêu cầu, chuỗi 5 model dự phòng tự động.
-- **Chrome Extension (`extension/`):** bản Side Panel gắn trong Chrome dùng chung giao diện & logic dịch.
+- **Chrome Extension (`extension/`):** bản Side Panel thuần Chrome độc lập (Load unpacked chạy thẳng).
 
 ## Công nghệ sử dụng
 
@@ -62,15 +62,15 @@ MyApp/
 │   └── quickParser.js          # Bộ tách câu nhập nhanh dùng chung Frontend & Worker
 ├── worker/
 │   └── index.js                # API Cloudflare Worker + D1 + Gemini fallback
-├── desktop/                    # App Windows độc lập (Python + Edge WebView2)
+├── desktop/                    # App Windows độc lập 100% (Python + Edge WebView2)
 │   ├── app.py                  # Backend Windows: phím tắt Alt+Q, Win32 Clipboard watcher, Always-on-Top
 │   ├── snip_overlay.py         # Khung kéo chụp độc lập 100% trong RAM (hỗ trợ DPI/đa màn hình)
-│   ├── bridge.js               # Adapter ánh xạ chrome.* sang backend cục bộ (dùng chung UI với extension/)
-│   ├── desktop.css             # Thanh nút Tự dịch & Ghim riêng cho bản Windows
+│   ├── assets/                 # Biểu tượng app riêng của bản Windows
+│   ├── ui/                     # Giao diện & logic JS riêng (index.html, styles.css, app.js — 0% chrome.*)
 │   ├── launch.vbs              # Mở app ẩn cửa sổ dòng lệnh đen
 │   ├── create-shortcut.ps1     # Tạo shortcut "Aoi Minato Dịch" ra màn hình Desktop Windows
 │   └── requirements.txt        # Thư viện Python (pywebview, Pillow)
-├── extension/                  # Chrome Extension (Manifest V3) OCR & học tiếng Nhật
+├── extension/                  # Chrome Extension (Manifest V3) độc lập OCR & học tiếng Nhật
 ├── sample/                     # (Chỉ lưu cục bộ, bị chặn bởi .gitignore) File mẫu test sao kê / hóa đơn
 └── src/
     ├── main.jsx                # Điểm khởi chạy React

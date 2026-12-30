@@ -2,10 +2,9 @@
 $ErrorActionPreference = 'Stop'
 
 $desktopDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$rootDir = Split-Path -Parent $desktopDir
 $vbsPath = Join-Path $desktopDir 'launch.vbs'
 $icoPath = Join-Path $desktopDir 'aoi-minato.ico'
-$pngPath = Join-Path $rootDir 'extension\icons\icon-128.png'
+$pngPath = Join-Path $desktopDir 'assets\icon-128.png'
 $venvPython = Join-Path $desktopDir '.venv\Scripts\python.exe'
 
 # Tạo file .ico chuẩn từ icon 128px sẵn có nếu chưa tồn tại
