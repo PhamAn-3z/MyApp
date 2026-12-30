@@ -137,6 +137,8 @@
           }
         } else if (msg.type === 'CAPTURE_CANCELLED') {
           dispatchRuntimeMessage({ type: 'CAPTURE_CANCELLED' });
+        } else if (msg.type === 'CAPTURE_ERROR') {
+          dispatchRuntimeMessage({ type: 'CAPTURE_ERROR', error: msg.error });
         }
       } catch (err) {
         console.error('SSE event error:', err);
@@ -148,9 +150,16 @@
   document.addEventListener('DOMContentLoaded', () => {
     document.body.classList.add('is-desktop');
 
-    // Đổi nhãn nút "Tải lại extension" -> "Tải lại ứng dụng" cho tự nhiên
+    // Đổi nhãn nút "Tải lại extension" -> "Tải lại ứng dụng" và gợi ý phím tắt Alt+Q trên nút Chụp
     const reloadBtn = document.getElementById('reload-ext-btn');
     if (reloadBtn) reloadBtn.textContent = '↻ Tải lại ứng dụng';
+
+    const captureBtn = document.getElementById('capture-btn');
+    if (captureBtn) {
+      captureBtn.title = 'Chụp sạch trong RAM (Alt + Q) — không ghi vào Clipboard hay ổ cứng';
+      const labelSpan = captureBtn.querySelector('span');
+      if (labelSpan) labelSpan.textContent = 'Chụp & Dịch (Alt+Q)';
+    }
 
     // Mở liên kết ngoài (VD "Lấy key ↗") bằng trình duyệt mặc định của Windows
     document.addEventListener('click', (e) => {

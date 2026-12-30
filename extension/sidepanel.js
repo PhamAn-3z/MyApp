@@ -699,7 +699,8 @@ function setCapturingState(active) {
   isCapturing = active;
   captureBtn.classList.toggle('is-cancel', active);
   if (captureBtnLabel) {
-    captureBtnLabel.textContent = active ? '✕ Hủy chụp' : 'Chụp & Dịch';
+    const idleLabel = window.__AOI_DESKTOP__ ? 'Chụp & Dịch (Alt+Q)' : 'Chụp & Dịch';
+    captureBtnLabel.textContent = active ? '✕ Hủy chụp' : idleLabel;
   }
 }
 
@@ -1522,6 +1523,12 @@ chrome.runtime.onMessage.addListener((message) => {
     setCapturingState(false);
     setStatus('');
     chrome.storage.local.remove(['pendingScreenshot', 'activeCaptureTabId']).catch(() => {});
+    return false;
+  }
+
+  if (message.type === 'CAPTURE_ERROR') {
+    setCapturingState(false);
+    setStatus(message.error || 'Không chụp được màn hình.', true);
     return false;
   }
 

@@ -34,8 +34,9 @@
 
 ### 5. App Windows độc lập (`desktop/`) & Chrome Extension (`extension/`)
 - **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** chạy độc lập không cần Chrome, dùng chung 100% giao diện & bộ não dịch AI của `extension/`:
-  - **Tự động dịch ngay khi chụp `Win + Shift + S`** ở bất kỳ đâu trên Windows (game, PDF, truyện tranh, app khác…) nhờ theo dõi Win32 Clipboard siêu nhẹ (có nút bật/tắt ngay trên giao diện).
-  - Nút **Chụp & Dịch** mở thẳng Windows Snipping Tool (`ms-screenclip:`), nút **Ghim** giữ cửa sổ luôn nổi trên cùng (Always on Top), lưu API Key & cài đặt tại `%APPDATA%\AoiMinatoTranslator\storage.json`.
+  - **Chụp sạch 100% trong RAM (`Alt + Q` hoặc nút `Chụp & Dịch`):** khung kéo chụp độc lập (`snip_overlay.py`, hỗ trợ DPI 125%/150%/4K và đa màn hình), cắt ảnh trực tiếp trong RAM rồi giải phóng ngay — **không đè Clipboard, không sinh file rác trong `Pictures\Screenshots`**.
+  - **Tự động dịch từ `Win + Shift + S` (song song):** theo dõi Win32 Clipboard siêu nhẹ (có nút bật/tắt ngay trên giao diện), kèm dán thủ công `📋` / `Ctrl + V` / kéo thả file ảnh.
+  - Nút **Ghim** giữ cửa sổ luôn nổi trên cùng (Always on Top), lưu API Key & cài đặt tại `%APPDATA%\AoiMinatoTranslator\storage.json`.
   - Hỗ trợ hiển thị **Hiragana (Furigana)**, **phân tích Ngữ pháp & Kanji** theo yêu cầu, chuỗi 5 model dự phòng tự động.
 - **Chrome Extension (`extension/`):** bản Side Panel gắn trong Chrome dùng chung giao diện & logic dịch.
 
@@ -61,8 +62,9 @@ MyApp/
 │   └── quickParser.js          # Bộ tách câu nhập nhanh dùng chung Frontend & Worker
 ├── worker/
 │   └── index.js                # API Cloudflare Worker + D1 + Gemini fallback
-├── desktop/                    # App Windows độc lập (Python + Edge WebView2, tự dịch Win+Shift+S)
-│   ├── app.py                  # Backend Windows: Win32 Clipboard watcher, Snipping Tool, Always-on-Top
+├── desktop/                    # App Windows độc lập (Python + Edge WebView2)
+│   ├── app.py                  # Backend Windows: phím tắt Alt+Q, Win32 Clipboard watcher, Always-on-Top
+│   ├── snip_overlay.py         # Khung kéo chụp độc lập 100% trong RAM (hỗ trợ DPI/đa màn hình)
 │   ├── bridge.js               # Adapter ánh xạ chrome.* sang backend cục bộ (dùng chung UI với extension/)
 │   ├── desktop.css             # Thanh nút Tự dịch & Ghim riêng cho bản Windows
 │   ├── launch.vbs              # Mở app ẩn cửa sổ dòng lệnh đen

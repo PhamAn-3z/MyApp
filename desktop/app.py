@@ -2,8 +2,8 @@
 
 Tái sử dụng trực tiếp giao diện & bộ não dịch AI từ thư mục extension/,
 đồng thời mở khóa công cụ gốc của Windows:
-- Tự theo dõi ảnh mới từ Win + Shift + S (GetClipboardSequenceNumber, gần 0% CPU)
-- Gọi trực tiếp Snipping Tool của Windows (ms-screenclip:)
+- Khung kéo chụp sạch 100% trong RAM (snip_overlay.py, không đụng Clipboard / ổ cứng) + phím tắt toàn cục Alt + Q
+- Tùy chọn tự theo dõi ảnh mới từ Win + Shift + S (GetClipboardSequenceNumber, gần 0% CPU)
 - Ghim cửa sổ nổi trên cùng (Always on Top) và nhớ vị trí/kích thước cửa sổ
 - Lưu cấu hình & API key an toàn tại %APPDATA%\\AoiMinatoTranslator\\storage.json
 """
@@ -19,10 +19,13 @@ import mimetypes
 import os
 import queue
 import secrets
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
 import webbrowser
+from ctypes import wintypes
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -33,6 +36,7 @@ from PIL import Image, ImageGrab
 DESKTOP_DIR = Path(__file__).resolve().parent
 ROOT_DIR = DESKTOP_DIR.parent
 EXT_DIR = ROOT_DIR / 'extension'
+SNIP_OVERLAY_SCRIPT = DESKTOP_DIR / 'snip_overlay.py'
 APPDATA_DIR = Path(os.environ.get('APPDATA', str(Path.home()))) / 'AoiMinatoTranslator'
 STORAGE_FILE = APPDATA_DIR / 'storage.json'
 WEBVIEW_CACHE_DIR = APPDATA_DIR / 'webview2'
@@ -41,10 +45,18 @@ PNG_ICON = EXT_DIR / 'icons' / 'icon-128.png'
 
 MAX_IMAGE_SIDE = 1600
 CLIPBOARD_POLL_SEC = 0.25
-SNIP_WAIT_TIMEOUT_SEC = 90.0
 ALLOWED_IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp'}
 
-# Cấu hình ctypes an toàn 64-bit cho Win32 Clipboard API
+# Phím tắt toàn cục Alt + Q mở khung chụp sạch trong RAM từ bất kỳ app nào trên Windows
+HOTKEY_ID = 1
+MOD_ALT = 0x0001
+MOD_NOREPEAT = 0x4000
+VK_Q = 0x51
+WM_HOTKEY = 0x0312
+WM_QUIT = 0x0012
+CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+
+# Cấu hình ctypes an toàn 64-bit cho Win32 Clipboard & Hotkey API
 _user32 = ctypes.windll.user32
 _kernel32 = ctypes.windll.kernel32
 _user32.GetClipboardSequenceNumber.restype = ctypes.c_uint32
@@ -53,6 +65,15 @@ _user32.OpenClipboard.restype = ctypes.c_int
 _user32.CloseClipboard.restype = ctypes.c_int
 _user32.GetClipboardData.argtypes = [ctypes.c_uint]
 _user32.GetClipboardData.restype = ctypes.c_void_p
+_user32.RegisterHotKey.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
+_user32.RegisterHotKey.restype = ctypes.c_int
+_user32.UnregisterHotKey.argtypes = [ctypes.c_void_p, ctypes.c_int]
+_user32.UnregisterHotKey.restype = ctypes.c_int
+_user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
+_user32.GetMessageW.restype = ctypes.c_int
+_user32.PostThreadMessageW.argtypes = [wintypes.DWORD, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM]
+_user32.PostThreadMessageW.restype = ctypes.c_int
+_kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 _kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
 _kernel32.GlobalLock.restype = ctypes.c_void_p
 _kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
@@ -178,7 +199,9 @@ class DesktopState:
         self.auto_watch: bool = bool(self.storage.get('desktopAutoWatch', True))
         self.on_top: bool = bool(self.storage.get('desktopOnTop', True))
 
-        self.pending_snip_until: float = 0.0
+        self.capture_proc: subprocess.Popen[bytes] | None = None
+        self.hotkey_thread_id: int | None = None
+        self.hotkey_registered: bool = False
         self.last_clipboard_seq: int = get_clipboard_seq()
         self.last_image_digest: str = ''
         self.last_image_time: float = 0.0
@@ -263,17 +286,95 @@ class DesktopState:
             return {'w': w, 'h': h, 'x': None, 'y': None}
         return {'w': 420, 'h': 720, 'x': None, 'y': None}
 
-    def start_snip(self) -> None:
+    def start_ram_capture(self) -> bool:
+        """Mở khung kéo chụp hoàn toàn trong RAM (không đụng Clipboard hay ổ cứng)."""
         with self.lock:
-            self.last_clipboard_seq = get_clipboard_seq()
-            self.pending_snip_until = time.monotonic() + SNIP_WAIT_TIMEOUT_SEC
-            # Xóa dấu ảnh cũ để chụp lại cùng vùng vẫn dịch được ngay
-            self.last_image_digest = ''
-        os.startfile('ms-screenclip:')
+            if self.capture_proc is not None and self.capture_proc.poll() is None:
+                return True
 
-    def cancel_snip(self) -> None:
+            proc = subprocess.Popen(
+                [sys.executable, str(SNIP_OVERLAY_SCRIPT)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=CREATE_NO_WINDOW,
+            )
+            self.capture_proc = proc
+
+        def wait_for_crop() -> None:
+            try:
+                jpeg_bytes, err_bytes = proc.communicate()
+                code = proc.returncode
+            except Exception:
+                jpeg_bytes, err_bytes, code = b'', b'', 1
+            finally:
+                with self.lock:
+                    if self.capture_proc is proc:
+                        self.capture_proc = None
+
+            if self.stop_event.is_set():
+                return
+
+            if jpeg_bytes:
+                b64 = base64.b64encode(jpeg_bytes).decode('ascii')
+                self.store_and_push_image(f'data:image/jpeg;base64,{b64}')
+            elif code not in (0, None, -15, 1):
+                err_msg = (err_bytes or b'').decode('utf-8', errors='replace').strip()
+                self.broadcast_event({
+                    'type': 'CAPTURE_ERROR',
+                    'error': err_msg or 'Không chụp được màn hình lúc này (thử dùng Win + Shift + S).',
+                })
+            else:
+                self.broadcast_event({'type': 'CAPTURE_CANCELLED'})
+
+        threading.Thread(target=wait_for_crop, daemon=True).start()
+        return True
+
+    def cancel_ram_capture(self) -> None:
         with self.lock:
-            self.pending_snip_until = 0.0
+            proc = self.capture_proc
+            self.capture_proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def hotkey_watch_loop(self) -> None:
+        """Đăng ký phím tắt toàn cục Alt + Q (0% CPU khi chờ) để chụp sạch trong RAM từ mọi app."""
+        tid = int(_kernel32.GetCurrentThreadId())
+        with self.lock:
+            self.hotkey_thread_id = tid
+
+        ok = bool(_user32.RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_Q))
+        with self.lock:
+            self.hotkey_registered = ok
+        if not ok:
+            return
+
+        msg = wintypes.MSG()
+        try:
+            while not self.stop_event.is_set():
+                ret = _user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if ret <= 0:
+                    break
+                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                    self.start_ram_capture()
+        finally:
+            try:
+                _user32.UnregisterHotKey(None, HOTKEY_ID)
+            except Exception:
+                pass
+
+    def stop_background_threads(self) -> None:
+        self.stop_event.set()
+        self.cancel_ram_capture()
+        with self.lock:
+            tid = self.hotkey_thread_id
+        if tid:
+            try:
+                _user32.PostThreadMessageW(tid, WM_QUIT, 0, 0)
+            except Exception:
+                pass
 
     def register_sse(self) -> queue.Queue[str]:
         q: queue.Queue[str] = queue.Queue(maxsize=32)
@@ -318,9 +419,7 @@ class DesktopState:
                 if seq == self.last_clipboard_seq:
                     continue
                 self.last_clipboard_seq = seq
-                now = time.monotonic()
-                snip_active = now < self.pending_snip_until
-                should_process = self.auto_watch or snip_active
+                should_process = self.auto_watch
 
             if not should_process:
                 continue
@@ -328,10 +427,6 @@ class DesktopState:
             # Chờ Windows Snipping Tool ghi xong ảnh vào Clipboard
             time.sleep(0.12)
             grabbed = grab_clipboard_image()
-            if grabbed is None and snip_active:
-                time.sleep(0.18)
-                grabbed = grab_clipboard_image()
-
             if grabbed is None:
                 continue
 
@@ -343,7 +438,6 @@ class DesktopState:
                     continue
                 self.last_image_digest = digest
                 self.last_image_time = now
-                self.pending_snip_until = 0.0
 
             self.store_and_push_image(data_url)
 
@@ -518,17 +612,17 @@ def make_handler(state: DesktopState):
 
             if path == '/_aoi/snip':
                 try:
-                    state.start_snip()
+                    state.start_ram_capture()
                     self._send_json({
                         'ok': True,
-                        'statusText': 'Kéo chọn vùng bất kỳ trên màn hình Windows (Esc để hủy)...',
+                        'statusText': 'Kéo chọn vùng cần dịch (trong RAM · Esc hoặc Chuột phải để hủy)...',
                     })
                 except Exception as err:
-                    self._send_json({'ok': False, 'error': f'Không mở được Snipping Tool: {err}'})
+                    self._send_json({'ok': False, 'error': f'Không mở được khung chụp: {err}'})
                 return
 
             if path == '/_aoi/cancel-snip':
-                state.cancel_snip()
+                state.cancel_ram_capture()
                 self._send_json({'ok': True})
                 return
 
@@ -586,6 +680,9 @@ def main() -> None:
     watch_thread = threading.Thread(target=state.clipboard_watch_loop, daemon=True)
     watch_thread.start()
 
+    hotkey_thread = threading.Thread(target=state.hotkey_watch_loop, daemon=True)
+    hotkey_thread.start()
+
     bounds = state.get_initial_bounds()
     window = webview.create_window(
         title='Aoi Minato — Dịch nhanh',
@@ -604,7 +701,7 @@ def main() -> None:
 
     def on_closing() -> None:
         state.save_window_bounds()
-        state.stop_event.set()
+        state.stop_background_threads()
 
     window.events.closing += on_closing
 
@@ -616,7 +713,7 @@ def main() -> None:
             icon=ico_path,
         )
     finally:
-        state.stop_event.set()
+        state.stop_background_threads()
         server.shutdown()
         server.server_close()
 
