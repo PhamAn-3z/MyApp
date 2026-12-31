@@ -3407,21 +3407,26 @@ input:user-invalid {
   position: absolute;
   inset: 0 0 auto 0;
   height: var(--chart-plot-h);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
   pointer-events: none;
 }
 
-.chart-gridlines span {
-  display: block;
-  width: 100%;
-  border-top: 1px dashed var(--border);
+.chart-gridline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
 }
 
-.chart-gridlines span:last-child {
-  border-top-style: solid;
-  border-top-color: #cbd5e1;
+.chart-gridline.is-minor {
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.chart-gridline.is-major {
+  border-top: 1px dashed #cbd5e1;
+}
+
+.chart-gridline.is-base {
+  border-top: 1px solid #cbd5e1;
 }
 
 .chart-cols {

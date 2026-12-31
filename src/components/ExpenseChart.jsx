@@ -34,6 +34,12 @@ function getNiceMax(rawMax) {
   return 10 * base;
 }
 
+// Chia các vạch kẻ ngang tinh tế theo mốc tròn (VD: đỉnh 1tr -> mỗi vạch 100k; đỉnh 500k -> mỗi vạch 50k)
+function getGridStepCount(maxVal) {
+  if (maxVal <= 200_000) return 4;
+  return 10;
+}
+
 function shiftMonth(ym, delta) {
   const [y, m] = ym.split('-').map(Number);
   const dt = new Date(y, m - 1 + delta, 1);
@@ -314,6 +320,21 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
   const shownCount = focusedBucket ? focusedBucket.count : totalCount;
   const shownExpense = focusedBucket ? focusedBucket.expense : totalExpense;
 
+  const gridLines = useMemo(() => {
+    const steps = getGridStepCount(maxVal);
+    const mid = steps / 2;
+    const lines = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const kind = i === 0 ? 'base' : i === steps || i === mid ? 'major' : 'minor';
+      lines.push({
+        key: i,
+        pct: (i / steps) * 100,
+        kind,
+      });
+    }
+    return lines;
+  }, [maxVal]);
+
   return (
     <section className="panel panel-wide chart-panel" aria-labelledby="chart-heading">
       <div className="chart-head">
@@ -409,9 +430,13 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
             className={`chart-canvas is-range-${range} ${chartData.dense ? 'is-dense' : ''}`}
           >
             <div className="chart-gridlines" aria-hidden="true">
-              <span />
-              <span />
-              <span />
+              {gridLines.map((line) => (
+                <span
+                  key={line.key}
+                  className={`chart-gridline is-${line.kind}`}
+                  style={{ bottom: `${line.pct}%` }}
+                />
+              ))}
             </div>
 
             <div className="chart-cols">
