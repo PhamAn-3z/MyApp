@@ -1499,6 +1499,78 @@ input:user-invalid {
   align-items: center;
 }
 
+.rule-step-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  height: 26px;
+  padding: 0 0.45rem;
+  border-radius: 7px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+}
+
+.rule-step-tag.is-if {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.rule-step-tag.is-then {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.rule-inline-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.rule-apply-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  margin-block-end: 0.65rem;
+  border-radius: 10px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  font-size: 0.84rem;
+}
+
+.rule-apply-text {
+  color: #065f46;
+}
+
+.rule-apply-ok {
+  font-weight: 700;
+  color: #047857;
+}
+
+.rule-apply-btn {
+  min-height: 32px;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: #059669;
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rule-apply-btn:hover {
+  background: #047857;
+}
+
 .rule-field-sm {
   width: auto;
   min-height: 38px;
@@ -1578,38 +1650,50 @@ input:user-invalid {
 
 .rule-crud-main {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
+  flex: 1;
 }
 
-.rule-crud-top {
+.rule-crud-flow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.38rem;
+  font-size: 0.86rem;
 }
 
 .rule-crud-val {
   font-size: 0.82rem;
   color: var(--text);
   background: #f1f5f9;
-  padding: 0.08rem 0.4rem;
+  padding: 0.08rem 0.42rem;
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
 
-.rule-crud-sub {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.35rem;
-  font-size: 0.88rem;
+.rule-type-pill {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--text-muted);
 }
 
-.rule-meta {
-  font-size: 0.78rem;
-  color: var(--text-muted);
+.rule-arrow {
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.rule-cat-pill {
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.rule-label-text {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .import-amt {

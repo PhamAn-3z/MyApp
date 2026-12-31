@@ -1,6 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../constants.js';
-import { normalizeMatchText } from '../statementParser.js';
+import {
+  findMatchingTransactionsForRules,
+  normalizeMatchText,
+} from '../statementParser.js';
 import { normalizeText } from '../utils.js';
 
 function parseRuleKey(ruleKey) {
@@ -21,10 +24,12 @@ function buildRuleKey(kind, rawValue) {
 export default function RulesDialog({
   open,
   rules = [],
+  transactions = [],
   expenseCategories = EXPENSE_CATEGORIES,
   incomeCategories = INCOME_CATEGORIES,
   onSaveRule,
   onDeleteRule,
+  onApplyRulesToExisting,
   onClose,
 }) {
   const dialogRef = useRef(null);
@@ -37,16 +42,17 @@ export default function RulesDialog({
   const catId = useId();
   const searchId = useId();
 
-  // State biểu mẫu Thêm / Sửa (Create / Update)
+  // State biểu mẫu Thêm / Sửa (NẾU ... -> THÌ ...)
   const [editingKey, setEditingKey] = useState('');
   const [kind, setKind] = useState('kw'); // 'kw' | 'acct' | 'name'
   const [matchValue, setMatchValue] = useState('');
   const [label, setLabel] = useState('');
   const [txType, setTxType] = useState('expense'); // 'expense' | 'income' | 'any'
-  const [category, setCategory] = useState(EXPENSE_CATEGORIES[0]);
+  const [category, setCategory] = useState(expenseCategories[0] || 'Khác');
   const [formError, setFormError] = useState('');
+  const [applyFeedback, setApplyFeedback] = useState('');
 
-  // State lọc danh sách (Read)
+  // State lọc danh sách (chỉ hiện khi đã có quy tắc)
   const [filterKind, setFilterKind] = useState('all'); // 'all' | 'acct' | 'kw'
   const [search, setSearch] = useState('');
 
@@ -58,6 +64,7 @@ export default function RulesDialog({
       resetForm();
       setSearch('');
       setFilterKind('all');
+      setApplyFeedback('');
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
       dialog.close();
@@ -91,6 +98,12 @@ export default function RulesDialog({
     };
   }, []);
 
+  useEffect(() => {
+    if (!applyFeedback) return undefined;
+    const timer = window.setTimeout(() => setApplyFeedback(''), 4000);
+    return () => window.clearTimeout(timer);
+  }, [applyFeedback]);
+
   const categoryOptions = useMemo(() => {
     const base =
       txType === 'income'
@@ -107,7 +120,7 @@ export default function RulesDialog({
     setMatchValue('');
     setLabel('');
     setTxType('expense');
-    setCategory(expenseCategories[0] || EXPENSE_CATEGORIES[0]);
+    setCategory(expenseCategories[0] || 'Khác');
     setFormError('');
   }
 
@@ -140,7 +153,13 @@ export default function RulesDialog({
     e.preventDefault();
     const nextRuleKey = buildRuleKey(kind, matchValue);
     if (!nextRuleKey || nextRuleKey.endsWith(':')) {
-      setFormError(kind === 'acct' ? 'Nhập số tài khoản đối ứng.' : 'Nhập từ khóa cần khớp.');
+      setFormError(
+        kind === 'acct'
+          ? 'Nhập số tài khoản đối ứng.'
+          : kind === 'name'
+            ? 'Nhập tên người/đơn vị đối ứng.'
+            : 'Nhập từ khóa cần khớp.',
+      );
       valueInputRef.current?.focus();
       return;
     }
@@ -173,6 +192,12 @@ export default function RulesDialog({
     return { total: rules.length, acct, kw };
   }, [rules]);
 
+  // Tính trực tiếp số giao dịch cũ đang ở "Khác" sẽ khớp với bộ quy tắc hiện tại
+  const matchingExistingUpdates = useMemo(
+    () => findMatchingTransactionsForRules(transactions, rules),
+    [transactions, rules],
+  );
+
   const filteredRules = useMemo(() => {
     const q = normalizeText(search);
     return rules.filter((r) => {
@@ -187,6 +212,13 @@ export default function RulesDialog({
       );
     });
   }, [rules, filterKind, search]);
+
+  function handleApplyExisting() {
+    if (matchingExistingUpdates.length === 0 || !onApplyRulesToExisting) return;
+    const count = matchingExistingUpdates.length;
+    onApplyRulesToExisting(matchingExistingUpdates);
+    setApplyFeedback(`Đã phân loại ${count} giao dịch cũ.`);
+  }
 
   return (
     <dialog
@@ -214,9 +246,11 @@ export default function RulesDialog({
           </button>
         </div>
 
-        {/* Biểu mẫu Thêm / Sửa quy tắc */}
+        {/* Biểu mẫu trực quan 2 dòng: NẾU gặp ... -> THÌ xếp vào ... */}
         <form className="rule-editor" onSubmit={handleSubmit} noValidate>
           <div className="rule-editor-row">
+            <span className="rule-step-tag is-if">NẾU</span>
+
             <label htmlFor={kindId} className="visually-hidden">
               Kiểu khớp
             </label>
@@ -243,8 +277,8 @@ export default function RulesDialog({
                 kind === 'acct'
                   ? 'Số TK (VD: 3807205086083)'
                   : kind === 'name'
-                    ? 'Tên đối ứng (VD: vo nhat trung)'
-                    : 'Từ khóa (VD: familymart, google one)'
+                    ? 'Tên đối ứng (VD: nguyen van a)'
+                    : 'Chứa chữ (VD: familymart, grab...)'
               }
               value={matchValue}
               onChange={(e) => {
@@ -262,24 +296,15 @@ export default function RulesDialog({
               value={txType}
               onChange={(e) => handleTypeChange(e.target.value)}
             >
-              <option value="expense">Chi</option>
-              <option value="income">Thu</option>
-              <option value="any">Cả hai</option>
+              <option value="expense">Khi Chi</option>
+              <option value="income">Khi Thu</option>
+              <option value="any">Chi &amp; Thu</option>
             </select>
           </div>
 
           <div className="rule-editor-row">
-            <label htmlFor={labelId} className="visually-hidden">
-              Tên gợi nhớ
-            </label>
-            <input
-              id={labelId}
-              type="text"
-              className="rule-field-sm rule-field-grow"
-              placeholder="Tên gợi nhớ (VD: FamilyMart, Tiền trọ...)"
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-            />
+            <span className="rule-step-tag is-then">→ THÌ</span>
+            <span className="rule-inline-label">Xếp vào</span>
 
             <label htmlFor={catId} className="visually-hidden">
               Danh mục
@@ -297,8 +322,20 @@ export default function RulesDialog({
               ))}
             </select>
 
+            <label htmlFor={labelId} className="visually-hidden">
+              Tên hiển thị (tùy chọn)
+            </label>
+            <input
+              id={labelId}
+              type="text"
+              className="rule-field-sm rule-field-grow"
+              placeholder="Tên ngắn (tùy chọn)"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+
             <button type="submit" className="btn-primary rule-save-btn">
-              {editingKey ? 'Lưu' : '+ Thêm'}
+              {editingKey ? 'Cập nhật' : '+ Lưu'}
             </button>
             {editingKey && (
               <button type="button" className="btn-secondary-sm" onClick={resetForm}>
@@ -314,54 +351,78 @@ export default function RulesDialog({
           )}
         </form>
 
-        {/* Thanh lọc & tìm kiếm danh sách quy tắc */}
-        <div className="rules-filter-bar">
-          <div className="import-tabs" role="group" aria-label="Lọc loại quy tắc">
-            <button
-              type="button"
-              className={`import-tab ${filterKind === 'all' ? 'is-active' : ''}`}
-              onClick={() => setFilterKind('all')}
-            >
-              Tất cả ({counts.total})
-            </button>
-            <button
-              type="button"
-              className={`import-tab ${filterKind === 'acct' ? 'is-active' : ''}`}
-              onClick={() => setFilterKind('acct')}
-            >
-              Số TK / Tên ({counts.acct})
-            </button>
-            <button
-              type="button"
-              className={`import-tab ${filterKind === 'kw' ? 'is-active' : ''}`}
-              onClick={() => setFilterKind('kw')}
-            >
-              Từ khóa ({counts.kw})
-            </button>
+        {/* Thanh áp dụng nhanh cho giao dịch cũ đang ở mục Khác */}
+        {(matchingExistingUpdates.length > 0 || applyFeedback) && (
+          <div className="rule-apply-bar" role="status" aria-live="polite">
+            {applyFeedback ? (
+              <span className="rule-apply-ok">✓ {applyFeedback}</span>
+            ) : (
+              <>
+                <span className="rule-apply-text">
+                  Có <strong>{matchingExistingUpdates.length}</strong> giao dịch &ldquo;Khác&rdquo; khớp quy tắc
+                </span>
+                <button
+                  type="button"
+                  className="rule-apply-btn"
+                  onClick={handleApplyExisting}
+                >
+                  ⚡ Áp dụng ngay
+                </button>
+              </>
+            )}
           </div>
+        )}
 
-          <div className="rules-filter-right">
-            <label htmlFor={searchId} className="visually-hidden">
-              Tìm quy tắc
-            </label>
-            <input
-              id={searchId}
-              type="search"
-              className="rule-search-input"
-              placeholder="Tìm quy tắc..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+        {/* Chỉ hiện thanh lọc & tìm kiếm khi đã có ít nhất 1 quy tắc */}
+        {rules.length > 0 && (
+          <div className="rules-filter-bar">
+            <div className="import-tabs" role="group" aria-label="Lọc loại quy tắc">
+              <button
+                type="button"
+                className={`import-tab ${filterKind === 'all' ? 'is-active' : ''}`}
+                onClick={() => setFilterKind('all')}
+              >
+                Tất cả ({counts.total})
+              </button>
+              <button
+                type="button"
+                className={`import-tab ${filterKind === 'acct' ? 'is-active' : ''}`}
+                onClick={() => setFilterKind('acct')}
+              >
+                Số TK / Tên ({counts.acct})
+              </button>
+              <button
+                type="button"
+                className={`import-tab ${filterKind === 'kw' ? 'is-active' : ''}`}
+                onClick={() => setFilterKind('kw')}
+              >
+                Từ khóa ({counts.kw})
+              </button>
+            </div>
+
+            <div className="rules-filter-right">
+              <label htmlFor={searchId} className="visually-hidden">
+                Tìm quy tắc
+              </label>
+              <input
+                id={searchId}
+                type="search"
+                className="rule-search-input"
+                placeholder="Tìm quy tắc..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Danh sách Quy tắc */}
+      {/* Danh sách Quy tắc hiển thị trực quan: Điều kiện -> Danh mục */}
       {filteredRules.length === 0 ? (
         <div className="rules-empty">
           <p className="empty-state">
             {rules.length === 0
-              ? 'Chưa có quy tắc nào. Hãy thêm mới hoặc nhập sao kê để dạy lần đầu.'
+              ? 'Chưa có quy tắc nào. Thêm ở khung trên hoặc dạy trực tiếp khi nhập sao kê.'
               : 'Không có quy tắc khớp từ khóa tìm kiếm.'}
           </p>
         </div>
@@ -375,7 +436,7 @@ export default function RulesDialog({
             const kindClass =
               parsed.kind === 'acct' ? 'is-rule' : parsed.kind === 'name' ? 'is-self' : 'is-learn';
             const typeText =
-              rule.type === 'income' ? 'Thu' : rule.type === 'expense' ? 'Chi' : 'Thu/Chi';
+              rule.type === 'income' ? 'Thu' : rule.type === 'expense' ? 'Chi' : 'Chi/Thu';
 
             return (
               <li
@@ -383,15 +444,15 @@ export default function RulesDialog({
                 className={`rule-crud-row ${isEditing ? 'is-editing' : ''}`}
               >
                 <div className="rule-crud-main">
-                  <div className="rule-crud-top">
+                  <div className="rule-crud-flow">
                     <span className={`import-badge ${kindClass}`}>{kindLabel}</span>
                     <code className="rule-crud-val">{parsed.value}</code>
-                  </div>
-                  <div className="rule-crud-sub">
-                    <strong>{rule.label || '(Giữ tên gốc)'}</strong>
-                    <span className="rule-meta">
-                      · {rule.category} · {typeText}
+                    <span className="rule-type-pill">{typeText}</span>
+                    <span className="rule-arrow" aria-hidden="true">
+                      →
                     </span>
+                    <span className="rule-cat-pill">{rule.category}</span>
+                    {rule.label && <span className="rule-label-text">· {rule.label}</span>}
                   </div>
                 </div>
 

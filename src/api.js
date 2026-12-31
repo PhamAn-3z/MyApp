@@ -73,6 +73,24 @@ export function updateCloudTransaction(pin, item) {
   });
 }
 
+export async function batchUpdateCloudTransactions(pin, items) {
+  const CHUNK_SIZE = 40;
+  let lastRes = null;
+  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+    const chunk = items.slice(i, i + CHUNK_SIZE).map(({ id, category, note }) => ({
+      id,
+      category,
+      note,
+    }));
+    lastRes = await apiRequest('/api/transactions/batch-update', {
+      method: 'POST',
+      pin,
+      body: { items: chunk },
+    });
+  }
+  return lastRes;
+}
+
 export function deleteCloudTransaction(pin, id) {
   return apiRequest(`/api/transactions/${encodeURIComponent(id)}`, {
     method: 'DELETE',

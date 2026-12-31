@@ -190,6 +190,45 @@ function findKeywordRule(keywordRules, type, searchableNorm) {
 }
 
 /**
+ * Tìm các giao dịch cũ đang ở danh mục 'Khác' khớp với quy tắc (Từ khóa / Tên đối ứng) của người dùng.
+ * An toàn tuyệt đối: không bao giờ ghi đè các giao dịch bạn đã phân loại vào danh mục cụ thể.
+ */
+export function findMatchingTransactionsForRules(transactions = [], rules = []) {
+  const matchers = [];
+  for (const rule of rules) {
+    if (!rule?.ruleKey) continue;
+    let rawNeedle = '';
+    if (rule.ruleKey.startsWith('kw:')) rawNeedle = rule.ruleKey.slice(3);
+    else if (rule.ruleKey.startsWith('name:')) rawNeedle = rule.ruleKey.slice(5);
+    else continue;
+
+    const needle = normalizeMatchText(rawNeedle);
+    if (needle) matchers.push({ needle, rule });
+  }
+  if (matchers.length === 0) return [];
+  matchers.sort((a, b) => b.needle.length - a.needle.length);
+
+  const updates = [];
+  for (const tx of transactions) {
+    if (tx.category !== 'Khác' || !tx.note) continue;
+    const noteNorm = normalizeMatchText(tx.note);
+    const matched = findKeywordRule(matchers, tx.type, noteNorm);
+    if (!matched) continue;
+
+    const nextCategory = matched.category || 'Khác';
+    const nextNote = matched.label ? matched.label : tx.note;
+    if (nextCategory === tx.category && nextNote === tx.note) continue;
+
+    updates.push({
+      ...tx,
+      category: nextCategory,
+      note: nextNote,
+    });
+  }
+  return updates;
+}
+
+/**
  * Phân tích file sao kê .xlsx (VietinBank) 100% minh bạch theo bảng Quy tắc do người dùng tự đặt:
  * 1) Khớp chính xác theo Số TK đối ứng (acct:...)
  * 2) Khớp theo Tên đối ứng (name:...)

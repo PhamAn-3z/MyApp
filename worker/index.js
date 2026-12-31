@@ -483,6 +483,31 @@ async function handleApiRequest(request, env, url) {
     return jsonResponse({ ok: true, items: validItems }, 201);
   }
 
+  // 2b. POST /api/transactions/batch-update -> Cập nhật hàng loạt danh mục/ghi chú khi áp dụng quy tắc cho GD cũ
+  if (path === '/api/transactions/batch-update' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const rawItems = Array.isArray(body?.items) ? body.items : [];
+    const validUpdates = rawItems
+      .map((entry) => {
+        const id = String(entry?.id || '').trim();
+        if (!id) return null;
+        return {
+          id,
+          category: sanitizeCategoryName(entry?.category),
+          note: String(entry?.note || '').trim().slice(0, 200),
+        };
+      })
+      .filter(Boolean);
+
+    if (validUpdates.length === 0) {
+      return jsonResponse({ ok: false, error: 'Không có giao dịch hợp lệ để cập nhật.' }, 400);
+    }
+
+    const stmt = env.DB.prepare('UPDATE transactions SET category = ?1, note = ?2 WHERE id = ?3');
+    await env.DB.batch(validUpdates.map((u) => stmt.bind(u.category, u.note, u.id)));
+    return jsonResponse({ ok: true, count: validUpdates.length });
+  }
+
   // 3. PUT / DELETE /api/transactions/:id
   const txIdMatch = path.match(/^\/api\/transactions\/([^/]+)$/);
   if (txIdMatch) {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { parseQuickInput } from '../../shared/quickParser.js';
 import {
+  batchUpdateCloudTransactions,
   compressImageToBase64,
   createCloudTransactions,
   deleteCloudCategory,
@@ -572,6 +573,20 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     setAccountRules((prev) => prev.filter((r) => r.ruleKey !== ruleKey));
     if (syncPin && syncStatus === 'connected') {
       deleteCloudRule(syncPin, ruleKey).catch((err) => {
+        setSyncStatus('error');
+        setSyncError(err.message);
+      });
+    }
+  }
+
+  function handleApplyRulesToExisting(updatedItems) {
+    if (!Array.isArray(updatedItems) || updatedItems.length === 0) return;
+    const byId = new Map(updatedItems.map((it) => [it.id, it]));
+    setTransactions((prev) => prev.map((tx) => byId.get(tx.id) || tx));
+    announce(`Đã áp dụng quy tắc cho ${updatedItems.length} giao dịch`);
+
+    if (syncPin && syncStatus === 'connected') {
+      batchUpdateCloudTransactions(syncPin, updatedItems).catch((err) => {
         setSyncStatus('error');
         setSyncError(err.message);
       });
@@ -1523,10 +1538,12 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       <RulesDialog
         open={rulesDialogOpen}
         rules={accountRules}
+        transactions={transactions}
         expenseCategories={expenseCategoryNames}
         incomeCategories={incomeCategoryNames}
         onSaveRule={handleSaveRule}
         onDeleteRule={handleDeleteRule}
+        onApplyRulesToExisting={handleApplyRulesToExisting}
         onClose={() => setRulesDialogOpen(false)}
       />
 
