@@ -220,7 +220,7 @@ function sanitizeMindmap(raw) {
       : [];
     const rawProgress = Number(n.progress);
     const progress = Number.isFinite(rawProgress)
-      ? Math.max(0, Math.min(4, Math.round(rawProgress)))
+      ? Math.max(0, Math.min(3, Math.round(rawProgress)))
       : 0;
 
     nodes.push({

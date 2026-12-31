@@ -16,19 +16,20 @@ export const GRAPH_PALETTE = [
 
 export const DEFAULT_NODE_COLOR = GRAPH_PALETTE[0].hex;
 
-// 5 mức tiến độ kiến thức hiển thị bằng màu nền bên trong vòng tròn nút (tất cả đạt WCAG AA > 5:1)
+// 4 mức tiến độ dựa trên bằng chứng hành động (tất cả đạt tương phản WCAG AA > 5:1)
 export const PROGRESS_LEVELS = [
-  { level: 0, label: 'Chưa học', fill: '#ffffff', dot: '#e2e8f0' },
-  { level: 1, label: 'Nhớ', fill: '#fde047', dot: '#eab308' },
-  { level: 2, label: 'Hiểu', fill: '#7dd3fc', dot: '#0284c7' },
-  { level: 3, label: 'Áp dụng', fill: '#0f766e', dot: '#0f766e' },
-  { level: 4, label: 'Thành thạo', fill: '#15803d', dot: '#15803d' },
+  { level: 0, label: 'Chưa học', fill: '#ffffff', dot: '#cbd5e1', hint: 'Mới ghi tên, chưa tìm hiểu' },
+  { level: 1, label: 'Đã hiểu', fill: '#fde047', dot: '#eab308', hint: 'Gấp tài liệu vẫn giải thích được bằng lời mình' },
+  { level: 2, label: 'Làm được', fill: '#7dd3fc', dot: '#0284c7', hint: 'Tự áp dụng được vào việc thật không cần chép mẫu' },
+  { level: 3, label: 'Đã vững', fill: '#15803d', dot: '#15803d', hint: 'Biết giới hạn/nhược điểm và tự xử lý được lỗi lạ' },
 ];
+
+export const MAX_PROGRESS_LEVEL = PROGRESS_LEVELS.length - 1;
 
 export function normalizeProgress(raw) {
   const num = Number(raw);
   if (!Number.isFinite(num)) return 0;
-  return Math.max(0, Math.min(PROGRESS_LEVELS.length - 1, Math.round(num)));
+  return Math.max(0, Math.min(MAX_PROGRESS_LEVEL, Math.round(num)));
 }
 
 export function getProgressMeta(level) {

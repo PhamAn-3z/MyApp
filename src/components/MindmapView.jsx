@@ -16,6 +16,7 @@ import {
   getProgressMeta,
   GRAPH_PALETTE,
   loadStoredMindmaps,
+  MAX_PROGRESS_LEVEL,
   mergeMindmapsByTimestamp,
   NODE_RADIUS,
   normalizeProgress,
@@ -1875,7 +1876,7 @@ export default function MindmapView({ initialMapId = '' }) {
                                 stroke="#ffffff"
                                 strokeWidth="2"
                               />
-                              {progressLevel === 4 && (
+                              {progressLevel === MAX_PROGRESS_LEVEL && (
                                 <path
                                   d="M -2.6 0.2 L -0.7 2.2 L 2.8 -1.9"
                                   fill="none"
@@ -2093,6 +2094,7 @@ export default function MindmapView({ initialMapId = '' }) {
                         }}
                         onClick={() => handleUpdateNode(selectedNode.id, { progress: step.level })}
                         aria-pressed={isPicked}
+                        title={step.hint}
                       >
                         <span
                           className="mm-progress-dot"
@@ -2467,7 +2469,7 @@ export default function MindmapView({ initialMapId = '' }) {
                   <div className="mm-color-head">
                     <span>Tiến độ</span>
                     <span className="mm-progress-summary">
-                      {progressStats[4]?.count || 0}/{activeMap.nodes.length} thành thạo
+                      {progressStats[MAX_PROGRESS_LEVEL]?.count || 0}/{activeMap.nodes.length} đã vững
                     </span>
                   </div>
 
