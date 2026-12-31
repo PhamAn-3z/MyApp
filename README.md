@@ -16,7 +16,7 @@
 - **Nhập sao kê Excel (`.xlsx`)** hoàn toàn trên trình duyệt (không tải file gốc lên server):
   - Tự động nhận diện cả 2 mẫu **VietinBank iPay Web (5 cột `Số tiền GD +/-`)** lẫn **Sao kê chi tiết (10 cột `Ghi Nợ / Ghi Có`)**.
   - Tự bỏ qua các khoản thu (`+`), trích mã giao dịch chung để **chống trùng chéo** giữa 2 mẫu file — chỉ cần chọn file → xem nhanh → bấm **Lưu**.
-- **Biểu đồ cột xếp chồng theo từng giao dịch (CSS thuần)** kèm **số lượt giao dịch** và **6 bậc màu nhiệt** (`≤25k`, `25–50k`, `50–100k`, `100–300k`, `300k–1tr`, `>1tr` — khoản lớn xếp dưới, khoản nhỏ xếp trên):
+- **Biểu đồ cột xếp chồng theo từng giao dịch (CSS thuần, co vừa khít màn hình điện thoại không cần kéo ngang)** kèm **số lượt giao dịch** và **6 bậc màu nhiệt** (`≤25k`, `25–50k`, `50–100k`, `100–300k`, `300k–1tr`, `>1tr` — khoản lớn xếp dưới, khoản nhỏ xếp trên):
   - **Tháng:** từng ngày **1–31** trong tháng đang xem (mỗi cột tách lớp theo từng giao dịch, điều hướng `‹ ›`).
   - **Năm:** 12 tháng **T1–T12** trong năm đang xem (gom xếp chồng theo 6 bậc màu, bấm cột tháng để đổi tháng & khoan sâu `Xem ngày ›`).
   - **Tất cả:** tổng hợp theo từng năm có dữ liệu (bấm cột năm để khoan sâu `Xem tháng ›`).

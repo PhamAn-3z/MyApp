@@ -3395,22 +3395,12 @@ input:user-invalid {
 
 .chart-scroll {
   min-width: 0;
-  overflow-x: auto;
-  padding-bottom: 0.25rem;
-  scrollbar-width: thin;
+  overflow: visible;
 }
 
 .chart-canvas {
   position: relative;
-  min-width: 100%;
-}
-
-.chart-canvas.is-range-year {
-  min-width: max(100%, 440px);
-}
-
-.chart-canvas.is-dense {
-  min-width: max(100%, 640px);
+  width: 100%;
 }
 
 .chart-gridlines {
@@ -3440,6 +3430,7 @@ input:user-invalid {
   display: flex;
   align-items: stretch;
   gap: 0.2rem;
+  padding-inline: 3px;
 }
 
 .chart-canvas.is-dense .chart-cols {
@@ -3558,6 +3549,66 @@ input:user-invalid {
 .chart-col.is-selected .chart-x-label {
   color: var(--text);
   font-weight: 750;
+}
+
+/* Thu gọn biểu đồ vừa khít màn hình điện thoại (không cần kéo ngang) */
+@media (max-width: 600px) {
+  .chart-panel {
+    --chart-plot-h: 132px;
+  }
+
+  .chart-focus-bar {
+    padding: 0.36rem 0.5rem;
+    margin-block-end: 0.6rem;
+    font-size: 0.81rem;
+  }
+
+  .chart-tier-legend {
+    gap: 0.3rem 0.6rem;
+    margin-bottom: 0.55rem;
+    font-size: 0.7rem;
+  }
+
+  .chart-body {
+    gap: 0.35rem;
+  }
+
+  .chart-y-axis {
+    font-size: 0.66rem;
+  }
+
+  .chart-cols {
+    gap: 2px;
+    padding-inline: 3px;
+  }
+
+  .chart-canvas.is-dense .chart-cols {
+    gap: 1px;
+  }
+
+  .chart-col {
+    padding: 0 0 0.15rem;
+    border-radius: 5px;
+  }
+
+  .chart-canvas.is-dense .chart-stack {
+    width: 82%;
+    max-width: 10px;
+    border-radius: 3px 3px 0 0;
+  }
+
+  .chart-x-wrap {
+    min-height: 18px;
+    margin-top: 0.18rem;
+  }
+
+  .chart-x-label {
+    font-size: 0.66rem;
+  }
+
+  .chart-canvas.is-range-year .chart-x-label {
+    font-size: 0.63rem;
+  }
 }
 
 /* Hộp thoại quản lý CRUD Danh mục Thu / Chi */
