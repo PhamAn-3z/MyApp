@@ -447,6 +447,7 @@
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(15_000) : undefined,
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || data?.ok === false) {
@@ -518,10 +519,14 @@
     ipayPreviewEl.classList.toggle('hidden', !hasPreview);
 
     if (hasPreview) {
+      const selectedCount = pendingItems.filter((it) => it.selected).length;
       ipayHintEl.classList.add('hidden');
       ipayPinBtn.classList.add('hidden');
       ipayArmBtn.classList.add('hidden');
       ipayCancelBtn.classList.add('hidden');
+      ipayDiscardBtn.disabled = isBusy;
+      ipaySaveBtn.disabled = isBusy || selectedCount === 0;
+      ipaySaveBtn.textContent = isBusy ? 'Đang lưu...' : `Lưu ${selectedCount} khoản vào AM`;
       return;
     }
 
@@ -775,6 +780,7 @@
         }
 
         pendingItems = freshItems;
+        isBusy = false;
         setIpayStatus('');
         renderPreviewList(dupeCount, skippedIncomeCount);
       } catch (err) {
