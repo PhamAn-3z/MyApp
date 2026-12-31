@@ -1237,3 +1237,163 @@ a:focus-visible {
   font-size: 0.78rem;
   color: #be123c;
 }
+
+/* Thẻ đồng bộ VietinBank iPay -> Aoi Minato (chỉ hiện khi đang ở tab iPay) */
+.ipay-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-top: 3px solid #0ea5e9;
+}
+
+.ipay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ipay-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ipay-hint {
+  margin: 0;
+  font-size: 0.79rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.ipay-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.ipay-btn {
+  min-height: 38px;
+  font-size: 0.86rem;
+}
+
+.ipay-cancel-btn {
+  border-color: #38bdf8;
+  background: #f0f9ff;
+  color: #0369a1;
+  font-weight: 650;
+}
+
+.ipay-status {
+  margin: 0;
+  font-size: 0.79rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.ipay-status.is-wait {
+  color: #0369a1;
+  font-weight: 600;
+}
+
+.ipay-status.is-ok {
+  color: #047857;
+  font-weight: 600;
+}
+
+.ipay-status.is-err {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.ipay-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.ipay-preview-meta {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.ipay-preview-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.ipay-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.55rem;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.7);
+  font-size: 0.78rem;
+}
+
+.ipay-row:last-child {
+  border-bottom: 0;
+}
+
+.ipay-row.is-off {
+  opacity: 0.45;
+}
+
+.ipay-check {
+  flex-shrink: 0;
+  accent-color: #0ea5e9;
+  cursor: pointer;
+}
+
+.ipay-row-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+}
+
+.ipay-row-note {
+  color: var(--text);
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ipay-row-date {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ipay-row-amt {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #e11d48;
+  font-variant-numeric: tabular-nums;
+}
+
+.ipay-preview-actions {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.45rem;
+}
+
+.ipay-sm-btn {
+  min-height: 36px;
+  padding: 0 0.75rem;
+  font-size: 0.82rem;
+}
+
+.status.is-ok {
+  color: #047857;
+}

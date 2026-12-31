@@ -37,7 +37,9 @@
   - **Tự động dịch từ `Win + Shift + S` (song song):** theo dõi Win32 Clipboard siêu nhẹ (có nút bật/tắt ngay trên giao diện), kèm dán thủ công `📋` / `Ctrl + V` / kéo thả file ảnh.
   - Nút **Ghim** giữ cửa sổ luôn nổi trên cùng (Always on Top), lưu API Key & cài đặt tại `%APPDATA%\AoiMinatoTranslator\storage.json`.
   - Hỗ trợ hiển thị **Hiragana (Furigana)**, **phân tích Ngữ pháp & Kanji** theo yêu cầu, chuỗi 5 model dự phòng tự động.
-- **Chrome Extension (`extension/`):** bản Side Panel thuần Chrome độc lập (Load unpacked chạy thẳng).
+- **Chrome Extension (`extension/`):** bản Side Panel thuần Chrome độc lập (Load unpacked chạy thẳng):
+  - Dịch & OCR tiếng Nhật/Trung trực tiếp trong trình duyệt.
+  - **Đồng bộ sao kê VietinBank iPay trực tiếp trong RAM (0 file rác):** thẻ `iPay → Aoi Minato` tự hiện khi bạn mở trang `ipay.vietinbank.vn` (chỉ cho phép kích hoạt tại mục `Lịch sử giao dịch`, tuyệt đối không chạy ở trang đăng nhập/chuyển tiền); bấm **Nhận Excel sang AM** rồi bấm **Xuất Excel** trên iPay → Extension bắt gói `.xlsx` trong RAM trước khi Chrome lưu xuống ổ cứng, lọc khoản chi & chống trùng rồi đẩy thẳng lên Cloudflare D1.
 
 ## Công nghệ sử dụng
 
@@ -69,7 +71,10 @@ MyApp/
 │   ├── launch.vbs              # Mở app ẩn cửa sổ dòng lệnh đen
 │   ├── create-shortcut.ps1     # Tạo shortcut "Aoi Minato Dịch" ra màn hình Desktop Windows
 │   └── requirements.txt        # Thư viện Python (pywebview, Pillow)
-├── extension/                  # Chrome Extension (Manifest V3) độc lập OCR & học tiếng Nhật
+├── extension/                  # Chrome Extension (Manifest V3) độc lập: OCR tiếng Nhật + nhận Excel iPay trong RAM
+│   ├── ipay-hook.js            # Bắt tạm file .xlsx trong RAM (MAIN world, tự gỡ ngay sau 1 lần bắt)
+│   ├── ipay-bridge.js          # Cầu nối xác thực nonce (ISOLATED world) gửi dữ liệu về Side Panel
+│   └── ipay-sync.js            # Đọc .xlsx, lọc khoản chi & chống trùng rồi đẩy lên Aoi Minato Cloud
 ├── sample/                     # (Chỉ lưu cục bộ, bị chặn bởi .gitignore) File mẫu test sao kê / hóa đơn
 └── src/
     ├── main.jsx                # Điểm khởi chạy React

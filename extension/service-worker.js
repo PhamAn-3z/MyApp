@@ -62,5 +62,65 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'START_IPAY_CAPTURE') {
+    (async () => {
+      try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab || !tab.id) {
+          sendResponse({ ok: false, error: 'Không tìm thấy tab đang mở.' });
+          return;
+        }
+
+        const url = tab.url || '';
+        // Nguyên tắc quyền tối thiểu: CHỈ chạy trên trang lịch sử giao dịch, tuyệt đối không chạy ở trang đăng nhập/chuyển tiền
+        if (!/^https:\/\/ipay\.vietinbank\.vn\/payment-history/i.test(url)) {
+          const hint = /^https:\/\/ipay\.vietinbank\.vn/i.test(url)
+            ? 'Hãy đăng nhập và mở mục Lịch sử giao dịch trên iPay trước.'
+            : 'Hãy mở tab VietinBank iPay (mục Lịch sử giao dịch).';
+          sendResponse({ ok: false, error: hint });
+          return;
+        }
+
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          world: 'MAIN',
+          files: ['ipay-hook.js'],
+        });
+
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          world: 'ISOLATED',
+          files: ['ipay-bridge.js'],
+        });
+
+        await chrome.storage.local.set({ activeIpayTabId: tab.id });
+        sendResponse({ ok: true, tabId: tab.id });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err?.message || 'Không thể bật chế độ nhận Excel trên tab iPay.',
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CANCEL_IPAY_CAPTURE') {
+    (async () => {
+      try {
+        const { activeIpayTabId } = await chrome.storage.local.get('activeIpayTabId');
+        const targetTabId =
+          activeIpayTabId || (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id;
+        if (targetTabId) {
+          await chrome.tabs.sendMessage(targetTabId, { type: 'DISARM_IPAY_CAPTURE' }).catch(() => {});
+        }
+        await chrome.storage.local.remove('activeIpayTabId');
+      } finally {
+        sendResponse({ ok: true });
+      }
+    })();
+    return true;
+  }
+
   return false;
 });

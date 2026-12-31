@@ -12,6 +12,53 @@
     <div class="app">
       <!-- Màn hình 1: Dịch chính (không lặp lại logo/tên vì thanh trên của Chrome đã có sẵn) -->
       <div id="translate-view" class="view">
+        <!-- Thẻ đồng bộ VietinBank iPay -> Aoi Minato (chỉ tự hiện khi đang mở tab iPay) -->
+        <section id="ipay-card" class="card ipay-card hidden" aria-label="Đồng bộ sao kê iPay sang Aoi Minato">
+          <div class="ipay-head">
+            <span class="ipay-title">iPay → Aoi Minato</span>
+            <a
+              id="ipay-open-am"
+              class="mini-link"
+              href="https://aoi-minato.flugel.workers.dev/?tab=expense"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Mở AM ↗
+            </a>
+          </div>
+
+          <p id="ipay-hint" class="ipay-hint hidden"></p>
+
+          <div class="ipay-actions">
+            <button id="ipay-arm-btn" type="button" class="btn-primary ipay-btn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="12" y1="18" x2="12" y2="12" />
+                <polyline points="9 15 12 12 15 15" />
+              </svg>
+              <span>Nhận Excel sang AM</span>
+            </button>
+            <button id="ipay-cancel-btn" type="button" class="btn-secondary ipay-cancel-btn hidden">
+              Đang chờ Excel... (Hủy)
+            </button>
+            <button id="ipay-pin-btn" type="button" class="btn-secondary hidden">
+              Nhập Mã PIN AM →
+            </button>
+          </div>
+
+          <p id="ipay-status" class="ipay-status hidden" role="status" aria-live="polite"></p>
+
+          <div id="ipay-preview" class="ipay-preview hidden">
+            <div id="ipay-preview-meta" class="ipay-preview-meta"></div>
+            <ul id="ipay-preview-list" class="ipay-preview-list"></ul>
+            <div class="ipay-preview-actions">
+              <button id="ipay-discard-btn" type="button" class="btn-secondary ipay-sm-btn">Hủy</button>
+              <button id="ipay-save-btn" type="button" class="btn-primary ipay-sm-btn">Lưu vào AM</button>
+            </div>
+          </div>
+        </section>
+
         <!-- Thanh ngôn ngữ + cài đặt + nút Chụp nổi bật -->
         <section class="card controls-card">
           <div class="lang-bar">
@@ -267,6 +314,23 @@
           <p id="settings-status" class="status hidden" role="status" aria-live="polite"></p>
         </main>
 
+        <!-- Kết nối Aoi Minato Cloud để nhận sao kê iPay trực tiếp không sinh file rác -->
+        <section class="card settings-card" aria-label="Kết nối Aoi Minato Cloud">
+          <div class="settings-head">
+            <span class="chain-title">Aoi Minato · Chi tiêu</span>
+          </div>
+          <div class="settings-field">
+            <label for="am-pin">Mã PIN Cloud</label>
+            <input id="am-pin" type="password" placeholder="Nhập Mã PIN (APP_SECRET)..." autocomplete="off" />
+          </div>
+          <div class="settings-field">
+            <label for="am-url">Địa chỉ web AM</label>
+            <input id="am-url" type="url" placeholder="https://aoi-minato.flugel.workers.dev" autocomplete="off" />
+          </div>
+          <button id="am-save-btn" type="button" class="btn-secondary">Kiểm tra &amp; Lưu PIN AM</button>
+          <p id="am-settings-status" class="status hidden" role="status" aria-live="polite"></p>
+        </section>
+
         <!-- Bảng theo dõi nhanh chuỗi model dự phòng bằng lưới thẳng cột -->
         <section class="card chain-card" aria-label="Chuỗi model dự phòng">
           <div class="chain-head">
@@ -332,5 +396,6 @@
     </div>
 
     <script src="sidepanel.js"></script>
+    <script src="ipay-sync.js"></script>
   </body>
 </html>
