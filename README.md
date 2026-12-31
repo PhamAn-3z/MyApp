@@ -14,7 +14,7 @@
 - **Nhập nhanh 1 dòng** (`phở 45k`, `+10tr lương`, `hôm qua...`): tách chính xác số tiền, loại Thu/Chi theo dấu `+`, ngày & ghi chú (không đoán mò danh mục — mặc định `Khác` và cho chọn nhanh danh mục ngay dòng xem trước); tự chuyển sang Gemini Flash Lite nếu nhập nhiều món hoặc tải ảnh hóa đơn.
 - **Nhập sao kê Excel (`.xlsx` VietinBank)** hoàn toàn trên trình duyệt (không tải file gốc lên server):
   - Đọc `.xlsx` thuần JS (`DecompressionStream`), tự chống trùng 2 lớp.
-  - Phân loại minh bạch 100% theo **Sổ quy tắc CRUD do bạn tự đặt** dạng **`NẾU gặp ... → THÌ xếp vào ...`** (`Số TK` → `Tên đối ứng` → `Từ khóa`, hỗ trợ áp dụng nhanh cho các giao dịch `"Khác"` cũ, không tự đoán nội bộ hay nạp quy tắc đoán sẵn); dòng chưa có quy tắc vào tab `Cần phân loại` để bạn tự chọn và dạy 1 lần.
+  - Phân loại minh bạch 100% theo **Sổ quy tắc CRUD do bạn tự đặt** dạng **`NẾU gặp ... → THÌ xếp vào ...`** (`Số TK` → `Tên đối ứng` → `Từ khóa`): tự liệt kê các nhóm ghi chú thực tế đang nằm ở `"Khác"` (kèm số giao dịch & tổng tiền) để bấm chọn xếp danh mục trực tiếp không cần nhớ gõ tay, hỗ trợ áp dụng hàng loạt cho giao dịch cũ.
 - **Biểu đồ cột dòng tiền (CSS thuần)** với 3 mức gọn gàng:
   - **Tháng:** từng ngày **1–31** trong tháng đang xem (điều hướng `‹ ›`).
   - **Năm:** 12 tháng **T1–T12** trong năm đang xem (bấm cột tháng để đổi tháng & khoan sâu `Xem ngày ›`).

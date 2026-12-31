@@ -2,9 +2,10 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../constants.js';
 import {
   findMatchingTransactionsForRules,
+  groupUncategorizedNotes,
   normalizeMatchText,
 } from '../statementParser.js';
-import { normalizeText } from '../utils.js';
+import { formatVND, normalizeText } from '../utils.js';
 
 function parseRuleKey(ruleKey) {
   if (ruleKey.startsWith('acct:')) return { kind: 'acct', value: ruleKey.slice(5) };
@@ -30,6 +31,7 @@ export default function RulesDialog({
   onSaveRule,
   onDeleteRule,
   onApplyRulesToExisting,
+  onOpenCategories,
   onClose,
 }) {
   const dialogRef = useRef(null);
@@ -42,6 +44,9 @@ export default function RulesDialog({
   const catId = useId();
   const searchId = useId();
 
+  // Tab chính bên trong hộp thoại: 'suggestions' (từ dữ liệu "Khác" của bạn) | 'rules' (đã lưu)
+  const [activeTab, setActiveTab] = useState('suggestions');
+
   // State biểu mẫu Thêm / Sửa (NẾU ... -> THÌ ...)
   const [editingKey, setEditingKey] = useState('');
   const [kind, setKind] = useState('kw'); // 'kw' | 'acct' | 'name'
@@ -52,9 +57,15 @@ export default function RulesDialog({
   const [formError, setFormError] = useState('');
   const [applyFeedback, setApplyFeedback] = useState('');
 
-  // State lọc danh sách (chỉ hiện khi đã có quy tắc)
+  // State lọc danh sách
   const [filterKind, setFilterKind] = useState('all'); // 'all' | 'acct' | 'kw'
   const [search, setSearch] = useState('');
+
+  // Nhóm các ghi chú thực tế đang ở "Khác" để người dùng chọn ngay mà không cần nhớ gõ tay
+  const uncategorizedGroups = useMemo(
+    () => groupUncategorizedNotes(transactions, rules),
+    [transactions, rules],
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -65,6 +76,9 @@ export default function RulesDialog({
       setSearch('');
       setFilterKind('all');
       setApplyFeedback('');
+      // Tự chọn tab hữu ích nhất: nếu chưa có quy tắc nhưng có GD "Khác" -> mở thẳng danh sách gợi ý từ dữ liệu thật
+      const uncatCount = groupUncategorizedNotes(transactions, rules).length;
+      setActiveTab(rules.length === 0 && uncatCount > 0 ? 'suggestions' : rules.length > 0 ? 'rules' : 'suggestions');
       if (!dialog.open) dialog.showModal();
     } else if (dialog.open) {
       dialog.close();
@@ -114,6 +128,9 @@ export default function RulesDialog({
     return category && !base.includes(category) ? [category, ...base] : base;
   }, [txType, expenseCategories, incomeCategories, category]);
 
+  const hasCustomCategories =
+    expenseCategories.some((c) => c !== 'Khác') || incomeCategories.some((c) => c !== 'Khác');
+
   function resetForm() {
     setEditingKey('');
     setKind('kw');
@@ -147,6 +164,45 @@ export default function RulesDialog({
     setCategory(rule.category || 'Khác');
     setFormError('');
     valueInputRef.current?.focus();
+  }
+
+  // Đưa 1 mục từ dữ liệu "Khác" lên khung NẾU để người dùng rút gọn từ khóa hoặc đổi tên ngắn trước khi lưu
+  function handleFillFromGroup(group) {
+    setEditingKey('');
+    setKind('kw');
+    setMatchValue(group.note);
+    setLabel(group.note);
+    setTxType(group.type);
+    const allowed = group.type === 'income' ? incomeCategories : expenseCategories;
+    const firstNonOther = allowed.find((c) => c !== 'Khác') || 'Khác';
+    setCategory(firstNonOther);
+    setFormError('');
+    valueInputRef.current?.focus();
+    valueInputRef.current?.select();
+  }
+
+  // Chọn thẳng danh mục trên 1 dòng chưa phân loại -> vừa lưu quy tắc vừa áp dụng ngay cho toàn bộ GD cùng ghi chú
+  function handleQuickAssignGroup(group, chosenCategory) {
+    if (!chosenCategory || chosenCategory === 'Khác') return;
+
+    const nextRule = {
+      ruleKey: `kw:${group.keyword}`,
+      label: group.note,
+      category: chosenCategory,
+      type: group.type,
+      updatedAt: Date.now(),
+    };
+    onSaveRule(nextRule, '');
+
+    if (onApplyRulesToExisting) {
+      const updates = findMatchingTransactionsForRules(transactions, [nextRule]);
+      if (updates.length > 0) {
+        onApplyRulesToExisting(updates);
+        setApplyFeedback(`Đã lưu quy tắc "${group.note}" → ${chosenCategory} (${updates.length} GD).`);
+        return;
+      }
+    }
+    setApplyFeedback(`Đã lưu quy tắc "${group.note}" → ${chosenCategory}.`);
   }
 
   function handleSubmit(e) {
@@ -213,6 +269,12 @@ export default function RulesDialog({
     });
   }, [rules, filterKind, search]);
 
+  const filteredGroups = useMemo(() => {
+    const q = normalizeText(search);
+    if (!q) return uncategorizedGroups;
+    return uncategorizedGroups.filter((g) => normalizeText(g.note).includes(q));
+  }, [uncategorizedGroups, search]);
+
   function handleApplyExisting() {
     if (matchingExistingUpdates.length === 0 || !onApplyRulesToExisting) return;
     const count = matchingExistingUpdates.length;
@@ -246,6 +308,16 @@ export default function RulesDialog({
           </button>
         </div>
 
+        {/* Nếu người dùng chưa tạo danh mục riêng nào ngoài "Khác" -> lối tắt 1 bấm sang Danh mục */}
+        {!hasCustomCategories && onOpenCategories && (
+          <div className="rule-no-cat-banner">
+            <span>Hiện chỉ có danh mục &ldquo;Khác&rdquo;.</span>
+            <button type="button" className="btn-link-reset" onClick={onOpenCategories}>
+              + Tạo danh mục trước →
+            </button>
+          </div>
+        )}
+
         {/* Biểu mẫu trực quan 2 dòng: NẾU gặp ... -> THÌ xếp vào ... */}
         <form className="rule-editor" onSubmit={handleSubmit} noValidate>
           <div className="rule-editor-row">
@@ -275,10 +347,10 @@ export default function RulesDialog({
               className="rule-field-sm rule-field-grow"
               placeholder={
                 kind === 'acct'
-                  ? 'Số TK (VD: 3807205086083)'
+                  ? 'Số TK đối ứng...'
                   : kind === 'name'
-                    ? 'Tên đối ứng (VD: nguyen van a)'
-                    : 'Chứa chữ (VD: familymart, grab...)'
+                    ? 'Tên đối ứng...'
+                    : 'Chọn ở danh sách dưới hoặc tự gõ...'
               }
               value={matchValue}
               onChange={(e) => {
@@ -373,56 +445,155 @@ export default function RulesDialog({
           </div>
         )}
 
-        {/* Chỉ hiện thanh lọc & tìm kiếm khi đã có ít nhất 1 quy tắc */}
-        {rules.length > 0 && (
-          <div className="rules-filter-bar">
-            <div className="import-tabs" role="group" aria-label="Lọc loại quy tắc">
-              <button
-                type="button"
-                className={`import-tab ${filterKind === 'all' ? 'is-active' : ''}`}
-                onClick={() => setFilterKind('all')}
-              >
-                Tất cả ({counts.total})
-              </button>
-              <button
-                type="button"
-                className={`import-tab ${filterKind === 'acct' ? 'is-active' : ''}`}
-                onClick={() => setFilterKind('acct')}
-              >
-                Số TK / Tên ({counts.acct})
-              </button>
-              <button
-                type="button"
-                className={`import-tab ${filterKind === 'kw' ? 'is-active' : ''}`}
-                onClick={() => setFilterKind('kw')}
-              >
-                Từ khóa ({counts.kw})
-              </button>
-            </div>
+        {/* 2 tab chính: Chưa phân loại (từ dữ liệu thật của bạn) & Quy tắc đã lưu */}
+        <div className="rules-filter-bar">
+          <div className="import-tabs" role="tablist" aria-label="Chế độ xem quy tắc">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'suggestions'}
+              className={`import-tab ${activeTab === 'suggestions' ? 'is-active' : ''}`}
+              onClick={() => {
+                setActiveTab('suggestions');
+                setSearch('');
+              }}
+            >
+              Chưa phân loại ({uncategorizedGroups.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'rules'}
+              className={`import-tab ${activeTab === 'rules' ? 'is-active' : ''}`}
+              onClick={() => {
+                setActiveTab('rules');
+                setSearch('');
+              }}
+            >
+              Đã lưu ({counts.total})
+            </button>
+          </div>
 
+          {((activeTab === 'suggestions' && uncategorizedGroups.length > 0) ||
+            (activeTab === 'rules' && rules.length > 0)) && (
             <div className="rules-filter-right">
               <label htmlFor={searchId} className="visually-hidden">
-                Tìm quy tắc
+                Tìm kiếm
               </label>
               <input
                 id={searchId}
                 type="search"
                 className="rule-search-input"
-                placeholder="Tìm quy tắc..."
+                placeholder={activeTab === 'suggestions' ? 'Tìm trong dữ liệu...' : 'Tìm quy tắc...'}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
+          )}
+        </div>
+
+        {/* Bộ lọc phụ cho tab Đã lưu khi có cả Số TK và Từ khóa */}
+        {activeTab === 'rules' && counts.acct > 0 && counts.kw > 0 && (
+          <div className="rules-subfilters" role="group" aria-label="Lọc loại quy tắc">
+            <button
+              type="button"
+              className={`import-tab ${filterKind === 'all' ? 'is-active' : ''}`}
+              onClick={() => setFilterKind('all')}
+            >
+              Tất cả ({counts.total})
+            </button>
+            <button
+              type="button"
+              className={`import-tab ${filterKind === 'acct' ? 'is-active' : ''}`}
+              onClick={() => setFilterKind('acct')}
+            >
+              Số TK / Tên ({counts.acct})
+            </button>
+            <button
+              type="button"
+              className={`import-tab ${filterKind === 'kw' ? 'is-active' : ''}`}
+              onClick={() => setFilterKind('kw')}
+            >
+              Từ khóa ({counts.kw})
+            </button>
           </div>
         )}
       </div>
 
-      {/* Danh sách Quy tắc hiển thị trực quan: Điều kiện -> Danh mục */}
-      {filteredRules.length === 0 ? (
+      {/* Nội dung Tab 1: Danh sách các ghi chú thực tế đang ở "Khác" để bấm chọn trực tiếp */}
+      {activeTab === 'suggestions' ? (
+        filteredGroups.length === 0 ? (
+          <div className="rules-empty">
+            <p className="empty-state">
+              {uncategorizedGroups.length === 0
+                ? 'Không còn giao dịch "Khác" nào có ghi chú cần phân loại.'
+                : 'Không tìm thấy mục nào phù hợp.'}
+            </p>
+          </div>
+        ) : (
+          <ul className="import-list rules-crud-list">
+            {filteredGroups.map((group) => {
+              const selectableCats = (
+                group.type === 'income' ? incomeCategories : expenseCategories
+              ).filter((c) => c !== 'Khác');
+
+              return (
+                <li key={group.groupKey} className="rule-crud-row rule-suggest-row">
+                  <button
+                    type="button"
+                    className="rule-suggest-main"
+                    onClick={() => handleFillFromGroup(group)}
+                    title="Bấm để đưa lên khung NẾU phía trên (rút gọn từ khóa hoặc đổi tên ngắn)"
+                  >
+                    <span className="rule-suggest-note">{group.note}</span>
+                    <span className="rule-suggest-meta">
+                      <span
+                        className={`rule-type-badge ${group.type === 'income' ? 'is-income' : 'is-expense'}`}
+                      >
+                        {group.type === 'income' ? 'Thu' : 'Chi'}
+                      </span>
+                      <span>{group.count} GD</span>
+                      <span>· {formatVND(group.totalAmount)}</span>
+                    </span>
+                  </button>
+
+                  <div className="rule-suggest-actions">
+                    {selectableCats.length > 0 ? (
+                      <select
+                        className="rule-quick-cat"
+                        aria-label={`Xếp "${group.note}" vào danh mục`}
+                        value=""
+                        onChange={(e) => handleQuickAssignGroup(group, e.target.value)}
+                      >
+                        <option value="" disabled>
+                          → Xếp vào...
+                        </option>
+                        {selectableCats.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn-secondary-sm"
+                        onClick={() => handleFillFromGroup(group)}
+                      >
+                        ↑ Chọn
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )
+      ) : filteredRules.length === 0 ? (
         <div className="rules-empty">
           <p className="empty-state">
             {rules.length === 0
-              ? 'Chưa có quy tắc nào. Thêm ở khung trên hoặc dạy trực tiếp khi nhập sao kê.'
+              ? 'Chưa có quy tắc nào. Chọn nhanh từ tab "Chưa phân loại" hoặc thêm ở khung trên.'
               : 'Không có quy tắc khớp từ khóa tìm kiếm.'}
           </p>
         </div>

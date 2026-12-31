@@ -1544,6 +1544,10 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         onSaveRule={handleSaveRule}
         onDeleteRule={handleDeleteRule}
         onApplyRulesToExisting={handleApplyRulesToExisting}
+        onOpenCategories={() => {
+          setRulesDialogOpen(false);
+          setCategoriesDialogOpen(true);
+        }}
         onClose={() => setRulesDialogOpen(false)}
       />
 

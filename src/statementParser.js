@@ -229,6 +229,45 @@ export function findMatchingTransactionsForRules(transactions = [], rules = []) 
 }
 
 /**
+ * Gom nhóm các ghi chú thực tế đang ở danh mục 'Khác' trong dữ liệu của người dùng
+ * để liệt kê cho người dùng bấm chọn tạo quy tắc (không phải tự nhớ chữ/số để gõ tay).
+ */
+export function groupUncategorizedNotes(transactions = [], rules = []) {
+  const existingRuleKeys = new Set(rules.map((r) => r.ruleKey));
+  const byGroup = new Map();
+
+  for (const tx of transactions) {
+    if (tx.category !== 'Khác') continue;
+    const rawNote = String(tx.note || '').trim();
+    if (!rawNote) continue;
+
+    const norm = normalizeMatchText(rawNote);
+    if (!norm) continue;
+
+    const groupKey = `${tx.type}::${norm}`;
+    let entry = byGroup.get(groupKey);
+    if (!entry) {
+      entry = {
+        groupKey,
+        type: tx.type,
+        note: rawNote,
+        keyword: norm,
+        count: 0,
+        totalAmount: 0,
+        hasRule: existingRuleKeys.has(`kw:${norm}`) || existingRuleKeys.has(`name:${norm}`),
+      };
+      byGroup.set(groupKey, entry);
+    }
+    entry.count += 1;
+    entry.totalAmount += Number(tx.amount) || 0;
+  }
+
+  return Array.from(byGroup.values()).sort(
+    (a, b) => b.count - a.count || b.totalAmount - a.totalAmount,
+  );
+}
+
+/**
  * Phân tích file sao kê .xlsx (VietinBank) 100% minh bạch theo bảng Quy tắc do người dùng tự đặt:
  * 1) Khớp chính xác theo Số TK đối ứng (acct:...)
  * 2) Khớp theo Tên đối ứng (name:...)
