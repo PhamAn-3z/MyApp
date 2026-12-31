@@ -25,7 +25,7 @@
 ### 3. Tài liệu (Docs — kiểu Notion / Google Docs)
 - Danh sách gọn kiểu Notion (chỉ hiện **Tiêu đề + giờ cập nhật**), tìm kiếm được cả trong nội dung bài.
 - Soạn thảo trực quan WYSIWYG: H1/H2, in đậm/nghiêng/gạch chân/gạch ngang, highlight, danh sách, **checklist tương tác**, trích dẫn, khối code, phím tắt markdown (`# `, `- `, `[] `, `> `).
-- Chống XSS (`setHTML` / `DOMPurify` + lọc tầng server), tự động lưu và đồng bộ lên Cloudflare D1.
+- Chống XSS (`setHTML` / `DOMPurify` + lọc tầng server), tự động lưu & đồng bộ Cloudflare D1, tự hỏi xác nhận trước khi xóa tài liệu có nội dung (trang trống xóa ngay 1 chạm).
 
 ### 4. Mindmap học tập
 - Tạo/xóa nhiều sơ đồ theo chủ đề, thêm/xóa nhánh con, thu gọn/mở rộng, ghi chú cho từng nút.

@@ -2691,9 +2691,29 @@ input:user-invalid {
 
 .docs-paper-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+}
+
+.doc-delete-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-inline-start: auto;
+}
+
+.doc-delete-confirm-text {
+  font-size: 0.84rem;
+  font-weight: 650;
+  color: var(--expense);
+}
+
+.doc-delete-confirm .doc-confirm-btn {
+  min-height: 34px;
+  padding: 0 0.75rem;
+  font-size: 0.83rem;
 }
 
 .docs-save-badge {

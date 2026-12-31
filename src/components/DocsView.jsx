@@ -83,6 +83,7 @@ export default function DocsView({ initialDocId = '' }) {
     return loaded[0]?.id || '';
   });
   const [searchQuery, setSearchQuery] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState('');
   const [saveState, setSaveState] = useState(() => (loadSavedPin() ? 'synced' : 'local')); // 'saving' | 'synced' | 'local' | 'error'
   const [toolbarAnnouncement, setToolbarAnnouncement] = useState('');
   const [formats, setFormats] = useState({
@@ -324,6 +325,7 @@ export default function DocsView({ initialDocId = '' }) {
 
   function commitActiveDocPatch(patch) {
     if (!activeDoc) return;
+    if (confirmDeleteId) setConfirmDeleteId('');
     isEditingLocallyRef.current = true;
     const now = Date.now();
     const updated = {
@@ -365,6 +367,7 @@ export default function DocsView({ initialDocId = '' }) {
       createdAt: now,
       updatedAt: now,
     };
+    setConfirmDeleteId('');
     isEditingLocallyRef.current = false;
     setDocs((prev) => [newDoc, ...prev]);
     setActiveDocId(newDoc.id);
@@ -381,11 +384,24 @@ export default function DocsView({ initialDocId = '' }) {
     requestAnimationFrame(() => titleInputRef.current?.focus());
   }
 
-  function handleDeleteActiveDoc() {
+  function hasActiveDocContent() {
+    if (!activeDoc) return false;
+    if (String(activeDoc.title || '').trim().length > 0) return true;
+    const liveHtml = editorRef.current ? editorRef.current.innerHTML : activeDoc.content;
+    return extractDocExcerpt(liveHtml, 10).length > 0;
+  }
+
+  function performDeleteActiveDoc() {
     if (!activeDoc) return;
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+
     const targetId = activeDoc.id;
     const remaining = docs.filter((d) => d.id !== targetId);
 
+    setConfirmDeleteId('');
     isEditingLocallyRef.current = false;
     if (remaining.length === 0) {
       const fresh = {
@@ -408,6 +424,16 @@ export default function DocsView({ initialDocId = '' }) {
       deleteCloudDoc(pin, targetId).catch(() => setSaveState('error'));
     }
     setToolbarAnnouncement('Đã xóa tài liệu');
+  }
+
+  function handleDeleteActiveDoc() {
+    if (!activeDoc) return;
+    // Trang trống (chưa có tiêu đề và chưa có chữ) -> xóa ngay 1 chạm; có nội dung -> hỏi xác nhận
+    if (!hasActiveDocContent()) {
+      performDeleteActiveDoc();
+      return;
+    }
+    setConfirmDeleteId(activeDoc.id);
   }
 
   function focusEditorAndExec(cmd, value = null) {
@@ -642,6 +668,7 @@ export default function DocsView({ initialDocId = '' }) {
                   aria-current={isSelected ? 'page' : undefined}
                   onClick={() => {
                     isEditingLocallyRef.current = false;
+                    setConfirmDeleteId('');
                     setActiveDocId(doc.id);
                   }}
                 >
@@ -669,23 +696,43 @@ export default function DocsView({ initialDocId = '' }) {
                   : 'Đã lưu trên máy'}
           </span>
 
-          <button
-            type="button"
-            className="tx-icon-btn is-delete"
-            onClick={handleDeleteActiveDoc}
-            aria-label="Xóa tài liệu hiện tại"
-            title="Xóa trang này"
-          >
-            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <path
-                d="M4.5 6h11M8 6V4.5h4V6m-5.5 0l.7 9.5a1 1 0 001 .9h3.6a1 1 0 001-.9L13.5 6"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
+          {confirmDeleteId && confirmDeleteId === activeDoc?.id ? (
+            <div className="doc-delete-confirm" role="alert">
+              <span className="doc-delete-confirm-text">Xóa trang này?</span>
+              <button
+                type="button"
+                className="btn-danger-sm doc-confirm-btn"
+                onClick={performDeleteActiveDoc}
+              >
+                Xóa
+              </button>
+              <button
+                type="button"
+                className="btn-secondary-sm doc-confirm-btn"
+                onClick={() => setConfirmDeleteId('')}
+              >
+                Hủy
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="tx-icon-btn is-delete"
+              onClick={handleDeleteActiveDoc}
+              aria-label="Xóa tài liệu hiện tại"
+              title="Xóa trang này"
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path
+                  d="M4.5 6h11M8 6V4.5h4V6m-5.5 0l.7 9.5a1 1 0 001 .9h3.6a1 1 0 001-.9L13.5 6"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
         </div>
 
         {/* Thanh công cụ định dạng chuẩn ARIA toolbar + focusgroup */}
