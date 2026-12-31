@@ -218,12 +218,17 @@ function sanitizeMindmap(raw) {
     const noteImages = Array.isArray(n.noteImages)
       ? Array.from(new Set(n.noteImages.map(sanitizeMediaId).filter(Boolean))).slice(0, 12)
       : [];
+    const rawProgress = Number(n.progress);
+    const progress = Number.isFinite(rawProgress)
+      ? Math.max(0, Math.min(4, Math.round(rawProgress)))
+      : 0;
 
     nodes.push({
       id: nodeId,
       title: String(n.title || '').slice(0, 160),
       label: String(n.label || '').trim().slice(0, 48),
       color,
+      progress,
       note: String(n.note || '').slice(0, 10_000),
       imageId,
       noteImages,

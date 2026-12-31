@@ -2659,7 +2659,7 @@ input:user-invalid {
 
 .mm-node-halo {
   fill: none;
-  stroke: var(--node-bg, #2563eb);
+  stroke: var(--node-border, #2563eb);
   stroke-width: 3;
   opacity: 0.35;
 }
@@ -2671,15 +2671,25 @@ input:user-invalid {
 }
 
 .mm-node-circle {
-  stroke: rgba(255, 255, 255, 0.88);
-  stroke-width: 2.5;
+  stroke: var(--node-border, #2563eb);
+  stroke-width: 4.5;
   filter: drop-shadow(0 3px 6px rgba(15, 23, 42, 0.14));
-  transition: transform 0.12s ease;
+  transition: stroke-width 0.12s ease;
 }
 
-.mm-node-group:hover .mm-node-circle {
-  stroke: #ffffff;
-  stroke-width: 3.2;
+.mm-node-circle.is-avatar-bg {
+  stroke: none;
+}
+
+.mm-node-group:hover .mm-node-circle:not(.is-avatar-bg) {
+  stroke-width: 5.5;
+}
+
+.mm-node-inner-sep {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.82);
+  stroke-width: 1.4;
+  pointer-events: none;
 }
 
 .mm-node-text {
@@ -2695,7 +2705,11 @@ input:user-invalid {
 
 .mm-node-avatar-ring {
   fill: none;
-  stroke-width: 3;
+  stroke-width: 4;
+  pointer-events: none;
+}
+
+.mm-avatar-progress-badge {
   pointer-events: none;
 }
 
@@ -2745,21 +2759,29 @@ input:user-invalid {
   .mm-node-group {
     --wcag-y-threshold: 0.17913;
     --y: max(0, sign(var(--wcag-y-threshold) - y));
-    color: color(from var(--node-bg) xyz calc(var(--y) * 0.9505) var(--y) calc(var(--y) * 1.089));
+    color: color(from var(--node-fill) xyz calc(var(--y) * 0.9505) var(--y) calc(var(--y) * 1.089));
   }
   .mm-chip-colored {
     --wcag-y-threshold: 0.17913;
     --y: max(0, sign(var(--wcag-y-threshold) - y));
     color: color(from var(--chip-bg) xyz calc(var(--y) * 0.9505) var(--y) calc(var(--y) * 1.089));
   }
+  .mm-progress-btn.is-picked {
+    --wcag-y-threshold: 0.17913;
+    --y: max(0, sign(var(--wcag-y-threshold) - y));
+    color: color(from var(--prog-bg) xyz calc(var(--y) * 0.9505) var(--y) calc(var(--y) * 1.089));
+  }
 }
 
 @supports (color: contrast-color(red)) {
   .mm-node-group {
-    color: contrast-color(var(--node-bg));
+    color: contrast-color(var(--node-fill));
   }
   .mm-chip-colored {
     color: contrast-color(var(--chip-bg));
+  }
+  .mm-progress-btn.is-picked {
+    color: contrast-color(var(--prog-bg));
   }
 }
 
@@ -2796,6 +2818,120 @@ input:user-invalid {
   height: 11px;
   border-radius: 999px;
   flex-shrink: 0;
+}
+
+.mm-node-mini-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2.5px solid #2563eb;
+  background: #ffffff;
+  flex-shrink: 0;
+}
+
+.mm-progress-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1.5px solid #94a3b8;
+  flex-shrink: 0;
+}
+
+.mm-progress-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.mm-progress-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  min-block-size: 32px;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.mm-progress-btn:hover {
+  border-color: var(--border-strong);
+}
+
+.mm-progress-btn.is-picked {
+  background-color: var(--prog-bg);
+  border-color: var(--prog-dot);
+  color: var(--prog-fg-fallback, #0f172a);
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.14);
+}
+
+.mm-progress-btn.is-picked .mm-progress-dot {
+  border-color: currentColor;
+}
+
+.mm-progress-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.mm-progress-summary {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #15803d;
+}
+
+.mm-progress-bar {
+  display: flex;
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e2e8f0;
+  gap: 1px;
+}
+
+.mm-progress-seg {
+  min-width: 4px;
+  height: 100%;
+}
+
+.mm-progress-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.mm-progress-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  min-block-size: 28px;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mm-progress-filter-btn strong {
+  color: var(--text);
+}
+
+.mm-progress-filter-btn.is-active {
+  border-color: var(--primary);
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .mm-pin-btn {

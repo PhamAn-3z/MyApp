@@ -13,10 +13,13 @@ import {
   createGraphMap,
   DEFAULT_NODE_COLOR,
   getContrastTextHex,
+  getProgressMeta,
   GRAPH_PALETTE,
   loadStoredMindmaps,
   mergeMindmapsByTimestamp,
   NODE_RADIUS,
+  normalizeProgress,
+  PROGRESS_LEVELS,
   saveStoredMindmaps,
   stepForceSimulation,
   wrapNodeTitle,
@@ -77,8 +80,9 @@ export default function MindmapView({ initialMapId = '' }) {
   const [connectFromId, setConnectFromId] = useState('');
   const [connectCursor, setConnectCursor] = useState(null); // { x, y } tọa độ thế giới để vẽ dây nối tạm
 
-  // Bộ lọc nhãn & tìm kiếm
+  // Bộ lọc nhãn, tiến độ & tìm kiếm
   const [activeLabelFilter, setActiveLabelFilter] = useState('');
+  const [activeProgressFilter, setActiveProgressFilter] = useState(null); // null | 0..4
   const [searchQuery, setSearchQuery] = useState('');
 
   // Thanh trên: tạo sơ đồ mới & xác nhận xóa sơ đồ inline
@@ -524,6 +528,7 @@ export default function MindmapView({ initialMapId = '' }) {
     setConfirmDeleteMapId('');
     setConnectFromId('');
     setActiveLabelFilter('');
+    setActiveProgressFilter(null);
     setSearchQuery('');
     setSelection(null);
   }, [activeMap?.id, fitGraphToView]);
@@ -635,24 +640,40 @@ export default function MindmapView({ initialMapId = '' }) {
     return map;
   }, [activeMap]);
 
-  // Đánh dấu các nút mờ đi chỉ khi đang lọc Nhãn hoặc Tìm kiếm (giữ toàn mạng rõ ràng khi chọn nút bình thường)
+  // Đếm số nút theo từng mức tiến độ 0..4 để hiển thị thanh tiến độ tổng quan
+  const progressStats = useMemo(() => {
+    const counts = PROGRESS_LEVELS.map(() => 0);
+    if (activeMap) {
+      for (const n of activeMap.nodes) {
+        counts[normalizeProgress(n.progress)] += 1;
+      }
+    }
+    return PROGRESS_LEVELS.map((meta, idx) => ({
+      ...meta,
+      count: counts[idx],
+    }));
+  }, [activeMap]);
+
+  // Đánh dấu các nút mờ đi chỉ khi đang lọc Nhãn, Tiến độ hoặc Tìm kiếm
   const highlightedNodeIds = useMemo(() => {
     if (!activeMap) return null;
     const q = normalizeText(searchQuery);
-    if (!activeLabelFilter && !q) return null;
+    if (!activeLabelFilter && activeProgressFilter === null && !q) return null;
 
     const matched = new Set();
     for (const n of activeMap.nodes) {
       const matchLabel = !activeLabelFilter || String(n.label || '').trim() === activeLabelFilter;
+      const matchProgress =
+        activeProgressFilter === null || normalizeProgress(n.progress) === activeProgressFilter;
       const matchSearch =
         !q ||
         normalizeText(n.title).includes(q) ||
         normalizeText(n.label).includes(q) ||
         normalizeText(n.note).includes(q);
-      if (matchLabel && matchSearch) matched.add(n.id);
+      if (matchLabel && matchProgress && matchSearch) matched.add(n.id);
     }
     return matched;
-  }, [activeMap, activeLabelFilter, searchQuery]);
+  }, [activeMap, activeLabelFilter, activeProgressFilter, searchQuery]);
 
   // --- Các hành động CRUD sơ đồ, nút, cạnh ---
 
@@ -756,6 +777,7 @@ export default function MindmapView({ initialMapId = '' }) {
         title: 'Nút mới',
         label: filterMatch ? filterMatch.label : '',
         color: filterMatch ? filterMatch.color : DEFAULT_NODE_COLOR,
+        progress: activeProgressFilter !== null ? activeProgressFilter : 0,
         note: '',
         imageId: '',
         noteImages: [],
@@ -1354,7 +1376,9 @@ export default function MindmapView({ initialMapId = '' }) {
           ? 'Lỗi'
           : 'Máy';
 
-  const hasActiveFilter = Boolean(activeLabelFilter || searchQuery.trim());
+  const hasActiveFilter = Boolean(
+    activeLabelFilter || activeProgressFilter !== null || searchQuery.trim(),
+  );
   const noFilterMatches = Boolean(highlightedNodeIds && highlightedNodeIds.size === 0);
 
   function scrollToInspector() {
@@ -1554,24 +1578,48 @@ export default function MindmapView({ initialMapId = '' }) {
               )}
             </div>
 
-            {/* Thông báo gọn khi lọc nhãn / tìm kiếm không có nút khớp */}
-            {noFilterMatches && hasActiveFilter && (
+            {/* Thông báo gọn khi lọc không có nút khớp hoặc đang lọc theo mức tiến độ */}
+            {noFilterMatches && hasActiveFilter ? (
               <div className="mm-filter-empty" role="status">
                 <span>
-                  Không có nút khớp{activeLabelFilter ? ` trong :${activeLabelFilter}` : ''}
+                  Không có nút khớp
+                  {activeLabelFilter ? ` trong :${activeLabelFilter}` : ''}
+                  {activeProgressFilter !== null
+                    ? ` · ${getProgressMeta(activeProgressFilter).label}`
+                    : ''}
                 </span>
                 <button
                   type="button"
                   className="mm-banner-cancel"
                   onClick={() => {
                     setActiveLabelFilter('');
+                    setActiveProgressFilter(null);
                     setSearchQuery('');
                   }}
                 >
                   Xóa lọc
                 </button>
               </div>
-            )}
+            ) : activeProgressFilter !== null ? (
+              <div className="mm-filter-empty" role="status">
+                <span
+                  className="mm-progress-dot"
+                  style={{
+                    background: getProgressMeta(activeProgressFilter).fill,
+                    borderColor: getProgressMeta(activeProgressFilter).dot,
+                  }}
+                  aria-hidden="true"
+                />
+                <span>{getProgressMeta(activeProgressFilter).label}</span>
+                <button
+                  type="button"
+                  className="mm-banner-cancel"
+                  onClick={() => setActiveProgressFilter(null)}
+                >
+                  ×
+                </button>
+              </div>
+            ) : null}
 
             {/* Điều khiển khung nhìn góc dưới phải */}
             <div className="mm-zoom-controls" role="group" aria-label="Điều khiển góc nhìn">
@@ -1654,7 +1702,7 @@ export default function MindmapView({ initialMapId = '' }) {
             >
               <defs>
                 <clipPath id="mm-node-img-clip">
-                  <circle cx="0" cy="0" r={NODE_RADIUS - 2} />
+                  <circle cx="0" cy="0" r={NODE_RADIUS - 2.5} />
                 </clipPath>
                 <marker
                   id="mm-arrow"
@@ -1765,7 +1813,9 @@ export default function MindmapView({ initialMapId = '' }) {
                   const isConnectSource = connectFromId === node.id;
                   const isDimmed = Boolean(highlightedNodeIds && !highlightedNodeIds.has(node.id));
                   const lines = wrapNodeTitle(node.title);
-                  const textFallback = getContrastTextHex(node.color);
+                  const progressLevel = normalizeProgress(node.progress);
+                  const progressMeta = getProgressMeta(progressLevel);
+                  const textFallback = getContrastTextHex(progressMeta.fill);
                   const avatarUrl = node.imageId ? mediaUrls[node.imageId] : '';
                   const hasNoteContent = Boolean(
                     node.note || (Array.isArray(node.noteImages) && node.noteImages.length > 0),
@@ -1777,7 +1827,8 @@ export default function MindmapView({ initialMapId = '' }) {
                       key={node.id}
                       className={`mm-node-group ${isSelected ? 'is-selected' : ''} ${isConnectSource ? 'is-connect-src' : ''} ${isDimmed ? 'is-dimmed' : ''} ${avatarUrl ? 'has-avatar' : ''}`}
                       style={{
-                        '--node-bg': node.color,
+                        '--node-border': node.color,
+                        '--node-fill': progressMeta.fill,
                         '--node-fg-fallback': textFallback,
                       }}
                       transform={`translate(${pos.x}, ${pos.y})`}
@@ -1799,26 +1850,56 @@ export default function MindmapView({ initialMapId = '' }) {
                           />
                           <image
                             href={avatarUrl}
-                            x={-(NODE_RADIUS - 2)}
-                            y={-(NODE_RADIUS - 2)}
-                            width={(NODE_RADIUS - 2) * 2}
-                            height={(NODE_RADIUS - 2) * 2}
+                            x={-(NODE_RADIUS - 2.5)}
+                            y={-(NODE_RADIUS - 2.5)}
+                            width={(NODE_RADIUS - 2.5) * 2}
+                            height={(NODE_RADIUS - 2.5) * 2}
                             preserveAspectRatio="xMidYMid slice"
                             clipPath="url(#mm-node-img-clip)"
                             className="mm-node-avatar-img"
                           />
                           <circle
                             className="mm-node-avatar-ring"
-                            r={NODE_RADIUS - 1}
+                            r={NODE_RADIUS - 1.5}
                             stroke={node.color}
                           />
+                          {/* Chấm màu tiến độ gọn ở góc dưới phải cho nút có ảnh */}
+                          {progressLevel > 0 && (
+                            <g
+                              className="mm-avatar-progress-badge"
+                              transform={`translate(${NODE_RADIUS * 0.7}, ${NODE_RADIUS * 0.7})`}
+                            >
+                              <circle
+                                r="6.5"
+                                fill={progressMeta.fill}
+                                stroke="#ffffff"
+                                strokeWidth="2"
+                              />
+                              {progressLevel === 4 && (
+                                <path
+                                  d="M -2.6 0.2 L -0.7 2.2 L 2.8 -1.9"
+                                  fill="none"
+                                  stroke="#ffffff"
+                                  strokeWidth="1.6"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              )}
+                            </g>
+                          )}
                         </>
                       ) : (
                         <>
                           <circle
                             className="mm-node-circle"
-                            r={NODE_RADIUS}
-                            fill={node.color}
+                            r={NODE_RADIUS - 1.5}
+                            fill={progressMeta.fill}
+                            stroke={node.color}
+                          />
+                          {/* Vòng ngăn sáng mảnh tách rõ lớp viền nội dung và màu nền tiến độ kể cả khi trùng tông */}
+                          <circle
+                            className="mm-node-inner-sep"
+                            r={NODE_RADIUS - 4.2}
                           />
 
                           <text
@@ -1908,8 +1989,11 @@ export default function MindmapView({ initialMapId = '' }) {
               <div className="mm-inspector-head">
                 <div className="mm-inspector-title-row">
                   <span
-                    className="mm-color-dot"
-                    style={{ background: selectedNode.color }}
+                    className="mm-node-mini-dot"
+                    style={{
+                      borderColor: selectedNode.color,
+                      background: getProgressMeta(selectedNode.progress).fill,
+                    }}
                     aria-hidden="true"
                   />
                   <h2 className="panel-title">Nút</h2>
@@ -1992,7 +2076,39 @@ export default function MindmapView({ initialMapId = '' }) {
 
               <div className="field">
                 <div className="mm-color-head">
-                  <span>Màu</span>
+                  <span>Tiến độ (Màu nền)</span>
+                </div>
+                <div className="mm-progress-picker" role="group" aria-label="Chọn mức tiến độ học">
+                  {PROGRESS_LEVELS.map((step) => {
+                    const isPicked = normalizeProgress(selectedNode.progress) === step.level;
+                    return (
+                      <button
+                        key={step.level}
+                        type="button"
+                        className={`mm-progress-btn ${isPicked ? 'is-picked' : ''}`}
+                        style={{
+                          '--prog-bg': step.fill,
+                          '--prog-dot': step.dot,
+                          '--prog-fg-fallback': getContrastTextHex(step.fill),
+                        }}
+                        onClick={() => handleUpdateNode(selectedNode.id, { progress: step.level })}
+                        aria-pressed={isPicked}
+                      >
+                        <span
+                          className="mm-progress-dot"
+                          style={{ background: step.fill, borderColor: step.dot }}
+                          aria-hidden="true"
+                        />
+                        <span>{step.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="field">
+                <div className="mm-color-head">
+                  <span>Màu viền (Nội dung)</span>
                   {selectedNode.label && (
                     <button
                       type="button"
@@ -2005,7 +2121,7 @@ export default function MindmapView({ initialMapId = '' }) {
                     </button>
                   )}
                 </div>
-                <div className="mm-color-swatches" role="group" aria-label="Chọn màu nút">
+                <div className="mm-color-swatches" role="group" aria-label="Chọn màu viền nội dung">
                   {GRAPH_PALETTE.map((swatch) => {
                     const isPicked = selectedNode.color.toLowerCase() === swatch.hex.toLowerCase();
                     return (
@@ -2347,6 +2463,58 @@ export default function MindmapView({ initialMapId = '' }) {
               </div>
 
               {activeMap && activeMap.nodes.length > 0 && (
+                <div className="mm-progress-overview">
+                  <div className="mm-color-head">
+                    <span>Tiến độ</span>
+                    <span className="mm-progress-summary">
+                      {progressStats[4]?.count || 0}/{activeMap.nodes.length} thành thạo
+                    </span>
+                  </div>
+
+                  <div className="mm-progress-bar" aria-hidden="true">
+                    {progressStats.map((item) =>
+                      item.count > 0 ? (
+                        <span
+                          key={item.level}
+                          className={`mm-progress-seg is-lv-${item.level}`}
+                          style={{
+                            flexGrow: item.count,
+                            background: item.level === 0 ? '#e2e8f0' : item.fill,
+                          }}
+                          title={`${item.label}: ${item.count}`}
+                        />
+                      ) : null,
+                    )}
+                  </div>
+
+                  <div className="mm-progress-legend" role="group" aria-label="Lọc theo mức tiến độ">
+                    {progressStats.map((item) => {
+                      const isActive = activeProgressFilter === item.level;
+                      return (
+                        <button
+                          key={item.level}
+                          type="button"
+                          className={`mm-progress-filter-btn ${isActive ? 'is-active' : ''}`}
+                          onClick={() =>
+                            setActiveProgressFilter(isActive ? null : item.level)
+                          }
+                          aria-pressed={isActive}
+                        >
+                          <span
+                            className="mm-progress-dot"
+                            style={{ background: item.fill, borderColor: item.dot }}
+                            aria-hidden="true"
+                          />
+                          <span>{item.label}</span>
+                          <strong>{item.count}</strong>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {activeMap && activeMap.nodes.length > 0 && (
                 <div className="mm-rel-section">
                   <span className="mm-rel-heading">Danh sách nút</span>
                   <ul className="mm-rel-list" role="list">
@@ -2358,8 +2526,11 @@ export default function MindmapView({ initialMapId = '' }) {
                           onClick={() => setSelection({ kind: 'node', id: node.id })}
                         >
                           <span
-                            className="mm-color-dot"
-                            style={{ background: node.color }}
+                            className="mm-node-mini-dot"
+                            style={{
+                              borderColor: node.color,
+                              background: getProgressMeta(node.progress).fill,
+                            }}
                             aria-hidden="true"
                           />
                           <span className="mm-rel-target">{node.title || 'Chưa đặt tên'}</span>

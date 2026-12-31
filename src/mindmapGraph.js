@@ -16,6 +16,25 @@ export const GRAPH_PALETTE = [
 
 export const DEFAULT_NODE_COLOR = GRAPH_PALETTE[0].hex;
 
+// 5 mức tiến độ kiến thức hiển thị bằng màu nền bên trong vòng tròn nút (tất cả đạt WCAG AA > 5:1)
+export const PROGRESS_LEVELS = [
+  { level: 0, label: 'Chưa học', fill: '#ffffff', dot: '#e2e8f0' },
+  { level: 1, label: 'Nhớ', fill: '#fde047', dot: '#eab308' },
+  { level: 2, label: 'Hiểu', fill: '#7dd3fc', dot: '#0284c7' },
+  { level: 3, label: 'Áp dụng', fill: '#0f766e', dot: '#0f766e' },
+  { level: 4, label: 'Thành thạo', fill: '#15803d', dot: '#15803d' },
+];
+
+export function normalizeProgress(raw) {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(0, Math.min(PROGRESS_LEVELS.length - 1, Math.round(num)));
+}
+
+export function getProgressMeta(level) {
+  return PROGRESS_LEVELS[normalizeProgress(level)] || PROGRESS_LEVELS[0];
+}
+
 export function createGraphId(prefix = 'id') {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
     return crypto.randomUUID();
@@ -49,6 +68,7 @@ export function createGraphMap(name, { withInitialNode = true } = {}) {
           title: cleanName,
           label: '',
           color: DEFAULT_NODE_COLOR,
+          progress: 0,
           note: '',
           imageId: '',
           noteImages: [],
@@ -86,6 +106,7 @@ function migrateTreeToGraph(rawMap) {
       title: String(treeNode.title || 'Chưa đặt tên'),
       label: '',
       color: GRAPH_PALETTE[depth % GRAPH_PALETTE.length].hex,
+      progress: 0,
       note: String(treeNode.note || ''),
       imageId: '',
       noteImages: [],
@@ -152,6 +173,7 @@ export function normalizeMindmap(raw) {
       title: String(n.title ?? ''),
       label: String(n.label ?? '').trim(),
       color: isValidHexColor(n.color) ? n.color : DEFAULT_NODE_COLOR,
+      progress: normalizeProgress(n.progress),
       note: String(n.note ?? ''),
       imageId: typeof n.imageId === 'string' ? n.imageId.trim() : '',
       noteImages: Array.isArray(n.noteImages)
