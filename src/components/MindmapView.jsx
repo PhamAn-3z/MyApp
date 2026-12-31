@@ -23,7 +23,7 @@ import {
 import { normalizeText } from '../utils.js';
 
 const AUTOSAVE_DELAY_MS = 900;
-const MIN_ZOOM = 0.35;
+const MIN_ZOOM = 0.28;
 const MAX_ZOOM = 2.4;
 
 function clamp(val, min, max) {
@@ -69,10 +69,13 @@ export default function MindmapView({ initialMapId = '' }) {
   const [simTick, setSimTick] = useState(0);
 
   const svgRef = useRef(null);
+  const inspectorRef = useRef(null);
   const mapsRef = useRef(maps);
   const activeMapIdRef = useRef(activeMapId);
   const viewportRef = useRef(viewport);
   const svgSizeRef = useRef(svgSize);
+  const lastSvgWidthRef = useRef(0);
+  const autoFitAfterSimRef = useRef(false);
   const autosaveTimerRef = useRef(null);
   const isEditingLocallyRef = useRef(false);
   const edgeTypeInputRef = useRef(null);
@@ -147,7 +150,44 @@ export default function MindmapView({ initialMapId = '' }) {
     [maps, activeMapId],
   );
 
-  // Theo dõi kích thước khung SVG thực tế để tâm (0,0) luôn nằm giữa khung
+  // Căn giữa toàn bộ đồ thị vừa khít khung nhìn (Fit to view)
+  const fitGraphToView = useCallback((targetNodes, explicitSize = null) => {
+    const list = targetNodes ?? simNodesRef.current;
+    if (!list || list.length === 0) {
+      setViewport({ x: 0, y: 0, scale: 1 });
+      return;
+    }
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of list) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+
+    // Chừa thêm không gian cho viền tròn, nhãn :Label bên dưới và nút nổi trên canvas
+    const paddingX = NODE_RADIUS + 46;
+    const paddingY = NODE_RADIUS + 50;
+    const graphW = Math.max(120, maxX - minX + paddingX * 2);
+    const graphH = Math.max(120, maxY - minY + paddingY * 2);
+    const { width, height } = explicitSize || svgSizeRef.current;
+
+    const scale = clamp(Math.min(width / graphW, height / graphH), 0.3, 1.18);
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    setViewport({
+      x: -centerX * scale,
+      y: -centerY * scale,
+      scale,
+    });
+  }, []);
+
+  // Theo dõi kích thước khung SVG thực tế; tự căn vừa khung khi mới mở hoặc đổi kích thước màn hình
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl || typeof ResizeObserver === 'undefined') return undefined;
@@ -155,7 +195,17 @@ export default function MindmapView({ initialMapId = '' }) {
     const updateSize = () => {
       const rect = svgEl.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setSvgSize({ width: rect.width, height: rect.height });
+        const nextSize = { width: rect.width, height: rect.height };
+        svgSizeRef.current = nextSize;
+        setSvgSize(nextSize);
+
+        const prevW = lastSvgWidthRef.current;
+        if (prevW === 0 || Math.abs(rect.width - prevW) > 24) {
+          lastSvgWidthRef.current = rect.width;
+          const active = mapsRef.current.find((m) => m.id === activeMapIdRef.current);
+          const list = simNodesRef.current.length > 0 ? simNodesRef.current : active?.nodes || [];
+          fitGraphToView(list, nextSize);
+        }
       }
     };
     updateSize();
@@ -163,7 +213,7 @@ export default function MindmapView({ initialMapId = '' }) {
     const observer = new ResizeObserver(updateSize);
     observer.observe(svgEl);
     return () => observer.disconnect();
-  }, []);
+  }, [fitGraphToView]);
 
   // Đẩy bản lưu lên Cloudflare D1 (debounce 900ms giống Tài liệu)
   const scheduleCloudSave = useCallback((mapToSave) => {
@@ -327,6 +377,10 @@ export default function MindmapView({ initialMapId = '' }) {
         setSimTick((t) => t + 1);
         if (!draggingNodeIdRef.current) {
           commitSimPositions();
+          if (autoFitAfterSimRef.current) {
+            autoFitAfterSimRef.current = false;
+            fitGraphToView();
+          }
         }
         return;
       }
@@ -354,12 +408,16 @@ export default function MindmapView({ initialMapId = '' }) {
           rafIdRef.current = 0;
           simAlphaRef.current = 0;
           commitSimPositions();
+          if (autoFitAfterSimRef.current) {
+            autoFitAfterSimRef.current = false;
+            fitGraphToView();
+          }
         }
       };
 
       rafIdRef.current = window.requestAnimationFrame(tick);
     },
-    [commitSimPositions],
+    [commitSimPositions, fitGraphToView],
   );
 
   // Đồng bộ danh sách nút/cạnh của sơ đồ đang mở vào bộ mô phỏng lực
@@ -426,41 +484,6 @@ export default function MindmapView({ initialMapId = '' }) {
       wakeSimulation(0.6);
     }
   }, [activeMap?.id, activeMap?.nodes, activeMap?.edges, wakeSimulation]);
-
-  // Căn giữa toàn bộ đồ thị vừa khít khung nhìn (Fit to view)
-  const fitGraphToView = useCallback((targetNodes) => {
-    const list = targetNodes ?? simNodesRef.current;
-    if (!list || list.length === 0) {
-      setViewport({ x: 0, y: 0, scale: 1 });
-      return;
-    }
-
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const n of list) {
-      if (n.x < minX) minX = n.x;
-      if (n.x > maxX) maxX = n.x;
-      if (n.y < minY) minY = n.y;
-      if (n.y > maxY) maxY = n.y;
-    }
-
-    const padding = NODE_RADIUS * 2 + 56;
-    const graphW = Math.max(120, maxX - minX + padding * 2);
-    const graphH = Math.max(120, maxY - minY + padding * 2);
-    const { width, height } = svgSizeRef.current;
-
-    const scale = clamp(Math.min(width / graphW, height / graphH), 0.45, 1.25);
-    const centerX = (minX + maxX) / 2;
-    const centerY = (minY + maxY) / 2;
-
-    setViewport({
-      x: -centerX * scale,
-      y: -centerY * scale,
-      scale,
-    });
-  }, []);
 
   // Tự căn giữa khi chuyển sang sơ đồ khác
   useEffect(() => {
@@ -809,7 +832,7 @@ export default function MindmapView({ initialMapId = '' }) {
     mutateActiveMap((m) => ({ ...m, name: value }));
   }
 
-  // Nút "Tự sắp xếp": mở ghim tất cả nút và cho lực vật lý giãn đều đẹp
+  // Nút "Tự sắp xếp": mở ghim tất cả nút và cho lực vật lý giãn đều rồi tự căn vừa khung
   function handleAutoArrange() {
     for (const s of simNodesRef.current) {
       s.pinned = false;
@@ -821,6 +844,7 @@ export default function MindmapView({ initialMapId = '' }) {
       }),
       { skipCloud: true },
     );
+    autoFitAfterSimRef.current = true;
     wakeSimulation(0.95);
   }
 
@@ -966,6 +990,9 @@ export default function MindmapView({ initialMapId = '' }) {
       inter.moved = true;
       if (inter.mode === 'dragNode') {
         draggingNodeIdRef.current = inter.nodeId;
+        if (!connectFromId) {
+          setSelection({ kind: 'node', id: inter.nodeId });
+        }
         wakeSimulation(0.35);
       }
     }
@@ -1077,6 +1104,22 @@ export default function MindmapView({ initialMapId = '' }) {
           ? 'Lỗi đồng bộ'
           : 'Chỉ trên máy';
 
+  const saveShortLabel =
+    saveState === 'saving'
+      ? 'Lưu...'
+      : saveState === 'synced'
+        ? 'Cloud'
+        : saveState === 'error'
+          ? 'Lỗi'
+          : 'Máy';
+
+  const hasActiveFilter = Boolean(activeLabelFilter || searchQuery.trim());
+  const noFilterMatches = Boolean(highlightedNodeIds && highlightedNodeIds.size === 0);
+
+  function scrollToInspector() {
+    inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
   return (
     <div className="mindmap-view">
       {/* Thanh trên: Chọn sơ đồ, trạng thái đồng bộ, tạo sơ đồ mới */}
@@ -1102,7 +1145,8 @@ export default function MindmapView({ initialMapId = '' }) {
             title={saveLabel}
           >
             <span className="mm-sync-dot" aria-hidden="true" />
-            <span className="mm-sync-text">{saveLabel}</span>
+            <span className="mm-sync-text-full">{saveLabel}</span>
+            <span className="mm-sync-text-short">{saveShortLabel}</span>
           </span>
 
           {confirmDeleteMapId === activeMap?.id ? (
@@ -1202,12 +1246,22 @@ export default function MindmapView({ initialMapId = '' }) {
               </label>
               <input
                 id={searchInputId}
-                type="search"
+                type="text"
                 className="mm-search-input"
                 placeholder="Tìm nút..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="mm-search-clear"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                >
+                  ×
+                </button>
+              )}
             </div>
           </div>
 
@@ -1231,6 +1285,15 @@ export default function MindmapView({ initialMapId = '' }) {
                   Nối →
                 </button>
               )}
+              {(selectedNode || selectedEdge) && !connectFromId && (
+                <button
+                  type="button"
+                  className="mm-fab-btn mm-mobile-inspect-btn"
+                  onClick={scrollToInspector}
+                >
+                  Chi tiết ↓
+                </button>
+              )}
               {connectFromId && (
                 <div className="mm-connect-banner" role="status">
                   <span>
@@ -1249,6 +1312,25 @@ export default function MindmapView({ initialMapId = '' }) {
                 </div>
               )}
             </div>
+
+            {/* Thông báo gọn khi lọc nhãn / tìm kiếm không có nút khớp */}
+            {noFilterMatches && hasActiveFilter && (
+              <div className="mm-filter-empty" role="status">
+                <span>
+                  Không có nút khớp{activeLabelFilter ? ` trong :${activeLabelFilter}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="mm-banner-cancel"
+                  onClick={() => {
+                    setActiveLabelFilter('');
+                    setSearchQuery('');
+                  }}
+                >
+                  Xóa lọc
+                </button>
+              </div>
+            )}
 
             {/* Điều khiển khung nhìn góc dưới phải */}
             <div className="mm-zoom-controls" role="group" aria-label="Điều khiển góc nhìn">
@@ -1288,8 +1370,8 @@ export default function MindmapView({ initialMapId = '' }) {
                 type="button"
                 className="mm-zoom-btn"
                 onClick={handleAutoArrange}
-                aria-label="Tự sắp xếp lực vật lý"
-                title="Tự sắp xếp lại"
+                aria-label="Mở ghim và tự sắp xếp lại"
+                title="Mở ghim và tự sắp xếp lại"
               >
                 <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="12" cy="12" r="3" />
@@ -1496,15 +1578,24 @@ export default function MindmapView({ initialMapId = '' }) {
                         />
                       )}
 
-                      {/* Nhãn phụ nhỏ phía dưới vòng tròn */}
+                      {/* Nhãn phụ nhỏ phía dưới vòng tròn (có halo trắng tránh mũi tên đè chữ) */}
                       {node.label && (
-                        <text
-                          className="mm-node-sublabel"
-                          textAnchor="middle"
-                          y={NODE_RADIUS + 13}
-                        >
-                          :{node.label}
-                        </text>
+                        <>
+                          <text
+                            className="mm-node-sublabel-halo"
+                            textAnchor="middle"
+                            y={NODE_RADIUS + 14}
+                          >
+                            :{node.label}
+                          </text>
+                          <text
+                            className="mm-node-sublabel"
+                            textAnchor="middle"
+                            y={NODE_RADIUS + 14}
+                          >
+                            :{node.label}
+                          </text>
+                        </>
                       )}
                     </g>
                   );
@@ -1515,7 +1606,7 @@ export default function MindmapView({ initialMapId = '' }) {
         </section>
 
         {/* Bảng Chi tiết bên phải (tự thích ứng theo Node / Edge / Tổng quan) */}
-        <aside className="panel mm-inspector" aria-label="Chi tiết đối tượng">
+        <aside ref={inspectorRef} className="panel mm-inspector" aria-label="Chi tiết đối tượng">
           {selectedNode ? (
             <div className="mm-inspector-body">
               <div className="mm-inspector-head">
@@ -1654,21 +1745,33 @@ export default function MindmapView({ initialMapId = '' }) {
                   <ul className="mm-rel-list" role="list">
                     {selectedNodeEdges.map((edge) => {
                       const isOutgoing = edge.source === selectedNode.id;
-                      const otherNode = nodesById.get(isOutgoing ? edge.target : edge.source);
+                      const otherId = isOutgoing ? edge.target : edge.source;
+                      const otherNode = nodesById.get(otherId);
                       return (
-                        <li key={edge.id}>
+                        <li key={edge.id} className="mm-rel-row">
                           <button
                             type="button"
-                            className="mm-rel-item"
+                            className="mm-rel-edge-btn"
                             onClick={() => setSelection({ kind: 'edge', id: edge.id })}
+                            title="Sửa quan hệ này"
                           >
                             <span className="mm-rel-dir" aria-hidden="true">
                               {isOutgoing ? '→' : '←'}
                             </span>
-                            {edge.type && <span className="mm-rel-type">{edge.type}</span>}
+                            <span className="mm-rel-type">
+                              {edge.type || 'Quan hệ'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="mm-rel-node-btn"
+                            onClick={() => setSelection({ kind: 'node', id: otherId })}
+                            title={`Mở nút ${otherNode?.title || ''}`}
+                          >
                             <span className="mm-rel-target">
                               {otherNode?.title || 'Chưa đặt tên'}
                             </span>
+                            <span className="mm-rel-jump" aria-hidden="true">↗</span>
                           </button>
                         </li>
                       );

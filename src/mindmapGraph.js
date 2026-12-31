@@ -2,15 +2,15 @@ import { MINDMAP_STORAGE_KEY } from './constants.js';
 
 export const NODE_RADIUS = 30;
 
-// Bảng màu lấy cảm hứng từ Neo4j Browser (tươi rõ, phân biệt nhãn trực quan)
+// Bảng màu lấy cảm hứng từ Neo4j Browser (tất cả đều đạt tương phản chữ trắng > 5:1 theo WCAG AA)
 export const GRAPH_PALETTE = [
   { hex: '#2563eb', name: 'Xanh dương' },
-  { hex: '#0d9488', name: 'Xanh ngọc' },
+  { hex: '#0f766e', name: 'Xanh ngọc' },
   { hex: '#7c3aed', name: 'Tím' },
-  { hex: '#db2777', name: 'Hồng' },
-  { hex: '#ea580c', name: 'Cam' },
-  { hex: '#ca8a04', name: 'Vàng đậm' },
-  { hex: '#16a34a', name: 'Xanh lá' },
+  { hex: '#be185d', name: 'Hồng' },
+  { hex: '#c2410c', name: 'Cam' },
+  { hex: '#b45309', name: 'Vàng hổ phách' },
+  { hex: '#15803d', name: 'Xanh lá' },
   { hex: '#475569', name: 'Xám đá' },
 ];
 
@@ -35,7 +35,7 @@ export function getContrastTextHex(hex) {
   const b = parseInt(hex.slice(5, 7), 16) / 255;
   const toLinear = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-  return luminance > 0.32 ? '#0f172a' : '#ffffff';
+  return luminance > 0.17913 ? '#0f172a' : '#ffffff';
 }
 
 // Tạo sơ đồ mới ở dạng đồ thị (nodes + edges)

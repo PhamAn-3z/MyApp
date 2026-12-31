@@ -29,8 +29,8 @@
 - Chống XSS (`setHTML` / `DOMPurify` + lọc tầng server), tự động lưu & đồng bộ Cloudflare D1, tự hỏi xác nhận trước khi xóa tài liệu có nội dung (trang trống xóa ngay 1 chạm).
 
 ### 4. Mindmap dạng đồ thị kiểu Neo4j
-- **Đồ thị mạng (Nodes & Relationships):** Mỗi **Nút** có Tên, Nhãn (`:Label`) & Màu tự chọn, Ghi chú; các **Quan hệ** là mũi tên có hướng kèm tên quan hệ (VD `DÙNG`, `THUỘC`, `LIÊN QUAN`), hỗ trợ nối nhiều-nhiều, tự uốn cong khi có nhiều quan hệ giữa cùng 2 nút hoặc nút tự nối chính mình.
-- **Lực vật lý (Force-directed) bằng SVG thuần (0 thư viện nặng):** Kéo thả nút thì các nút liên kết nhún giãn tự nhiên rồi tự ghim tại vị trí đặt (có thể bỏ ghim hoặc bấm **Tự sắp xếp**); hỗ trợ kéo nền (pan), cuộn chuột/chụm 2 ngón (zoom trên iPhone), căn vừa khung, lọc theo chip Nhãn và tìm kiếm nhanh.
+- **Đồ thị mạng (Nodes & Relationships):** Mỗi **Nút** có Tên, Nhãn (`:Label`) & 8 màu đạt tương phản chuẩn WCAG AA, Ghi chú; các **Quan hệ** là mũi tên có hướng kèm tên quan hệ (VD `DÙNG`, `THUỘC`, `LIÊN QUAN`), hỗ trợ nối nhiều-nhiều, tự uốn cong khi có nhiều quan hệ giữa cùng 2 nút hoặc nút tự nối chính mình, tách rõ nút sửa quan hệ và nhảy nút kề.
+- **Lực vật lý (Force-directed) bằng SVG thuần (0 thư viện nặng):** Kéo thả nút tự chọn và làm các nút liên kết nhún giãn tự nhiên rồi ghim tại vị trí đặt (có thể bỏ ghim hoặc bấm **Mở ghim & tự sắp xếp**); hỗ trợ kéo nền (pan), cuộn chuột/chụm 2 ngón (zoom trên iPhone), tự căn vừa khung theo kích thước màn hình, lọc theo chip Nhãn và tìm kiếm nhanh kèm xóa lọc.
 - **Đồng bộ Cloudflare D1:** Tự động lưu & đồng bộ giữa Windows và iPhone qua `/api/mindmaps`, tự chuyển đổi an toàn các sơ đồ cây cũ sang dạng đồ thị mà không mất dữ liệu.
 
 ### 5. App Windows độc lập (`desktop/`) & Chrome Extension (`extension/`)
