@@ -57,19 +57,6 @@ export function combineDateTimeToTimestamp(isoDate, hhmm) {
   return Number.isNaN(dt.getTime()) ? Date.now() : dt.getTime();
 }
 
-// Chia 24h thành 4 buổi: Sáng (5h–10h), Trưa (10h–15h), Tối (15h–22h30), Đêm (22h30–5h)
-export function getDaySessionId(createdAt) {
-  const ts = Number(createdAt);
-  if (!Number.isFinite(ts) || ts <= 0) return 'sang';
-  const dt = new Date(ts);
-  if (Number.isNaN(dt.getTime())) return 'sang';
-  const mins = dt.getHours() * 60 + dt.getMinutes();
-  if (mins >= 300 && mins < 600) return 'sang';
-  if (mins >= 600 && mins < 900) return 'trua';
-  if (mins >= 900 && mins < 1350) return 'toi';
-  return 'dem';
-}
-
 // Đổi YYYY-MM-DD -> DD/MM/YYYY cho dễ đọc
 export function formatDateVN(isoDate) {
   const [y, m, d] = isoDate.split('-');

@@ -15,12 +15,10 @@
 - **Nhập sao kê Excel (`.xlsx` VietinBank)** hoàn toàn trên trình duyệt (không tải file gốc lên server):
   - Đọc `.xlsx` thuần JS (`DecompressionStream`), tự chống trùng 2 lớp.
   - Phân loại minh bạch 100% theo **Sổ quy tắc CRUD do bạn tự đặt** (`Số TK` → `Tên đối ứng` → `Từ khóa`, không tự đoán nội bộ hay nạp quy tắc đoán sẵn); dòng chưa có quy tắc vào tab `Cần phân loại` để bạn tự chọn và dạy 1 lần.
-- **Biểu đồ cột dòng tiền (CSS thuần)** theo chuẩn **"Trong X"**:
-  - **Ngày:** 4 buổi **Sáng (`5h–10h`) · Trưa (`10h–15h`) · Tối (`15h–22h30`) · Đêm (`22h30–5h`)**.
-  - **Tuần:** 7 ngày **T2 → CN**.
-  - **Tháng:** từng ngày **1–31**.
-  - **Năm:** 12 tháng **T1–T12**.
-  - Hỗ trợ điều hướng `‹ ›` và khoan sâu (`Xem buổi ›` / `Xem ngày ›`).
+- **Biểu đồ cột dòng tiền (CSS thuần)** với 3 mức gọn gàng:
+  - **Tháng:** từng ngày **1–31** trong tháng đang xem (điều hướng `‹ ›`).
+  - **Năm:** 12 tháng **T1–T12** trong năm đang xem (bấm cột tháng để đổi tháng & khoan sâu `Xem ngày ›`).
+  - **Tất cả:** tổng hợp theo từng năm có dữ liệu (bấm cột năm để khoan sâu `Xem tháng ›`).
 - **Quản lý chi tiết:** nút **`+ Chi tiết`** trên thanh nhập nhanh mở hộp thoại ghi/sửa giao dịch (chọn ngày & **giờ**); **CRUD Danh mục** tùy chỉnh (chỉ giữ duy nhất `Khác` làm mặc định hệ thống, thêm / đổi tên tự cập nhật giao dịch & quy tắc cũ / xóa an toàn, đồng bộ D1); bộ lọc Lịch sử tự rút gọn chỉ hiện các danh mục có trong tháng kèm số lượng; hoàn tác khi xóa (Undo toast).
 - **Đồng bộ đám mây (Cloudflare D1):** bảo vệ bằng Mã PIN (`APP_SECRET`), hỗ trợ API `/api/quick` cho Apple Shortcuts.
 
@@ -80,12 +78,12 @@ MyApp/
     ├── htmlSanitizer.js        # Làm sạch HTML an toàn cho trình soạn thảo Tài liệu
     ├── statementParser.js      # Phân tích sao kê VietinBank theo quy tắc CRUD
     ├── xlsxReader.js           # Đọc file .xlsx thuần JS trên trình duyệt
-    ├── utils.js                # Định dạng tiền VNĐ, ngày giờ, chia 4 buổi trong ngày
+    ├── utils.js                # Định dạng tiền VNĐ, ngày giờ và tìm kiếm không dấu
     ├── index.css               # Giao diện responsive cho Windows & iPhone
     └── components/
         ├── HomeView.jsx                # Màn hình Tổng quan mặc định
         ├── ExpenseView.jsx             # Quản lý Thu / Chi & lịch sử
-        ├── ExpenseChart.jsx            # Biểu đồ cột Ngày (4 buổi) / Tuần / Tháng / Năm
+        ├── ExpenseChart.jsx            # Biểu đồ cột Tháng / Năm / Tất cả
         ├── EditTransactionDialog.jsx   # Modal thêm chi tiết & sửa giao dịch (kèm ngày & giờ)
         ├── CategoriesDialog.jsx        # Quản lý CRUD Danh mục Thu / Chi tùy chỉnh
         ├── ImportStatementDialog.jsx   # Xem trước & nhập sao kê Excel

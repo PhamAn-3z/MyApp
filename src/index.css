@@ -2826,7 +2826,7 @@ input:user-invalid {
 
 .chart-range-pills {
   display: inline-grid;
-  grid-template-columns: repeat(4, minmax(0, auto));
+  grid-template-columns: repeat(3, minmax(0, auto));
   gap: 0.2rem;
   padding: 0.2rem;
   background: #f1f5f9;
@@ -2992,10 +2992,6 @@ input:user-invalid {
   min-width: 100%;
 }
 
-.chart-canvas.is-range-week {
-  min-width: max(100%, 360px);
-}
-
 .chart-canvas.is-range-year {
   min-width: max(100%, 440px);
 }
@@ -3072,7 +3068,7 @@ input:user-invalid {
   gap: 3px;
 }
 
-.chart-canvas.is-range-day .chart-bars {
+.chart-canvas.is-range-all .chart-bars {
   gap: 6px;
 }
 
@@ -3087,13 +3083,9 @@ input:user-invalid {
   transition: height 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.chart-canvas.is-range-day .chart-bar {
-  width: min(30px, 38%);
+.chart-canvas.is-range-all .chart-bar {
+  width: min(32px, 38%);
   border-radius: 6px 6px 0 0;
-}
-
-.chart-canvas.is-range-week .chart-bar {
-  width: min(18px, 40%);
 }
 
 .chart-canvas.is-dense .chart-bar {
@@ -3132,18 +3124,10 @@ input:user-invalid {
   white-space: nowrap;
 }
 
-.chart-canvas.is-range-day .chart-x-label {
+.chart-canvas.is-range-all .chart-x-label {
   font-size: 0.84rem;
   font-weight: 650;
   color: var(--text);
-}
-
-.chart-x-sub {
-  font-size: 0.67rem;
-  line-height: 1.15;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .chart-col.is-current .chart-x-label {
