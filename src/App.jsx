@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { loadSavedPin } from './api.js';
 import HomeView from './components/HomeView.jsx';
 import DocsView from './components/DocsView.jsx';
 import MindmapView from './components/MindmapView.jsx';
 import ExpenseView from './components/ExpenseView.jsx';
 import HarborLogo from './components/HarborLogo.jsx';
+import SettingsDialog from './components/SettingsDialog.jsx';
 
 function getInitialRouteState() {
   if (typeof window === 'undefined') {
@@ -29,6 +31,14 @@ export default function App() {
   const [focusQuick, setFocusQuick] = useState(initial.focusQuick);
   const [targetMapId, setTargetMapId] = useState('');
   const [targetDocId, setTargetDocId] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [cloudConnected, setCloudConnected] = useState(() => Boolean(loadSavedPin()));
+  const [syncRevision, setSyncRevision] = useState(0);
+
+  function handleSyncChanged(connected) {
+    setCloudConnected(Boolean(connected));
+    setSyncRevision((n) => n + 1);
+  }
 
   function handleOpenExpense({ focusQuick: shouldFocus = false } = {}) {
     setFocusQuick(shouldFocus);
@@ -59,6 +69,33 @@ export default function App() {
             <h1 className="app-title">Aoi Minato</h1>
             <p className="app-subtitle">Không gian học tập &amp; quản lý cá nhân</p>
           </div>
+        </button>
+
+        <button
+          type="button"
+          className="header-settings-btn"
+          onClick={() => setSettingsOpen(true)}
+          aria-label="Mở cài đặt"
+          title={cloudConnected ? 'Cài đặt · Đã kết nối Cloud' : 'Cài đặt · Chưa kết nối Cloud'}
+        >
+          <svg
+            aria-hidden="true"
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span
+            className={`settings-status-dot ${cloudConnected ? 'is-ok' : 'is-off'}`}
+            aria-hidden="true"
+          />
         </button>
 
         <nav className="tab-nav" aria-label="Chuyển chức năng">
@@ -97,7 +134,7 @@ export default function App() {
         </nav>
       </header>
 
-      <main>
+      <main key={syncRevision}>
         {activeTab === 'home' ? (
           <HomeView
             onOpenExpense={handleOpenExpense}
@@ -109,9 +146,18 @@ export default function App() {
         ) : activeTab === 'mindmap' ? (
           <MindmapView initialMapId={targetMapId} />
         ) : (
-          <ExpenseView autoFocusQuick={focusQuick} />
+          <ExpenseView
+            autoFocusQuick={focusQuick}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
         )}
       </main>
+
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSyncChanged={handleSyncChanged}
+      />
     </div>
   );
 }

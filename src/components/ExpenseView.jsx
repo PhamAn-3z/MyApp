@@ -6,7 +6,6 @@ import {
   deleteCloudTransaction,
   fetchCloudTransactions,
   loadSavedPin,
-  savePin,
   submitQuickCloud,
   updateCloudTransaction,
 } from '../api.js';
@@ -26,7 +25,6 @@ import {
 import EditTransactionDialog from './EditTransactionDialog.jsx';
 import ExpenseChart from './ExpenseChart.jsx';
 import ImportStatementDialog from './ImportStatementDialog.jsx';
-import SyncDialog from './SyncDialog.jsx';
 
 const UNDO_TOAST_MS = 6000;
 
@@ -49,7 +47,7 @@ function insertAt(list, index, item) {
   return copy;
 }
 
-export default function ExpenseView({ autoFocusQuick = false }) {
+export default function ExpenseView({ autoFocusQuick = false, onOpenSettings }) {
   const [transactions, setTransactions] = useState(loadTransactions);
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth);
 
@@ -58,12 +56,9 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickFeedback, setQuickFeedback] = useState(null); // { kind: 'ok' | 'err', text }
 
-  // Đồng bộ Cloudflare D1
-  const [syncPin, setSyncPin] = useState(loadSavedPin);
+  // Đồng bộ Cloudflare D1 (Mã PIN quản lý chung trong hộp thoại Cài đặt ở header)
+  const [syncPin] = useState(loadSavedPin);
   const [syncStatus, setSyncStatus] = useState(() => (loadSavedPin() ? 'syncing' : 'offline'));
-  const [syncError, setSyncError] = useState('');
-  const [syncDialogOpen, setSyncDialogOpen] = useState(false);
-  const [unsyncedLocalCount, setUnsyncedLocalCount] = useState(0);
 
   // Tìm kiếm ghi chú trong lịch sử tháng
   const [searchQuery, setSearchQuery] = useState('');
@@ -122,27 +117,18 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }
 
     if (!silent) setSyncStatus('syncing');
-    setSyncError('');
 
     try {
       const res = await fetchCloudTransactions(pinToUse);
       const cloudItems = Array.isArray(res.transactions) ? res.transactions : [];
-      const currentLocal = transactionsRef.current;
-
-      if (cloudItems.length === 0 && currentLocal.length > 0) {
-        setUnsyncedLocalCount(currentLocal.length);
-      } else {
-        const cloudIds = new Set(cloudItems.map((it) => it.id));
-        const onlyLocal = currentLocal.filter((it) => !cloudIds.has(it.id));
-        setUnsyncedLocalCount(onlyLocal.length);
+      if (cloudItems.length > 0) {
         setTransactions(cloudItems);
       }
 
       setSyncStatus('connected');
       return true;
-    } catch (err) {
+    } catch {
       setSyncStatus('error');
-      setSyncError(err.message || 'Không thể kết nối Cloud.');
       return false;
     }
   }, []);
@@ -171,7 +157,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     if (!el || typeof el.showPopover !== 'function') return;
 
     try {
-      if (toastOpen && lastDeleted && !txDialogOpen && !syncDialogOpen && !importPreview) {
+      if (toastOpen && lastDeleted && !txDialogOpen && !importPreview) {
         if (!el.matches(':popover-open')) {
           el.showPopover();
         }
@@ -181,7 +167,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     } catch {
       // Bỏ qua nếu trạng thái popover đang chuyển tiếp
     }
-  }, [toastOpen, lastDeleted, txDialogOpen, syncDialogOpen, importPreview]);
+  }, [toastOpen, lastDeleted, txDialogOpen, importPreview]);
 
   useEffect(() => {
     const el = toastRef.current;
@@ -198,7 +184,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   }, []);
 
   useEffect(() => {
-    if (!toastOpen || !lastDeleted || toastPaused || txDialogOpen || syncDialogOpen || importPreview) {
+    if (!toastOpen || !lastDeleted || toastPaused || txDialogOpen || importPreview) {
       return undefined;
     }
 
@@ -209,7 +195,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     }, UNDO_TOAST_MS);
 
     return () => window.clearTimeout(timer);
-  }, [toastOpen, lastDeleted, toastPaused, txDialogOpen, syncDialogOpen, importPreview]);
+  }, [toastOpen, lastDeleted, toastPaused, txDialogOpen, importPreview]);
 
   useEffect(() => {
     if (!quickFeedback) return undefined;
@@ -221,35 +207,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     if (!quickText.trim()) return null;
     return parseQuickInput(quickText, getTodayISO());
   }, [quickText]);
-
-  function handleConnectCloud(nextPin) {
-    savePin(nextPin);
-    setSyncPin(nextPin);
-    syncFromCloud(nextPin);
-  }
-
-  function handleDisconnectCloud() {
-    savePin('');
-    setSyncPin('');
-    setSyncStatus('offline');
-    setSyncError('');
-    setUnsyncedLocalCount(0);
-  }
-
-  async function handleUploadLocalToCloud() {
-    if (!syncPin || transactions.length === 0) return;
-    setSyncStatus('syncing');
-    setSyncError('');
-    try {
-      await createCloudTransactions(syncPin, transactions);
-      setUnsyncedLocalCount(0);
-      await syncFromCloud(syncPin);
-      announce('Đã đẩy dữ liệu lên Cloud');
-    } catch (err) {
-      setSyncStatus('error');
-      setSyncError(err.message || 'Đẩy dữ liệu thất bại.');
-    }
-  }
 
   async function handleQuickSubmit(e) {
     e.preventDefault();
@@ -279,9 +236,8 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       });
 
       if (syncPin && syncStatus === 'connected') {
-        createCloudTransactions(syncPin, [newItem]).catch((err) => {
+        createCloudTransactions(syncPin, [newItem]).catch(() => {
           setSyncStatus('error');
-          setSyncError(err.message);
         });
       }
       return;
@@ -291,9 +247,9 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     if (!syncPin || syncStatus !== 'connected') {
       setQuickFeedback({
         kind: 'err',
-        text: 'Kết nối Cloud để dùng AI tách nhiều món.',
+        text: 'Kết nối Cloud trong Cài đặt để dùng AI tách nhiều món.',
       });
-      setSyncDialogOpen(true);
+      onOpenSettings?.();
       return;
     }
 
@@ -363,7 +319,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       announce(`Đã nhập ${freshItems.length} khoản chi từ sao kê`);
     } catch (err) {
       setSyncStatus('error');
-      setSyncError(err.message || 'Lỗi đẩy sao kê lên Cloud.');
       setQuickFeedback({
         kind: 'err',
         text: `Đã lưu trên máy, nhưng đồng bộ Cloud lỗi: ${err.message}`,
@@ -382,9 +337,9 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     if (!syncPin || syncStatus !== 'connected') {
       setQuickFeedback({
         kind: 'err',
-        text: 'Kết nối Cloud để dùng AI đọc hóa đơn.',
+        text: 'Kết nối Cloud trong Cài đặt để dùng AI đọc hóa đơn.',
       });
-      setSyncDialogOpen(true);
+      onOpenSettings?.();
       return;
     }
 
@@ -426,9 +381,8 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     announce(`Đã xóa khoản chi ${formatVND(item.amount)}`, { hasActions: true });
 
     if (syncPin && syncStatus === 'connected') {
-      deleteCloudTransaction(syncPin, item.id).catch((err) => {
+      deleteCloudTransaction(syncPin, item.id).catch(() => {
         setSyncStatus('error');
-        setSyncError(err.message);
       });
     }
   }
@@ -448,9 +402,8 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     announce(`Đã khôi phục khoản chi ${formatVND(item.amount)}`);
 
     if (syncPin && syncStatus === 'connected') {
-      createCloudTransactions(syncPin, [item]).catch((err) => {
+      createCloudTransactions(syncPin, [item]).catch(() => {
         setSyncStatus('error');
-        setSyncError(err.message);
       });
     }
   }
@@ -495,9 +448,8 @@ export default function ExpenseView({ autoFocusQuick = false }) {
       announce(`Đã lưu khoản chi ${formatVND(savedTx.amount)}`);
 
       if (syncPin && syncStatus === 'connected') {
-        createCloudTransactions(syncPin, [savedTx]).catch((err) => {
+        createCloudTransactions(syncPin, [savedTx]).catch(() => {
           setSyncStatus('error');
-          setSyncError(err.message);
         });
       }
       return;
@@ -510,9 +462,8 @@ export default function ExpenseView({ autoFocusQuick = false }) {
     announce(`Đã lưu thay đổi ${formatVND(savedTx.amount)}`);
 
     if (syncPin && syncStatus === 'connected') {
-      updateCloudTransaction(syncPin, savedTx).catch((err) => {
+      updateCloudTransaction(syncPin, savedTx).catch(() => {
         setSyncStatus('error');
-        setSyncError(err.message);
       });
     }
   }
@@ -614,14 +565,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
   );
 
   const monthLabel = selectedMonth.split('-').reverse().join('/');
-  const syncDotClass =
-    syncStatus === 'connected'
-      ? 'is-ok'
-      : syncStatus === 'error'
-        ? 'is-err'
-        : syncStatus === 'syncing'
-          ? 'is-busy'
-          : 'is-off';
 
   return (
     <div className="expense-view">
@@ -629,27 +572,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         <p className="toolbar-caption">Chi tiêu theo ngày</p>
 
         <div className="toolbar-controls">
-          <button
-            type="button"
-            className="btn-sync-pill"
-            onClick={() => {
-              setToastOpen(false);
-              setSyncDialogOpen(true);
-            }}
-            aria-label="Cài đặt đồng bộ Cloud và iPhone"
-          >
-            <span className={`sync-dot ${syncDotClass}`} aria-hidden="true" />
-            <span>
-              {syncStatus === 'connected'
-                ? 'Cloud'
-                : syncStatus === 'syncing'
-                  ? 'Đang tải...'
-                  : syncStatus === 'error'
-                    ? 'Lỗi Cloud'
-                    : 'Đồng bộ'}
-            </span>
-          </button>
-
           <search className="month-filter">
             <label htmlFor="month-select" className="visually-hidden">
               Chọn tháng xem thống kê
@@ -1028,19 +950,6 @@ export default function ExpenseView({ autoFocusQuick = false }) {
         onClose={() => setImportPreview(null)}
       />
 
-      <SyncDialog
-        open={syncDialogOpen}
-        pin={syncPin}
-        syncStatus={syncStatus}
-        syncError={syncError}
-        localCount={unsyncedLocalCount}
-        onConnect={handleConnectCloud}
-        onDisconnect={handleDisconnectCloud}
-        onSyncNow={() => syncFromCloud(syncPin)}
-        onUploadLocal={handleUploadLocalToCloud}
-        onClose={() => setSyncDialogOpen(false)}
-      />
-
       {/* Thông báo Hoàn tác xóa (Top Layer qua Popover API + fallback) */}
       <div className="toast-region" role="region" aria-label="Thông báo">
         <div
@@ -1049,7 +958,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
           popover="manual"
           className="undo-toast"
           data-open={
-            toastOpen && lastDeleted && !txDialogOpen && !syncDialogOpen && !importPreview
+            toastOpen && lastDeleted && !txDialogOpen && !importPreview
               ? 'true'
               : 'false'
           }

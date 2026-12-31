@@ -6,9 +6,9 @@
 
 ## Tính năng hiện có
 
-### 1. Tổng quan (Home Dashboard — màn hình mặc định)
-- Tóm tắt nhanh **Hôm nay · TB/ngày · Tháng này** cùng các ngày chi tiêu gần nhất, ghi nhanh 1 dòng ngay tại màn hình chính.
-- Truy cập nhanh Tài liệu gần đây và Mindmap học tập.
+### 1. Tổng quan & Cài đặt chung (`⚙`)
+- Màn hình mặc định tóm tắt nhanh **Hôm nay · TB/ngày · Tháng này** cùng các ngày chi tiêu gần nhất, ghi nhanh 1 dòng ngay tại màn hình chính, truy cập nhanh Tài liệu gần đây và Mindmap học tập.
+- **Nút Cài đặt chung (`⚙`) ở góc phải thanh đầu trang** (kèm chấm trạng thái xanh/xám): mở hộp thoại `<dialog>` tập trung quản lý **Đồng bộ Cloud (Mã PIN `APP_SECRET`, trạng thái `D1 / PIN / AI`, nút `Đồng bộ tất cả ngay` cho cả Chi tiêu · Tài liệu · Mindmap)** thay vì ẩn riêng trong tab Chi tiêu.
 
 ### 2. Chi tiêu theo ngày
 - **Tổng quan gọn tập trung theo ngày:** 3 thẻ **Hôm nay** (hoặc **Ngày cao nhất** khi xem tháng cũ) · **TB / ngày** · **Tổng chi tháng** — bỏ toàn bộ phần Thu tiền, Danh mục & Quy tắc kiểm toán rườm rà.
@@ -21,7 +21,7 @@
   - **Năm:** 12 tháng **T1–T12** trong năm đang xem (gom xếp chồng theo 6 bậc màu, bấm cột tháng để đổi tháng & khoan sâu `Xem ngày ›`).
   - **Tất cả:** tổng hợp theo từng năm có dữ liệu (bấm cột năm để khoan sâu `Xem tháng ›`).
 - **Danh sách gọn từng ngày:** mỗi ngày mặc định hiển thị 1 dòng (`Ngày · số lượt · Tổng chi`) dùng thẻ `<details>` chuẩn web, chạm vào mới bung các khoản nhỏ (kèm chấm & màu khớp 6 bậc trên biểu đồ, giờ, ghi chú, sửa/xóa và Undo toast); tìm kiếm theo ghi chú/số tiền tự động bung ngày khớp.
-- **Đồng bộ đám mây (Cloudflare D1):** bảo vệ bằng Mã PIN (`APP_SECRET`), hỗ trợ API `/api/quick` cho Apple Shortcuts.
+- **Đồng bộ đám mây (Cloudflare D1):** bảo vệ bằng Mã PIN (`APP_SECRET`), quản lý tập trung tại nút **Cài đặt (`⚙`)** trên thanh đầu trang.
 
 ### 3. Tài liệu (Docs — kiểu Notion / Google Docs)
 - Danh sách gọn kiểu Notion (chỉ hiện **Tiêu đề + giờ cập nhật**), tìm kiếm được cả trong nội dung bài.
@@ -93,7 +93,7 @@ MyApp/
 ├── sample/                     # (Chỉ lưu cục bộ, bị chặn bởi .gitignore) File mẫu test sao kê / hóa đơn
 └── src/
     ├── main.jsx                # Điểm khởi chạy React
-    ├── App.jsx                 # Điều hướng 4 tab: Tổng quan · Tài liệu · Mindmap · Chi tiêu
+    ├── App.jsx                 # Điều hướng 4 tab + nút Cài đặt chung (⚙) trên đầu trang
     ├── api.js                  # Giao tiếp API đồng bộ Cloudflare D1
     ├── constants.js            # Các khóa lưu trữ cục bộ
     ├── htmlSanitizer.js        # Làm sạch HTML an toàn cho trình soạn thảo Tài liệu
@@ -109,7 +109,7 @@ MyApp/
         ├── ExpenseChart.jsx            # Biểu đồ cột chi tiêu Tháng / Năm / Tất cả
         ├── EditTransactionDialog.jsx   # Modal ghi & sửa khoản chi (số tiền, ngày, giờ, ghi chú)
         ├── ImportStatementDialog.jsx   # Xem trước & nhập khoản chi từ Excel
-        ├── SyncDialog.jsx              # Kết nối Cloud (PIN) & đồng bộ D1
+        ├── SettingsDialog.jsx          # Modal Cài đặt chung: kết nối Cloud (PIN) & đồng bộ toàn bộ D1
         ├── DocsView.jsx                # Trình soạn thảo Tài liệu WYSIWYG
         ├── MindmapView.jsx             # Đồ thị Mindmap kiểu Neo4j (SVG + lực vật lý + đồng bộ D1)
         └── HarborLogo.jsx              # Logo SVG động Aoi Minato
