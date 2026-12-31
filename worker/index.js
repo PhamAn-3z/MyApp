@@ -137,6 +137,15 @@ async function ensureSchema(db) {
       ON mindmaps(updated_at DESC)
     `),
     db.prepare(`
+      CREATE TABLE IF NOT EXISTS mindmap_folders (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL DEFAULT '',
+        color TEXT NOT NULL DEFAULT '#2563eb',
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `),
+    db.prepare(`
       CREATE TABLE IF NOT EXISTS media_blobs (
         id TEXT PRIMARY KEY,
         mime_type TEXT NOT NULL,
@@ -215,10 +224,28 @@ function base64ToBytes(b64) {
   return bytes;
 }
 
+function sanitizeMindmapFolder(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim().slice(0, 80) || crypto.randomUUID();
+  const name = String(raw.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (!name) return null;
+  const rawColor = String(raw.color || '').trim();
+  const color = /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor : '#2563eb';
+  const now = Date.now();
+  const createdAt = Number.isFinite(Number(raw.createdAt))
+    ? Math.round(Number(raw.createdAt))
+    : now;
+  const updatedAt = Number.isFinite(Number(raw.updatedAt))
+    ? Math.round(Number(raw.updatedAt))
+    : now;
+  return { id, name, color, createdAt, updatedAt };
+}
+
 function sanitizeMindmap(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '').trim().slice(0, 80) || crypto.randomUUID();
   const name = String(raw.name || '').trim().slice(0, 160) || 'Sơ đồ chưa đặt tên';
+  const folderId = String(raw.folderId || '').trim().slice(0, 80);
 
   const rawNodes = Array.isArray(raw.nodes) ? raw.nodes.slice(0, 500) : [];
   const nodeIds = new Set();
@@ -285,15 +312,16 @@ function sanitizeMindmap(raw) {
     ? Math.round(Number(raw.updatedAt))
     : now;
 
-  return { id, name, nodes, edges, createdAt, updatedAt };
+  return { id, name, folderId, nodes, edges, createdAt, updatedAt };
 }
 
 function parseMindmapRow(row) {
-  let payload = { nodes: [], edges: [] };
+  let payload = { folderId: '', nodes: [], edges: [] };
   try {
     const parsed = JSON.parse(row.data || '{}');
     if (parsed && typeof parsed === 'object') {
       payload = {
+        folderId: typeof parsed.folderId === 'string' ? parsed.folderId.trim() : '',
         nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
         edges: Array.isArray(parsed.edges) ? parsed.edges : [],
       };
@@ -304,6 +332,7 @@ function parseMindmapRow(row) {
   return {
     id: row.id,
     name: row.name || 'Sơ đồ chưa đặt tên',
+    folderId: payload.folderId,
     nodes: payload.nodes,
     edges: payload.edges,
     createdAt: row.createdAt,
@@ -958,14 +987,20 @@ async function handleApiRequest(request, env, url) {
     }
   }
 
-  // 7. GET / POST / PUT / DELETE /api/mindmaps -> Mindmap dạng đồ thị (Nodes + Edges) đồng bộ D1
+  // 7. GET / POST / PUT / DELETE /api/mindmaps & /api/mindmap-folders -> Mindmap + Thư mục môn học đồng bộ D1
   if (path === '/api/mindmaps' && method === 'GET') {
-    const { results } = await env.DB.prepare(
-      'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
-    ).all();
+    const [mapsRes, foldersRes] = await Promise.all([
+      env.DB.prepare(
+        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
+      ).all(),
+      env.DB.prepare(
+        'SELECT id, name, color, created_at AS createdAt, updated_at AS updatedAt FROM mindmap_folders ORDER BY name COLLATE NOCASE ASC',
+      ).all(),
+    ]);
     return jsonResponse({
       ok: true,
-      mindmaps: (results || []).map(parseMindmapRow),
+      mindmaps: (mapsRes.results || []).map(parseMindmapRow),
+      folders: foldersRes.results || [],
     });
   }
 
@@ -986,7 +1021,7 @@ async function handleApiRequest(request, env, url) {
         stmt.bind(
           m.id,
           m.name,
-          JSON.stringify({ nodes: m.nodes, edges: m.edges }),
+          JSON.stringify({ folderId: m.folderId || '', nodes: m.nodes, edges: m.edges }),
           m.createdAt,
           m.updatedAt,
         ),
@@ -1012,7 +1047,7 @@ async function handleApiRequest(request, env, url) {
         .bind(
           map.id,
           map.name,
-          JSON.stringify({ nodes: map.nodes, edges: map.edges }),
+          JSON.stringify({ folderId: map.folderId || '', nodes: map.nodes, edges: map.edges }),
           map.createdAt,
           map.updatedAt,
         )
@@ -1044,7 +1079,11 @@ async function handleApiRequest(request, env, url) {
         .bind(
           updated.id,
           updated.name,
-          JSON.stringify({ nodes: updated.nodes, edges: updated.edges }),
+          JSON.stringify({
+            folderId: updated.folderId || '',
+            nodes: updated.nodes,
+            edges: updated.edges,
+          }),
           updated.createdAt,
           updated.updatedAt,
         )
@@ -1054,6 +1093,72 @@ async function handleApiRequest(request, env, url) {
 
     if (method === 'DELETE') {
       await env.DB.prepare('DELETE FROM mindmaps WHERE id = ?1').bind(id).run();
+      return jsonResponse({ ok: true, id });
+    }
+  }
+
+  // 7b. Thư mục Mindmap (/api/mindmap-folders)
+  if (path === '/api/mindmap-folders' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const rawList = Array.isArray(body?.folders) ? body.folders : body ? [body] : [];
+    const validFolders = rawList.map(sanitizeMindmapFolder).filter(Boolean);
+    if (validFolders.length === 0) {
+      return jsonResponse({ ok: false, error: 'Dữ liệu thư mục không hợp lệ.' }, 400);
+    }
+
+    const stmt = env.DB.prepare(`
+      INSERT OR REPLACE INTO mindmap_folders (id, name, color, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5)
+    `);
+    await env.DB.batch(
+      validFolders.map((f) => stmt.bind(f.id, f.name, f.color, f.createdAt, f.updatedAt)),
+    );
+    return jsonResponse({ ok: true, folders: validFolders }, 201);
+  }
+
+  const folderIdMatch = path.match(/^\/api\/mindmap-folders\/([^/]+)$/);
+  if (folderIdMatch) {
+    const id = decodeURIComponent(folderIdMatch[1]);
+
+    if (method === 'PUT') {
+      const body = await request.json().catch(() => null);
+      const folder = sanitizeMindmapFolder({ ...body, id });
+      if (!folder) {
+        return jsonResponse({ ok: false, error: 'Tên thư mục không hợp lệ.' }, 400);
+      }
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO mindmap_folders (id, name, color, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5)
+      `)
+        .bind(folder.id, folder.name, folder.color, folder.createdAt, folder.updatedAt)
+        .run();
+      return jsonResponse({ ok: true, folder });
+    }
+
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM mindmap_folders WHERE id = ?1').bind(id).run();
+      // Đưa các sơ đồ từng thuộc thư mục này về gốc (không xóa sơ đồ)
+      const { results } = await env.DB.prepare(
+        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps',
+      ).all();
+      const affected = (results || [])
+        .map(parseMindmapRow)
+        .filter((m) => m.folderId === id);
+      if (affected.length > 0) {
+        const now = Date.now();
+        const updStmt = env.DB.prepare(
+          'UPDATE mindmaps SET data = ?1, updated_at = ?2 WHERE id = ?3',
+        );
+        await env.DB.batch(
+          affected.map((m) =>
+            updStmt.bind(
+              JSON.stringify({ folderId: '', nodes: m.nodes, edges: m.edges }),
+              now,
+              m.id,
+            ),
+          ),
+        );
+      }
       return jsonResponse({ ok: true, id });
     }
   }

@@ -14,8 +14,11 @@ import { DOCS_STORAGE_KEY, STORAGE_KEY } from '../constants.js';
 import {
   countMindmapNodes,
   createGraphMap,
+  loadStoredMindmapFolders,
   loadStoredMindmaps,
+  mergeMindmapFoldersByTimestamp,
   mergeMindmapsByTimestamp,
+  saveStoredMindmapFolders,
   saveStoredMindmaps,
 } from '../mindmapGraph.js';
 import {
@@ -66,6 +69,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
   const [transactions, setTransactions] = useState(() => loadStoredList(STORAGE_KEY));
   const [docs, setDocs] = useState(() => loadStoredList(DOCS_STORAGE_KEY));
   const [maps, setMaps] = useState(() => loadStoredMindmaps());
+  const [folders, setFolders] = useState(() => loadStoredMindmapFolders());
   const [cloudReady, setCloudReady] = useState(() => Boolean(loadSavedPin()));
 
   const [quickText, setQuickText] = useState('');
@@ -111,6 +115,15 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
         const mergedMaps = mergeMindmapsByTimestamp(loadStoredMindmaps(), mapRes.mindmaps);
         setMaps(mergedMaps);
         saveStoredMindmaps(mergedMaps);
+      }
+
+      if (mapRes && Array.isArray(mapRes.folders)) {
+        const mergedFolders = mergeMindmapFoldersByTimestamp(
+          loadStoredMindmapFolders(),
+          mapRes.folders,
+        );
+        setFolders(mergedFolders);
+        saveStoredMindmapFolders(mergedFolders);
       }
 
       setCloudReady(Boolean(txRes || docRes || mapRes));
@@ -165,6 +178,8 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
     () => docs.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 4),
     [docs],
   );
+
+  const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
 
   async function handleQuickAdd(e) {
     e.preventDefault();
@@ -462,6 +477,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
               <ul className="home-mm-list">
                 {maps.slice(0, 4).map((m) => {
                   const nodeCount = countMindmapNodes(m);
+                  const mapFolder = m.folderId ? folderById.get(m.folderId) || null : null;
                   return (
                     <li key={m.id}>
                       <button
@@ -469,8 +485,15 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
                         className="home-mm-item"
                         onClick={() => onOpenMindmap(m.id)}
                       >
-                        <span className="home-mm-dot" aria-hidden="true" />
+                        <span
+                          className="home-mm-dot"
+                          style={mapFolder ? { backgroundColor: mapFolder.color } : undefined}
+                          aria-hidden="true"
+                        />
                         <span className="home-mm-name">{m.name}</span>
+                        {mapFolder && (
+                          <span className="home-mm-folder">{mapFolder.name}</span>
+                        )}
                         <span className="home-mm-count">{nodeCount} nút</span>
                         <span className="home-mm-arrow" aria-hidden="true">→</span>
                       </button>

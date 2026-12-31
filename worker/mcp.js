@@ -350,10 +350,15 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
     patch?.name !== undefined && String(patch.name).trim()
       ? String(patch.name).trim()
       : currentMap.name;
+  const nextFolderId =
+    patch?.folderId !== undefined
+      ? String(patch.folderId || '').trim()
+      : currentMap.folderId || '';
 
   return sanitizeMindmap({
     id: currentMap.id,
     name: nextName,
+    folderId: nextFolderId,
     nodes: Array.from(nodesById.values()),
     edges: Array.from(edgesById.values()),
     createdAt: currentMap.createdAt,
@@ -376,10 +381,15 @@ const MCP_TOOLS = [
   {
     name: 'list_mindmaps',
     description:
-      'List all Mindmap graphs with compact stats (id, name, nodeCount, edgeCount, masteredCount). Always call this before get_mindmap.',
+      'List Mindmap subject folders and Mindmap graphs with compact stats (id, name, folder, nodeCount, edgeCount, masteredCount). Optionally filter by folder name or ID.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        folder: {
+          type: 'string',
+          description: 'Optional folder name or ID to filter by (use "none" for uncategorized maps)',
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -404,6 +414,10 @@ const MCP_TOOLS = [
       type: 'object',
       properties: {
         name: { type: 'string', description: 'Topic/title of the mindmap' },
+        folder: {
+          type: 'string',
+          description: 'Optional subject folder name (reuses existing folder or creates a new one)',
+        },
         nodes: {
           type: 'array',
           description: 'Optional initial nodes',
@@ -452,6 +466,10 @@ const MCP_TOOLS = [
       properties: {
         id: { type: 'string', description: 'Target Mindmap ID' },
         name: { type: 'string', description: 'Optional new name for the mindmap' },
+        folder: {
+          type: 'string',
+          description: 'Optional subject folder name (pass "" to move out to uncategorized root)',
+        },
         upsertNodes: {
           type: 'array',
           description: 'Nodes to insert (new/omitted id) or partially update (existing id)',
@@ -594,10 +612,12 @@ function toolResult(data, isError = false) {
   };
 }
 
-function formatCompactMindmap(map) {
+function formatCompactMindmap(map, folderById = null) {
+  const folderName = map.folderId && folderById ? folderById.get(map.folderId)?.name || '' : '';
   return {
     id: map.id,
     name: map.name,
+    ...(folderName ? { folder: folderName, folderId: map.folderId } : {}),
     updatedAt: map.updatedAt,
     nodes: (map.nodes || []).map((n) => ({
       id: n.id,
@@ -621,6 +641,38 @@ function formatCompactMindmap(map) {
   };
 }
 
+async function loadFolderMap(db) {
+  const { results } = await db
+    .prepare('SELECT id, name, color FROM mindmap_folders ORDER BY name COLLATE NOCASE ASC')
+    .all();
+  const list = results || [];
+  const byId = new Map(list.map((f) => [f.id, f]));
+  return { list, byId };
+}
+
+async function resolveOrCreateFolderId(db, rawFolder) {
+  if (rawFolder === undefined) return undefined;
+  const clean = String(rawFolder || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  if (!clean) return '';
+
+  const { list } = await loadFolderMap(db);
+  const byIdMatch = list.find((f) => f.id === clean);
+  if (byIdMatch) return byIdMatch.id;
+  const byNameMatch = list.find((f) => f.name.toLowerCase() === clean.toLowerCase());
+  if (byNameMatch) return byNameMatch.id;
+
+  const now = Date.now();
+  const newId = `folder_${crypto.randomUUID().slice(0, 8)}`;
+  const color = GRAPH_PALETTE_HEX[list.length % GRAPH_PALETTE_HEX.length];
+  await db
+    .prepare(
+      'INSERT INTO mindmap_folders (id, name, color, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)',
+    )
+    .bind(newId, clean, color, now, now)
+    .run();
+  return newId;
+}
+
 async function buildWorkspaceOverview(env, deps) {
   const { parseMindmapRow, getTodayVN } = deps;
   const todayVN = getTodayVN();
@@ -628,9 +680,12 @@ async function buildWorkspaceOverview(env, deps) {
   const from = `${currentMonth}-01`;
   const to = `${currentMonth}-31`;
 
-  const [mapsRes, docsRes, txRes] = await Promise.all([
+  const [mapsRes, foldersRes, docsRes, txRes] = await Promise.all([
     env.DB.prepare(
       'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
+    ).all(),
+    env.DB.prepare(
+      'SELECT id, name, color FROM mindmap_folders ORDER BY name COLLATE NOCASE ASC',
     ).all(),
     env.DB.prepare(
       'SELECT id, title, content, excerpt, updated_at AS updatedAt FROM documents WHERE ai_visible = 1 ORDER BY updated_at DESC',
@@ -665,16 +720,34 @@ async function buildWorkspaceOverview(env, deps) {
       updatedAt: d.updatedAt,
     }));
 
-  const mindmaps = (mapsRes.results || []).slice(0, 15).map((row) => {
-    const m = parseMindmapRow(row);
+  const folderList = foldersRes.results || [];
+  const folderById = new Map(folderList.map((f) => [f.id, f]));
+  const mapCountByFolder = new Map();
+
+  const parsedMaps = (mapsRes.results || []).map(parseMindmapRow);
+  for (const m of parsedMaps) {
+    if (m.folderId && folderById.has(m.folderId)) {
+      mapCountByFolder.set(m.folderId, (mapCountByFolder.get(m.folderId) || 0) + 1);
+    }
+  }
+
+  const mindmapFolders = folderList.map((f) => ({
+    id: f.id,
+    name: f.name,
+    mapCount: mapCountByFolder.get(f.id) || 0,
+  }));
+
+  const mindmaps = parsedMaps.slice(0, 15).map((m) => {
     const counts = [0, 0, 0, 0];
     for (const n of m.nodes) {
       const lv = Math.max(0, Math.min(3, Math.round(Number(n.progress) || 0)));
       counts[lv] += 1;
     }
+    const folderName = m.folderId ? folderById.get(m.folderId)?.name || '' : '';
     return {
       id: m.id,
       name: m.name,
+      ...(folderName ? { folder: folderName } : {}),
       nodeCount: m.nodes.length,
       edgeCount: m.edges.length,
       progress: {
@@ -705,6 +778,7 @@ async function buildWorkspaceOverview(env, deps) {
           personalContextHint:
             'Chưa có trang Tài liệu tên "AI Context" được bật quyền "AI đọc được". Người dùng có thể tự tạo trang này và bật công tắc chia sẻ cho AI trong tab Tài liệu.',
         }),
+    ...(mindmapFolders.length > 0 ? { mindmapFolders } : {}),
     mindmaps,
     recentDocs,
     spendingThisMonth: {
@@ -734,44 +808,78 @@ async function executeMcpTool(name, args, env, deps) {
     }
 
     case 'list_mindmaps': {
-      const { results } = await env.DB.prepare(
-        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
-      ).all();
-      const summary = (results || []).map((row) => {
-        const m = parseMindmapRow(row);
+      const [mapsRes, folderData] = await Promise.all([
+        env.DB.prepare(
+          'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
+        ).all(),
+        loadFolderMap(env.DB),
+      ]);
+      const folderFilter = String(input.folder || '').trim().toLowerCase();
+      const allMaps = (mapsRes.results || []).map(parseMindmapRow);
+      const countByFolder = new Map();
+      for (const m of allMaps) {
+        if (m.folderId && folderData.byId.has(m.folderId)) {
+          countByFolder.set(m.folderId, (countByFolder.get(m.folderId) || 0) + 1);
+        }
+      }
+
+      const filtered = allMaps.filter((m) => {
+        if (!folderFilter) return true;
+        const folderObj = m.folderId ? folderData.byId.get(m.folderId) : null;
+        if (folderFilter === 'none') return !folderObj;
+        return (
+          (folderObj && folderObj.id.toLowerCase() === folderFilter) ||
+          (folderObj && folderObj.name.toLowerCase().includes(folderFilter))
+        );
+      });
+
+      const summary = filtered.map((m) => {
         const masteredCount = m.nodes.filter((n) => Number(n.progress) >= 3).length;
+        const folderObj = m.folderId ? folderData.byId.get(m.folderId) : null;
         return {
           id: m.id,
           name: m.name,
+          ...(folderObj ? { folder: folderObj.name, folderId: folderObj.id } : {}),
           nodeCount: m.nodes.length,
           edgeCount: m.edges.length,
           masteredCount,
           updatedAt: m.updatedAt,
         };
       });
-      return toolResult({ count: summary.length, mindmaps: summary });
+      const folders = folderData.list.map((f) => ({
+        id: f.id,
+        name: f.name,
+        mapCount: countByFolder.get(f.id) || 0,
+      }));
+      return toolResult({ folders, count: summary.length, mindmaps: summary });
     }
 
     case 'get_mindmap': {
       const id = String(input.id || '').trim();
       if (!id) return toolResult('Thiếu id sơ đồ.', true);
-      const row = await env.DB.prepare(
-        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps WHERE id = ?1',
-      )
-        .bind(id)
-        .first();
+      const [row, folderData] = await Promise.all([
+        env.DB.prepare(
+          'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps WHERE id = ?1',
+        )
+          .bind(id)
+          .first(),
+        loadFolderMap(env.DB),
+      ]);
       if (!row) return toolResult(`Không tìm thấy sơ đồ id="${id}".`, true);
-      return toolResult(formatCompactMindmap(parseMindmapRow(row)));
+      return toolResult(formatCompactMindmap(parseMindmapRow(row), folderData.byId));
     }
 
     case 'create_mindmap': {
       const mapName = String(input.name || '').trim();
       if (!mapName) return toolResult('Thiếu tên sơ đồ (name).', true);
 
+      const resolvedFolderId =
+        input.folder !== undefined ? await resolveOrCreateFolderId(env.DB, input.folder) : '';
       const now = Date.now();
       const blank = {
         id: crypto.randomUUID(),
         name: mapName,
+        folderId: resolvedFolderId || '',
         nodes: [],
         edges: [],
         createdAt: now,
@@ -785,6 +893,7 @@ async function executeMcpTool(name, args, env, deps) {
         blank,
         {
           name: mapName,
+          folderId: resolvedFolderId || '',
           upsertNodes: initialNodes,
           upsertEdges: Array.isArray(input.edges) ? input.edges : [],
         },
@@ -798,15 +907,20 @@ async function executeMcpTool(name, args, env, deps) {
         .bind(
           created.id,
           created.name,
-          JSON.stringify({ nodes: created.nodes, edges: created.edges }),
+          JSON.stringify({
+            folderId: created.folderId || '',
+            nodes: created.nodes,
+            edges: created.edges,
+          }),
           created.createdAt,
           created.updatedAt,
         )
         .run();
 
+      const folderData = await loadFolderMap(env.DB);
       return toolResult({
         message: `Đã tạo sơ đồ "${created.name}" (${created.nodes.length} nút, ${created.edges.length} quan hệ).`,
-        mindmap: formatCompactMindmap(created),
+        mindmap: formatCompactMindmap(created, folderData.byId),
       });
     }
 
@@ -822,7 +936,13 @@ async function executeMcpTool(name, args, env, deps) {
       if (!row) return toolResult(`Không tìm thấy sơ đồ id="${id}".`, true);
 
       const current = parseMindmapRow(row);
-      const updated = applyMindmapPatch(current, input, sanitizeMindmap);
+      const nextFolderId =
+        input.folder !== undefined
+          ? await resolveOrCreateFolderId(env.DB, input.folder)
+          : undefined;
+      const patchPayload =
+        nextFolderId !== undefined ? { ...input, folderId: nextFolderId } : input;
+      const updated = applyMindmapPatch(current, patchPayload, sanitizeMindmap);
       if (!updated) return toolResult('Dữ liệu patch không hợp lệ.', true);
 
       await env.DB.prepare(`
@@ -832,15 +952,20 @@ async function executeMcpTool(name, args, env, deps) {
         .bind(
           updated.id,
           updated.name,
-          JSON.stringify({ nodes: updated.nodes, edges: updated.edges }),
+          JSON.stringify({
+            folderId: updated.folderId || '',
+            nodes: updated.nodes,
+            edges: updated.edges,
+          }),
           updated.createdAt,
           updated.updatedAt,
         )
         .run();
 
+      const folderData = await loadFolderMap(env.DB);
       return toolResult({
         message: `Đã cập nhật sơ đồ "${updated.name}" (${updated.nodes.length} nút, ${updated.edges.length} quan hệ).`,
-        mindmap: formatCompactMindmap(updated),
+        mindmap: formatCompactMindmap(updated, folderData.byId),
       });
     }
 

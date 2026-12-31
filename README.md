@@ -29,10 +29,11 @@
 - Chống XSS (`setHTML` / `DOMPurify` + lọc tầng server), tự động lưu & đồng bộ Cloudflare D1, tự hỏi xác nhận trước khi xóa tài liệu có nội dung (trang trống xóa ngay 1 chạm).
 - **Quyền riêng tư với AI (Default-Deny, chặn cứng ở server):** mọi trang Tài liệu mặc định **Ẩn với AI** (`ai_visible = 0`); AI qua MCP chỉ thấy và đọc đúng những trang bạn chủ động bấm bật công tắc **`AI đọc được`** ngay đầu trang (trang được chia sẻ hiện nhãn nhỏ `AI` trong danh sách).
 
-### 4. Mindmap dạng đồ thị kiểu Neo4j
+### 4. Mindmap dạng đồ thị kiểu Neo4j & Thư mục theo môn
+- **Màn hình Thư mục & Sơ đồ kiểu Google Drive (`MindmapLibrary`):** chia Mindmap theo từng **Thư mục môn học** (1 cấp, tự tạo/đổi tên/đổi màu/xóa thư mục — xóa thư mục tự đưa sơ đồ ra ngoài, không làm mất dữ liệu); thẻ thư mục & thẻ sơ đồ hiện thanh tiến độ 4 màu thu gọn, chuyển thư mục trong 1 chạm, tìm kiếm xuyên suốt mọi môn; bấm vào sơ đồ mở khung đồ thị toàn màn hình kèm nút quay lại đúng thư mục.
 - **Đồ thị mạng (Nodes & Relationships):** Mỗi **Nút** tách 2 lớp màu trực quan — **viền ngoài dày** chỉ **Nội dung / Chủ đề** (8 màu, khớp màu chip `:Label`), **màu nền bên trong** theo dõi **4 mức Tiến độ học dựa trên bằng chứng hành động** (`Chưa học` trắng → `Đã hiểu` vàng → `Làm được` xanh dương → `Đã vững` xanh lá đậm; nút có ảnh đại diện tròn hiển thị chấm tiến độ kèm dấu tích ở góc dưới phải); kèm thanh tiến độ xếp chồng 4 màu và bộ lọc theo mức tiến độ trong Tổng quan. Ngoài ra mỗi nút có Tên (tự ngắt 2 dòng theo độ rộng thị giác), Ghi chú và **nhiều Ảnh nội dung** (chọn file & dán `Ctrl + V`, xem phóng to & xóa ảnh an toàn trong Lightbox `<dialog>`). Các **Quan hệ** là mũi tên có hướng kèm tên quan hệ (VD `DÙNG`, `THUỘC`, `LIÊN QUAN`), nối nhiều-nhiều, tự uốn cong khi có nhiều quan hệ giữa cùng 2 nút hoặc tự nối chính mình, tách rõ nút sửa quan hệ và nhảy nút kề.
 - **Lực vật lý (Force-directed) bằng SVG thuần (0 thư viện nặng):** Kéo thả nút tự chọn và làm các nút liên kết nhún giãn tự nhiên rồi ghim tại vị trí đặt (có thể bỏ ghim hoặc bấm **Mở ghim & tự sắp xếp**); hỗ trợ kéo nền (pan), cuộn chuột/chụm 2 ngón (zoom trên iPhone), tự căn vừa khung theo kích thước màn hình, dải chip Nhãn 1 hàng vuốt ngang và tìm kiếm nhanh kèm xóa lọc.
-- **Đồng bộ Cloudflare D1 & kho ảnh tách biệt (`/api/media`):** Tự động lưu & đồng bộ đồ thị giữa Windows và iPhone qua `/api/mindmaps` (tự chuyển đổi an toàn sơ đồ cây cũ); ảnh được nén WebP/JPEG ngay trên trình duyệt, lưu đệm cục bộ bằng **IndexedDB** (0 làm đầy `localStorage`) và đồng bộ qua bảng `media_blobs` trong D1 (có sẵn cổng `env.MEDIA_BUCKET` để chuyển sang Cloudflare R2 10 GB bất cứ lúc nào mà không cần sửa frontend).
+- **Đồng bộ Cloudflare D1 & kho ảnh tách biệt (`/api/media`):** Tự động lưu & đồng bộ cả thư mục (`mindmap_folders`, `/api/mindmap-folders`) lẫn đồ thị (`/api/mindmaps`) giữa Windows, iPhone và cổng AI MCP; ảnh được nén WebP/JPEG ngay trên trình duyệt, lưu đệm cục bộ bằng **IndexedDB** (0 làm đầy `localStorage`) và đồng bộ qua bảng `media_blobs` trong D1 (có sẵn cổng `env.MEDIA_BUCKET` để chuyển sang Cloudflare R2 10 GB bất cứ lúc nào mà không cần sửa frontend).
 
 ### 5. App Windows độc lập (`desktop/`) & Chrome Extension (`extension/`)
 - **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** mã nguồn độc lập 100% (không phụ thuộc `extension/`, không giả lập `chrome.*`), tự do phát triển riêng cho Windows:
@@ -56,7 +57,7 @@
 ## Công nghệ sử dụng
 
 - **Frontend (PWA):** React 19 + Vite 6 + CSS thuần (không phụ thuộc thư viện biểu đồ nặng).
-- **Backend & Database:** Cloudflare Workers (`worker/index.js`) + Cloudflare D1 (`transactions`, `account_rules`, `categories`, `documents`, `mindmaps`, `media_blobs` — sẵn sàng cổng Cloudflare R2 `MEDIA_BUCKET`).
+- **Backend & Database:** Cloudflare Workers (`worker/index.js`) + Cloudflare D1 (`transactions`, `account_rules`, `categories`, `documents`, `mindmaps`, `mindmap_folders`, `media_blobs` — sẵn sàng cổng Cloudflare R2 `MEDIA_BUCKET`).
 - **Windows Desktop App:** Python 3.12 + `pywebview` (dùng nhân Edge WebView2 có sẵn của Windows) + `Pillow`.
 - **AI (tùy chọn):** Gemini API (chuỗi dự phòng Flash Lite / Flash) dùng qua biến bí mật trên Worker.
 
@@ -111,6 +112,7 @@ MyApp/
         ├── ImportStatementDialog.jsx   # Xem trước & nhập khoản chi từ Excel
         ├── SettingsDialog.jsx          # Modal Cài đặt chung: kết nối Cloud (PIN) & đồng bộ toàn bộ D1
         ├── DocsView.jsx                # Trình soạn thảo Tài liệu WYSIWYG
+        ├── MindmapLibrary.jsx          # Màn hình Thư mục môn học & Sơ đồ kiểu Google Drive
         ├── MindmapView.jsx             # Đồ thị Mindmap kiểu Neo4j (SVG + lực vật lý + đồng bộ D1)
         └── HarborLogo.jsx              # Logo SVG động Aoi Minato
 ```

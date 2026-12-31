@@ -134,6 +134,29 @@ export function deleteCloudMindmap(pin, id) {
   });
 }
 
+export function saveCloudMindmapFolder(pin, folder) {
+  return apiRequest(`/api/mindmap-folders/${encodeURIComponent(folder.id)}`, {
+    method: 'PUT',
+    pin,
+    body: folder,
+  });
+}
+
+export function saveCloudMindmapFoldersBatch(pin, folders) {
+  return apiRequest('/api/mindmap-folders', {
+    method: 'POST',
+    pin,
+    body: { folders },
+  });
+}
+
+export function deleteCloudMindmapFolder(pin, id) {
+  return apiRequest(`/api/mindmap-folders/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    pin,
+  });
+}
+
 export function uploadCloudMedia(pin, payload) {
   return apiRequest('/api/media', {
     method: 'POST',

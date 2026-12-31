@@ -7,13 +7,17 @@ import {
   fetchHealth,
   loadSavedPin,
   saveCloudDocsBatch,
+  saveCloudMindmapFoldersBatch,
   saveCloudMindmapsBatch,
   savePin,
 } from '../api.js';
 import { DOCS_STORAGE_KEY, STORAGE_KEY } from '../constants.js';
 import {
+  loadStoredMindmapFolders,
   loadStoredMindmaps,
+  mergeMindmapFoldersByTimestamp,
   mergeMindmapsByTimestamp,
+  saveStoredMindmapFolders,
   saveStoredMindmaps,
 } from '../mindmapGraph.js';
 
@@ -156,7 +160,22 @@ export default function SettingsDialog({ open, onClose, onSyncChanged }) {
         saveJsonList(DOCS_STORAGE_KEY, mergedDocs);
       }
 
-      // 3. Mindmap: gộp theo updatedAt, đẩy bản mới hơn trên máy lên Cloud nếu cần
+      // 3. Mindmap & Thư mục: gộp theo updatedAt, đẩy bản mới hơn trên máy lên Cloud nếu cần
+      const cloudFolders = Array.isArray(mapRes.folders) ? mapRes.folders : [];
+      const localFolders = loadStoredMindmapFolders();
+      const mergedFolders = mergeMindmapFoldersByTimestamp(localFolders, cloudFolders);
+      const cloudFolderById = new Map(cloudFolders.map((f) => [f.id, f]));
+      const foldersToPush = mergedFolders.filter((f) => {
+        const c = cloudFolderById.get(f.id);
+        return !c || (f.updatedAt || 0) > (c.updatedAt || 0);
+      });
+      if (foldersToPush.length > 0) {
+        await saveCloudMindmapFoldersBatch(pinToUse, foldersToPush);
+      }
+      if (mergedFolders.length > 0 || cloudFolders.length > 0) {
+        saveStoredMindmapFolders(mergedFolders);
+      }
+
       const cloudMaps = Array.isArray(mapRes.mindmaps) ? mapRes.mindmaps : [];
       const localMaps = loadStoredMindmaps();
       const meaningfulLocalMaps =

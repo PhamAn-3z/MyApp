@@ -1,4 +1,4 @@
-import { MINDMAP_STORAGE_KEY } from './constants.js';
+import { MINDMAP_FOLDERS_STORAGE_KEY, MINDMAP_STORAGE_KEY } from './constants.js';
 
 export const NODE_RADIUS = 32;
 
@@ -59,7 +59,7 @@ export function getContrastTextHex(hex) {
 }
 
 // Tạo sơ đồ mới ở dạng đồ thị (nodes + edges)
-export function createGraphMap(name, { withInitialNode = true } = {}) {
+export function createGraphMap(name, { withInitialNode = true, folderId = '' } = {}) {
   const now = Date.now();
   const cleanName = String(name || '').trim() || 'Sơ đồ mới';
   const nodes = withInitialNode
@@ -83,6 +83,7 @@ export function createGraphMap(name, { withInitialNode = true } = {}) {
   return {
     id: createGraphId('map'),
     name: cleanName,
+    folderId: String(folderId || '').trim(),
     nodes,
     edges: [],
     createdAt: now,
@@ -139,6 +140,7 @@ function migrateTreeToGraph(rawMap) {
   return {
     id: String(rawMap.id || createGraphId('map')),
     name: String(rawMap.name || rawMap.root?.title || 'Sơ đồ').trim(),
+    folderId: typeof rawMap.folderId === 'string' ? rawMap.folderId.trim() : '',
     nodes,
     edges,
     createdAt: Number(rawMap.createdAt) || now,
@@ -210,11 +212,91 @@ export function normalizeMindmap(raw) {
   return {
     id: String(raw.id || createGraphId('map')).trim(),
     name: String(raw.name || 'Sơ đồ chưa đặt tên').trim(),
+    folderId: typeof raw.folderId === 'string' ? raw.folderId.trim() : '',
     nodes,
     edges,
     createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : now,
     updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : now,
   };
+}
+
+export function summarizeMapProgress(map) {
+  const counts = PROGRESS_LEVELS.map(() => 0);
+  const nodes = Array.isArray(map?.nodes) ? map.nodes : [];
+  for (const n of nodes) {
+    counts[normalizeProgress(n.progress)] += 1;
+  }
+  return {
+    total: nodes.length,
+    counts,
+    mastered: counts[MAX_PROGRESS_LEVEL] || 0,
+  };
+}
+
+export function createMindmapFolder(name, color = DEFAULT_NODE_COLOR) {
+  const now = Date.now();
+  return {
+    id: createGraphId('folder'),
+    name: String(name || '').trim().slice(0, 80) || 'Thư mục mới',
+    color: isValidHexColor(color) ? color : DEFAULT_NODE_COLOR,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function normalizeMindmapFolder(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim();
+  const name = String(raw.name || '').trim().slice(0, 80);
+  if (!id || !name) return null;
+  const now = Date.now();
+  return {
+    id,
+    name,
+    color: isValidHexColor(raw.color) ? raw.color : DEFAULT_NODE_COLOR,
+    createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : now,
+    updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : now,
+  };
+}
+
+export function loadStoredMindmapFolders() {
+  try {
+    const raw = localStorage.getItem(MINDMAP_FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map(normalizeMindmapFolder)
+      .filter(Boolean)
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredMindmapFolders(folders) {
+  try {
+    localStorage.setItem(MINDMAP_FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn lưu trữ
+  }
+}
+
+export function mergeMindmapFoldersByTimestamp(localFolders, cloudFolders) {
+  const byId = new Map();
+  for (const f of localFolders) {
+    const norm = normalizeMindmapFolder(f);
+    if (norm?.id) byId.set(norm.id, norm);
+  }
+  for (const f of cloudFolders) {
+    const norm = normalizeMindmapFolder(f);
+    if (!norm?.id) continue;
+    const prev = byId.get(norm.id);
+    if (!prev || (norm.updatedAt || 0) >= (prev.updatedAt || 0)) {
+      byId.set(norm.id, norm);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
 }
 
 export function countMindmapNodes(map) {

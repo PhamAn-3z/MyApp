@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   deleteCloudMindmap,
+  deleteCloudMindmapFolder,
   fetchCloudMindmaps,
   loadSavedPin,
   saveCloudMindmap,
+  saveCloudMindmapFolder,
+  saveCloudMindmapFoldersBatch,
   saveCloudMindmapsBatch,
 } from '../api.js';
 import { removeMedia, resolveMediaUrl, saveMediaFile } from '../mediaStore.js';
@@ -11,21 +14,26 @@ import {
   computeEdgeGeometries,
   createGraphId,
   createGraphMap,
+  createMindmapFolder,
   DEFAULT_NODE_COLOR,
   getContrastTextHex,
   getProgressMeta,
   GRAPH_PALETTE,
+  loadStoredMindmapFolders,
   loadStoredMindmaps,
   MAX_PROGRESS_LEVEL,
+  mergeMindmapFoldersByTimestamp,
   mergeMindmapsByTimestamp,
   NODE_RADIUS,
   normalizeProgress,
   PROGRESS_LEVELS,
+  saveStoredMindmapFolders,
   saveStoredMindmaps,
   stepForceSimulation,
   wrapNodeTitle,
 } from '../mindmapGraph.js';
 import { normalizeText } from '../utils.js';
+import MindmapLibrary from './MindmapLibrary.jsx';
 
 const AUTOSAVE_DELAY_MS = 900;
 const MIN_ZOOM = 0.28;
@@ -57,22 +65,22 @@ function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
 }
 
-function loadInitialMaps() {
-  const stored = loadStoredMindmaps();
-  if (stored.length > 0) return stored;
-  return [createGraphMap('Sơ đồ mới', { withInitialNode: false })];
-}
-
 function prefersReducedMotion() {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export default function MindmapView({ initialMapId = '' }) {
-  const [maps, setMaps] = useState(loadInitialMaps);
+export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
+  const [maps, setMaps] = useState(loadStoredMindmaps);
+  const [folders, setFolders] = useState(loadStoredMindmapFolders);
   const [activeMapId, setActiveMapId] = useState(() => {
-    if (initialMapId && maps.some((m) => m.id === initialMapId)) return initialMapId;
-    return maps[0]?.id || '';
+    const stored = loadStoredMindmaps();
+    return initialMapId && stored.some((m) => m.id === initialMapId) ? initialMapId : '';
+  });
+  const [activeFolderId, setActiveFolderId] = useState(() => {
+    if (!initialMapId) return '';
+    const found = loadStoredMindmaps().find((m) => m.id === initialMapId);
+    return found?.folderId || '';
   });
 
   // Lựa chọn hiện tại trên đồ thị: { kind: 'node' | 'edge', id } | null
@@ -83,11 +91,10 @@ export default function MindmapView({ initialMapId = '' }) {
 
   // Bộ lọc nhãn, tiến độ & tìm kiếm
   const [activeLabelFilter, setActiveLabelFilter] = useState('');
-  const [activeProgressFilter, setActiveProgressFilter] = useState(null); // null | 0..4
+  const [activeProgressFilter, setActiveProgressFilter] = useState(null); // null | 0..3
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Thanh trên: tạo sơ đồ mới & xác nhận xóa sơ đồ inline
-  const [newMapName, setNewMapName] = useState('');
+  // Thanh trên: xác nhận xóa sơ đồ inline & trạng thái đồng bộ
   const [confirmDeleteMapId, setConfirmDeleteMapId] = useState('');
   const [saveState, setSaveState] = useState(() => (loadSavedPin() ? 'synced' : 'local'));
 
@@ -108,6 +115,7 @@ export default function MindmapView({ initialMapId = '' }) {
   const nodeAvatarInputRef = useRef(null);
   const noteImagesInputRef = useRef(null);
   const mapsRef = useRef(maps);
+  const foldersRef = useRef(folders);
   const activeMapIdRef = useRef(activeMapId);
   const viewportRef = useRef(viewport);
   const svgSizeRef = useRef(svgSize);
@@ -145,8 +153,7 @@ export default function MindmapView({ initialMapId = '' }) {
   });
   const activePointersRef = useRef(new Map());
 
-  const selectMapId = useId();
-  const newMapInputId = useId();
+  const editorFolderSelectId = useId();
   const searchInputId = useId();
   const nodeTitleId = useId();
   const nodeLabelId = useId();
@@ -162,6 +169,11 @@ export default function MindmapView({ initialMapId = '' }) {
   }, [maps]);
 
   useEffect(() => {
+    foldersRef.current = folders;
+    saveStoredMindmapFolders(folders);
+  }, [folders]);
+
+  useEffect(() => {
     activeMapIdRef.current = activeMapId;
   }, [activeMapId]);
 
@@ -174,18 +186,32 @@ export default function MindmapView({ initialMapId = '' }) {
   }, [svgSize]);
 
   useEffect(() => {
-    if (initialMapId && mapsRef.current.some((m) => m.id === initialMapId)) {
-      setActiveMapId(initialMapId);
-      setSelection(null);
-      setConnectFromId('');
-      setActiveLabelFilter('');
+    if (initialMapId) {
+      const target = mapsRef.current.find((m) => m.id === initialMapId);
+      if (target) {
+        setActiveMapId(target.id);
+        setActiveFolderId(target.folderId || '');
+        setSelection(null);
+        setConnectFromId('');
+        setActiveLabelFilter('');
+      }
     }
   }, [initialMapId]);
 
+  useEffect(() => {
+    if (resetSignal > 0) {
+      setActiveMapId('');
+      setSelection(null);
+      setConfirmDeleteMapId('');
+    }
+  }, [resetSignal]);
+
   const activeMap = useMemo(
-    () => maps.find((m) => m.id === activeMapId) || maps[0],
+    () => (activeMapId ? maps.find((m) => m.id === activeMapId) || null : null),
     [maps, activeMapId],
   );
+
+  const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
 
   // Căn giữa toàn bộ đồ thị vừa khít khung nhìn (Fit to view)
   const fitGraphToView = useCallback((targetNodes, explicitSize = null) => {
@@ -224,8 +250,18 @@ export default function MindmapView({ initialMapId = '' }) {
     });
   }, []);
 
-  // Theo dõi kích thước khung SVG thực tế; tự căn vừa khung khi mới mở hoặc đổi kích thước màn hình
+  // Theo dõi kích thước khung SVG thực tế; tự căn vừa khung khi mở đồ thị hoặc đổi kích thước màn hình
   useEffect(() => {
+    if (!activeMap?.id) {
+      lastSvgWidthRef.current = 0;
+      simMapIdRef.current = '';
+      if (rafIdRef.current) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = 0;
+      }
+      return undefined;
+    }
+
     const svgEl = svgRef.current;
     if (!svgEl || typeof ResizeObserver === 'undefined') return undefined;
 
@@ -250,7 +286,7 @@ export default function MindmapView({ initialMapId = '' }) {
     const observer = new ResizeObserver(updateSize);
     observer.observe(svgEl);
     return () => observer.disconnect();
-  }, [fitGraphToView]);
+  }, [activeMap?.id, fitGraphToView]);
 
   // Đẩy bản lưu lên Cloudflare D1 (debounce 900ms giống Tài liệu)
   const scheduleCloudSave = useCallback((mapToSave) => {
@@ -283,7 +319,7 @@ export default function MindmapView({ initialMapId = '' }) {
     };
   }, []);
 
-  // Đồng bộ Mindmap từ Cloudflare D1 khi mở tab hoặc quay lại tab
+  // Đồng bộ Mindmap & Thư mục từ Cloudflare D1 khi mở tab hoặc quay lại tab
   const syncMapsFromCloud = useCallback(async () => {
     const pin = loadSavedPin();
     if (!pin) {
@@ -294,10 +330,26 @@ export default function MindmapView({ initialMapId = '' }) {
     try {
       const res = await fetchCloudMindmaps(pin);
       const cloudMaps = Array.isArray(res.mindmaps) ? res.mindmaps : [];
-      const localMaps = mapsRef.current;
+      const cloudFolders = Array.isArray(res.folders) ? res.folders : [];
 
+      // 1. Hợp nhất thư mục môn học
+      const localFolders = foldersRef.current;
+      const mergedFolders = mergeMindmapFoldersByTimestamp(localFolders, cloudFolders);
+      const cloudFolderById = new Map(cloudFolders.map((f) => [f.id, f]));
+      const foldersToPush = mergedFolders.filter((f) => {
+        const c = cloudFolderById.get(f.id);
+        return !c || (f.updatedAt || 0) > (c.updatedAt || 0);
+      });
+      if (foldersToPush.length > 0) {
+        await saveCloudMindmapFoldersBatch(pin, foldersToPush);
+      }
+      if (mergedFolders.length > 0 || cloudFolders.length > 0) {
+        setFolders(mergedFolders);
+      }
+
+      // 2. Hợp nhất sơ đồ Mindmap
+      const localMaps = mapsRef.current;
       if (cloudMaps.length === 0) {
-        // Chỉ đẩy lên Cloud nếu trên máy có sơ đồ thật (có nút hoặc đã đổi tên)
         const nonEmptyLocal = localMaps.filter(
           (m) => m.nodes.length > 0 || m.name !== 'Sơ đồ mới',
         );
@@ -308,16 +360,13 @@ export default function MindmapView({ initialMapId = '' }) {
         return;
       }
 
-      // Loại bỏ bản khởi tạo trống mặc định nếu Cloud đã có sơ đồ thật
       const meaningfulLocal = localMaps.filter(
         (m) => m.nodes.length > 0 || cloudMaps.some((c) => c.id === m.id),
       );
       const merged = mergeMindmapsByTimestamp(meaningfulLocal, cloudMaps);
-      if (merged.length > 0) {
-        setMaps(merged);
-        if (!merged.some((m) => m.id === activeMapIdRef.current)) {
-          setActiveMapId(merged[0].id);
-        }
+      setMaps(merged);
+      if (activeMapIdRef.current && !merged.some((m) => m.id === activeMapIdRef.current)) {
+        setActiveMapId('');
       }
       setSaveState('synced');
     } catch {
@@ -676,28 +725,114 @@ export default function MindmapView({ initialMapId = '' }) {
     return matched;
   }, [activeMap, activeLabelFilter, activeProgressFilter, searchQuery]);
 
-  // --- Các hành động CRUD sơ đồ, nút, cạnh ---
+  // --- Các hành động CRUD thư mục, sơ đồ, nút, cạnh ---
 
-  function handleSelectMap(mapId) {
-    if (!maps.some((m) => m.id === mapId)) return;
-    setActiveMapId(mapId);
+  function handleOpenMap(mapId) {
+    const target = maps.find((m) => m.id === mapId);
+    if (!target) return;
+    setActiveMapId(target.id);
+    if (target.folderId && folderById.has(target.folderId)) {
+      setActiveFolderId(target.folderId);
+    }
   }
 
-  function handleCreateMap(e) {
-    e.preventDefault();
-    const trimmed = newMapName.trim();
+  function handleBackToLibrary() {
+    setActiveMapId('');
+    setSelection(null);
+    setConfirmDeleteMapId('');
+    setConnectFromId('');
+  }
+
+  function handleCreateMap({ name, folderId = '' }) {
+    const trimmed = String(name || '').trim();
     if (!trimmed) return;
 
-    const newMap = createGraphMap(trimmed, { withInitialNode: true });
+    const cleanFolderId = folderId && folderById.has(folderId) ? folderId : '';
+    const newMap = createGraphMap(trimmed, { withInitialNode: true, folderId: cleanFolderId });
     setMaps((prev) => [newMap, ...prev]);
+    setActiveFolderId(cleanFolderId);
     setActiveMapId(newMap.id);
-    setNewMapName('');
     setSelection({ kind: 'node', id: newMap.nodes[0].id });
 
     const pin = loadSavedPin();
     if (pin) {
       setSaveState('saving');
       saveCloudMindmap(pin, newMap)
+        .then(() => setSaveState('synced'))
+        .catch(() => setSaveState('error'));
+    }
+  }
+
+  function handleMoveMap(mapId, nextFolderId) {
+    const cleanFolderId = nextFolderId && folderById.has(nextFolderId) ? nextFolderId : '';
+    let updatedMap = null;
+    setMaps((prev) =>
+      prev.map((m) => {
+        if (m.id !== mapId) return m;
+        updatedMap = { ...m, folderId: cleanFolderId, updatedAt: Date.now() };
+        return updatedMap;
+      }),
+    );
+
+    if (activeMapId === mapId) {
+      setActiveFolderId(cleanFolderId);
+    }
+
+    const pin = loadSavedPin();
+    if (pin && updatedMap) {
+      setSaveState('saving');
+      saveCloudMindmap(pin, updatedMap)
+        .then(() => setSaveState('synced'))
+        .catch(() => setSaveState('error'));
+    }
+  }
+
+  function handleSaveFolder({ id = '', name, color }) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) return;
+
+    let savedFolder = null;
+    if (id) {
+      setFolders((prev) =>
+        prev
+          .map((f) => {
+            if (f.id !== id) return f;
+            savedFolder = { ...f, name: trimmed, color, updatedAt: Date.now() };
+            return savedFolder;
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, 'vi')),
+      );
+    } else {
+      savedFolder = createMindmapFolder(trimmed, color);
+      setFolders((prev) =>
+        [...prev, savedFolder].sort((a, b) => a.name.localeCompare(b.name, 'vi')),
+      );
+    }
+
+    const pin = loadSavedPin();
+    if (pin && savedFolder) {
+      setSaveState('saving');
+      saveCloudMindmapFolder(pin, savedFolder)
+        .then(() => setSaveState('synced'))
+        .catch(() => setSaveState('error'));
+    }
+  }
+
+  function handleDeleteFolder(folderId) {
+    if (!folderId) return;
+    setFolders((prev) => prev.filter((f) => f.id !== folderId));
+    if (activeFolderId === folderId) setActiveFolderId('');
+
+    // Đưa các sơ đồ trong thư mục vừa xóa về gốc (không xóa mất sơ đồ)
+    const now = Date.now();
+    setMaps((prev) =>
+      prev.map((m) => (m.folderId === folderId ? { ...m, folderId: '', updatedAt: now } : m)),
+    );
+
+    const pin = loadSavedPin();
+    if (pin) {
+      setSaveState('saving');
+      deleteCloudMindmapFolder(pin, folderId)
         .then(() => setSaveState('synced'))
         .catch(() => setSaveState('error'));
     }
@@ -721,10 +856,6 @@ export default function MindmapView({ initialMapId = '' }) {
 
     const remaining = maps.filter((m) => m.id !== targetId);
     const deletedMap = maps.find((m) => m.id === targetId);
-    const nextList =
-      remaining.length > 0
-        ? remaining
-        : [createGraphMap('Sơ đồ mới', { withInitialNode: false })];
 
     if (deletedMap) {
       const stillUsed = collectUsedMediaIds(remaining);
@@ -734,8 +865,10 @@ export default function MindmapView({ initialMapId = '' }) {
       }
     }
 
-    setMaps(nextList);
-    setActiveMapId(nextList[0].id);
+    setMaps(remaining);
+    if (activeMapId === targetId) {
+      setActiveMapId('');
+    }
     setSelection(null);
     setConfirmDeleteMapId('');
 
@@ -1386,36 +1519,92 @@ export default function MindmapView({ initialMapId = '' }) {
     inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
+  // Chế độ mặc định: màn hình Thư mục & Sơ đồ kiểu Google Drive (bấm sơ đồ mới mở đồ thị toàn khung)
+  if (!activeMap) {
+    return (
+      <MindmapLibrary
+        maps={maps}
+        folders={folders}
+        activeFolderId={activeFolderId}
+        saveState={saveState}
+        saveLabel={saveLabel}
+        saveShortLabel={saveShortLabel}
+        onSelectFolder={setActiveFolderId}
+        onOpenMap={handleOpenMap}
+        onCreateMap={handleCreateMap}
+        onMoveMap={handleMoveMap}
+        onDeleteMap={executeDeleteMap}
+        onSaveFolder={handleSaveFolder}
+        onDeleteFolder={handleDeleteFolder}
+      />
+    );
+  }
+
+  const activeMapFolder = activeMap.folderId ? folderById.get(activeMap.folderId) || null : null;
+
   return (
     <div className="mindmap-view">
-      {/* Thanh trên: Chọn sơ đồ, trạng thái đồng bộ, tạo sơ đồ mới */}
-      <div className="panel mm-toolbar">
-        <div className="mm-topic-picker">
-          <label htmlFor={selectMapId} className="visually-hidden">
-            Chọn sơ đồ
-          </label>
-          <select
-            id={selectMapId}
-            value={activeMap?.id || ''}
-            onChange={(e) => handleSelectMap(e.target.value)}
+      {/* Thanh trên chế độ Đồ thị: Quay lại thư mục, tên sơ đồ, chuyển môn nhanh & đồng bộ */}
+      <div className="panel mm-editor-bar">
+        <div className="mm-editor-left">
+          <button
+            type="button"
+            className="mm-back-btn"
+            onClick={handleBackToLibrary}
+            aria-label={
+              activeMapFolder ? `Quay lại thư mục ${activeMapFolder.name}` : 'Quay lại danh sách Mindmap'
+            }
           >
-            {maps.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name} ({m.nodes.length})
-              </option>
-            ))}
-          </select>
+            <span aria-hidden="true">←</span>
+            {activeMapFolder ? (
+              <>
+                <span
+                  className="mm-folder-dot"
+                  style={{ backgroundColor: activeMapFolder.color }}
+                  aria-hidden="true"
+                />
+                <span className="mm-back-label">{activeMapFolder.name}</span>
+              </>
+            ) : (
+              <span className="mm-back-label">Mindmap</span>
+            )}
+          </button>
 
-          <span
-            className={`mm-sync-pill is-${saveState}`}
-            title={saveLabel}
-          >
+          <h2 className="mm-editor-title" title={activeMap.name}>
+            {activeMap.name}
+          </h2>
+        </div>
+
+        <div className="mm-editor-right">
+          {folders.length > 0 && (
+            <>
+              <label htmlFor={editorFolderSelectId} className="visually-hidden">
+                Thư mục của sơ đồ
+              </label>
+              <select
+                id={editorFolderSelectId}
+                className="mm-editor-folder-select"
+                value={activeMapFolder ? activeMapFolder.id : ''}
+                onChange={(e) => handleMoveMap(activeMap.id, e.target.value)}
+                title="Chuyển sơ đồ sang thư mục khác"
+              >
+                <option value="">Chưa phân loại</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    📁 {f.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
+          <span className={`mm-sync-pill is-${saveState}`} title={saveLabel}>
             <span className="mm-sync-dot" aria-hidden="true" />
             <span className="mm-sync-text-full">{saveLabel}</span>
             <span className="mm-sync-text-short">{saveShortLabel}</span>
           </span>
 
-          {confirmDeleteMapId === activeMap?.id ? (
+          {confirmDeleteMapId === activeMap.id ? (
             <div className="mm-delete-confirm" role="group" aria-label="Xác nhận xóa sơ đồ">
               <button
                 type="button"
@@ -1437,7 +1626,7 @@ export default function MindmapView({ initialMapId = '' }) {
               type="button"
               className="mm-icon-trash"
               onClick={handleRequestDeleteMap}
-              aria-label={`Xóa sơ đồ ${activeMap?.name || ''}`}
+              aria-label={`Xóa sơ đồ ${activeMap.name}`}
               title="Xóa sơ đồ này"
             >
               <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1450,26 +1639,6 @@ export default function MindmapView({ initialMapId = '' }) {
             </button>
           )}
         </div>
-
-        <form className="mm-create-form" onSubmit={handleCreateMap}>
-          <label htmlFor={newMapInputId} className="visually-hidden">
-            Tên sơ đồ mới
-          </label>
-          <input
-            id={newMapInputId}
-            type="text"
-            placeholder="Tạo sơ đồ mới..."
-            value={newMapName}
-            onChange={(e) => setNewMapName(e.target.value)}
-          />
-          <button
-            type="submit"
-            className="btn-primary mm-create-btn"
-            disabled={!newMapName.trim()}
-          >
-            + Tạo mới
-          </button>
-        </form>
       </div>
 
       {/* Bố cục chính: Đồ thị mạng (trái) + Bảng Chi tiết (phải) */}

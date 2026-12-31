@@ -30,6 +30,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState(initial.tab);
   const [focusQuick, setFocusQuick] = useState(initial.focusQuick);
   const [targetMapId, setTargetMapId] = useState('');
+  const [mindmapResetTick, setMindmapResetTick] = useState(0);
   const [targetDocId, setTargetDocId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [cloudConnected, setCloudConnected] = useState(() => Boolean(loadSavedPin()));
@@ -47,6 +48,7 @@ export default function App() {
 
   function handleOpenMindmap(mapId = '') {
     setTargetMapId(mapId);
+    if (!mapId) setMindmapResetTick((n) => n + 1);
     setActiveTab('mindmap');
   }
 
@@ -144,7 +146,7 @@ export default function App() {
         ) : activeTab === 'docs' ? (
           <DocsView initialDocId={targetDocId} />
         ) : activeTab === 'mindmap' ? (
-          <MindmapView initialMapId={targetMapId} />
+          <MindmapView initialMapId={targetMapId} resetSignal={mindmapResetTick} />
         ) : (
           <ExpenseView
             autoFocusQuick={focusQuick}
