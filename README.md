@@ -43,6 +43,14 @@
   - Dịch & OCR tiếng Nhật/Trung trực tiếp trong trình duyệt.
   - **Đồng bộ sao kê VietinBank iPay trực tiếp trong RAM (0 file rác):** thẻ `iPay → Aoi Minato` tự hiện khi bạn mở trang `ipay.vietinbank.vn` (chỉ cho phép kích hoạt tại mục `Lịch sử giao dịch`, tuyệt đối không chạy ở trang đăng nhập/chuyển tiền); bấm **Nhận Excel sang AM** rồi bấm **Xuất Excel** trên iPay → Extension bắt gói `.xlsx` trong RAM trước khi Chrome lưu xuống ổ cứng, lọc khoản chi & chống trùng rồi đẩy thẳng lên Cloudflare D1.
 
+### 6. Cổng MCP cho AI (`/mcp` & `mcp/stdio-bridge.mjs`)
+- **AI-native & tiết kiệm token:** Thay vì để AI chụp ảnh/bấm UI, Aoi Minato mở sẵn **Remote MCP Server** chuẩn Streamable HTTP (JSON-RPC 2.0) ngay tại `https://aoi-minato.flugel.workers.dev/mcp` (bảo vệ bằng `Authorization: Bearer <PIN>`), kèm REST `PATCH /api/mindmaps/:id` để cập nhật tăng dần từng nút/cạnh/tiến độ.
+- **10 công cụ tinh gọn:**
+  - *Mindmap:* `list_mindmaps`, `get_mindmap`, `create_mindmap`, `patch_mindmap` (tự xếp tọa độ, chấm tiến độ `0..3` mà không ghi đè dữ liệu cũ).
+  - *Tài liệu:* `list_docs`, `get_doc`, `save_doc` (hỗ trợ Markdown gọn → HTML sạch và nối thêm cuối bài `mode: "append"`).
+  - *Chi tiêu:* `get_spending_summary` (tính sẵn tổng & theo ngày trên server), `list_expenses`, `add_expense`.
+- **Cầu nối Stdio 0 thư viện ngoài (`mcp/stdio-bridge.mjs`):** Gắn trực tiếp vào Antigravity (`~/.gemini/config/mcp_config.json`) hoặc Claude Desktop bằng Node.js sẵn có trên Windows (Mã PIN chỉ lưu trong biến môi trường cục bộ, không đưa lên GitHub).
+
 ## Công nghệ sử dụng
 
 - **Frontend (PWA):** React 19 + Vite 6 + CSS thuần (không phụ thuộc thư viện biểu đồ nặng).
@@ -64,7 +72,10 @@ MyApp/
 ├── shared/
 │   └── quickParser.js          # Bộ tách câu nhập nhanh dùng chung Frontend & Worker
 ├── worker/
-│   └── index.js                # API Cloudflare Worker + D1 + Gemini fallback
+│   ├── index.js                # API Cloudflare Worker + D1 + Gemini fallback + định tuyến /mcp
+│   └── mcp.js                  # MCP Server (Streamable HTTP, 10 tools tiết kiệm token cho AI)
+├── mcp/
+│   └── stdio-bridge.mjs        # Cầu nối Stdio <-> Streamable HTTP (0 thư viện ngoài) cho Antigravity/Claude
 ├── desktop/                    # App Windows độc lập 100% (Python + Edge WebView2)
 │   ├── app.py                  # Backend Windows: phím tắt Alt+Q, Win32 Clipboard watcher, Always-on-Top
 │   ├── snip_overlay.py         # Khung kéo chụp độc lập 100% trong RAM (hỗ trợ DPI/đa màn hình)
@@ -118,3 +129,23 @@ MyApp/
    ```
 2. Tạo shortcut ngoài Desktop: `.\desktop\create-shortcut.ps1`
 3. Mở app bằng shortcut **Aoi Minato Dịch** trên Desktop (hoặc chạy `desktop\launch.vbs`).
+
+### Kết nối AI qua MCP (Antigravity / Claude Desktop)
+Thêm đoạn sau vào `~/.gemini/config/mcp_config.json` (Windows: `C:\Users\<TenMay>\.gemini\config\mcp_config.json`) và thay `<MÃ_PIN_CỦA_BẠN>`:
+
+```json
+{
+  "mcpServers": {
+    "aoi-minato": {
+      "command": "node",
+      "args": ["d:/MyApp/mcp/stdio-bridge.mjs"],
+      "env": {
+        "AM_URL": "https://aoi-minato.flugel.workers.dev/mcp",
+        "AM_PIN": "<MÃ_PIN_CỦA_BẠN>"
+      }
+    }
+  }
+}
+```
+
+Với các MCP client hỗ trợ trực tiếp **Streamable HTTP + Bearer Header**, chỉ cần trỏ thẳng tới `https://aoi-minato.flugel.workers.dev/mcp` kèm header `Authorization: Bearer <MÃ_PIN_CỦA_BẠN>`.

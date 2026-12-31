@@ -3,6 +3,7 @@ import {
   INCOME_CATEGORIES,
   parseQuickInput,
 } from '../shared/quickParser.js';
+import { applyMindmapPatch, handleMcpRequest } from './mcp.js';
 
 const AI_MODELS = [
   'gemini-3.5-flash-lite',
@@ -981,6 +982,38 @@ async function handleApiRequest(request, env, url) {
       return jsonResponse({ ok: true, mindmap: map });
     }
 
+    if (method === 'PATCH') {
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== 'object') {
+        return jsonResponse({ ok: false, error: 'Dữ liệu patch không hợp lệ.' }, 400);
+      }
+      const row = await env.DB.prepare(
+        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps WHERE id = ?1',
+      )
+        .bind(id)
+        .first();
+      if (!row) {
+        return jsonResponse({ ok: false, error: 'Không tìm thấy sơ đồ.' }, 404);
+      }
+      const updated = applyMindmapPatch(parseMindmapRow(row), body, sanitizeMindmap);
+      if (!updated) {
+        return jsonResponse({ ok: false, error: 'Không thể áp dụng patch.' }, 400);
+      }
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO mindmaps (id, name, data, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5)
+      `)
+        .bind(
+          updated.id,
+          updated.name,
+          JSON.stringify({ nodes: updated.nodes, edges: updated.edges }),
+          updated.createdAt,
+          updated.updatedAt,
+        )
+        .run();
+      return jsonResponse({ ok: true, mindmap: updated });
+    }
+
     if (method === 'DELETE') {
       await env.DB.prepare('DELETE FROM mindmaps WHERE id = ?1').bind(id).run();
       return jsonResponse({ ok: true, id });
@@ -1104,6 +1137,34 @@ async function dbBatchRules(db, stmt, rules) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    // Cổng MCP (Model Context Protocol - Streamable HTTP) cho AI kết nối trực tiếp
+    if (url.pathname === '/mcp') {
+      try {
+        if (!env.APP_SECRET || !env.DB) {
+          return jsonResponse(
+            { ok: false, error: 'Chưa cấu hình APP_SECRET hoặc Cloudflare D1.' },
+            503,
+          );
+        }
+        const pin = extractPin(request);
+        if (!pin || !timingSafeEqual(pin, env.APP_SECRET)) {
+          return jsonResponse({ ok: false, error: 'Sai Mã PIN đồng bộ.' }, 401);
+        }
+        await ensureSchema(env.DB);
+        return await handleMcpRequest(request, env, {
+          sanitizeMindmap,
+          parseMindmapRow,
+          sanitizeDoc,
+          sanitizeTransaction,
+          insertTransactions,
+          getTodayVN,
+        });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: `Lỗi MCP server: ${err.message}` }, 500);
+      }
+    }
+
     if (url.pathname.startsWith('/api/')) {
       try {
         return await handleApiRequest(request, env, url);
@@ -1112,7 +1173,7 @@ export default {
       }
     }
 
-    // Mọi đường dẫn không phải /api/ -> phục vụ web tĩnh (React PWA)
+    // Mọi đường dẫn không phải /api/ và /mcp -> phục vụ web tĩnh (React PWA)
     return env.ASSETS.fetch(request);
   },
 };

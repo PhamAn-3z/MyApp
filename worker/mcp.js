@@ -1,0 +1,1049 @@
+import { parseQuickInput } from '../shared/quickParser.js';
+
+const SUPPORTED_PROTOCOL_VERSIONS = new Set([
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+]);
+
+const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
+
+const SERVER_INFO = {
+  name: 'aoi-minato',
+  version: '1.0.0',
+};
+
+const SERVER_INSTRUCTIONS = [
+  'Aoi Minato personal workspace (Mindmap graph, Docs, Daily Expenses).',
+  'Mindmap node progress levels: 0=Chưa học, 1=Đã hiểu, 2=Làm được, 3=Đã vững.',
+  'Prefer list_* and get_spending_summary first to minimize tokens; use patch_mindmap for incremental edits.',
+].join(' ');
+
+const GRAPH_PALETTE_HEX = [
+  '#2563eb',
+  '#0f766e',
+  '#7c3aed',
+  '#be185d',
+  '#c2410c',
+  '#b45309',
+  '#15803d',
+  '#475569',
+];
+
+const PROGRESS_LABELS = ['Chưa học', 'Đã hiểu', 'Làm được', 'Đã vững'];
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatInlineMarkdown(text) {
+  let out = escapeHtml(text);
+  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  return out;
+}
+
+// Chuyển Markdown gọn (từ AI) sang HTML tương thích với trình soạn thảo DocsView
+export function markdownToDocHtml(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return '<p><br></p>';
+  // Nếu đã là HTML hợp lệ do người gọi tự truyền -> giữ nguyên (vẫn qua stripUnsafeHtmlServer ở sanitizeDoc)
+  if (/^<(h[1-3]|p|ul|ol|blockquote|pre|div)\b/i.test(text)) {
+    return text;
+  }
+
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  const html = [];
+  let inUl = false;
+  let inOl = false;
+  let inCheck = false;
+  let inCode = false;
+  let codeBuf = [];
+
+  const closeLists = () => {
+    if (inUl) {
+      html.push('</ul>');
+      inUl = false;
+    }
+    if (inOl) {
+      html.push('</ol>');
+      inOl = false;
+    }
+    if (inCheck) {
+      html.push('</ul>');
+      inCheck = false;
+    }
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    if (trimmed.startsWith('```')) {
+      closeLists();
+      if (inCode) {
+        html.push(`<pre>${escapeHtml(codeBuf.join('\n'))}</pre>`);
+        codeBuf = [];
+        inCode = false;
+      } else {
+        inCode = true;
+      }
+      continue;
+    }
+
+    if (inCode) {
+      codeBuf.push(line);
+      continue;
+    }
+
+    if (!trimmed) {
+      closeLists();
+      continue;
+    }
+
+    if (trimmed.startsWith('# ')) {
+      closeLists();
+      html.push(`<h1>${formatInlineMarkdown(trimmed.slice(2).trim())}</h1>`);
+      continue;
+    }
+    if (trimmed.startsWith('## ') || trimmed.startsWith('### ')) {
+      closeLists();
+      const content = trimmed.replace(/^#{2,3}\s+/, '');
+      html.push(`<h2>${formatInlineMarkdown(content)}</h2>`);
+      continue;
+    }
+    if (trimmed.startsWith('> ')) {
+      closeLists();
+      html.push(`<blockquote>${formatInlineMarkdown(trimmed.slice(2).trim())}</blockquote>`);
+      continue;
+    }
+
+    const checkMatch = trimmed.match(/^[-*]\s+\[([ xX])\]\s+(.+)$/);
+    if (checkMatch) {
+      if (inUl || inOl) closeLists();
+      if (!inCheck) {
+        html.push('<ul class="doc-checklist">');
+        inCheck = true;
+      }
+      const checked = checkMatch[1].toLowerCase() === 'x';
+      html.push(
+        `<li class="doc-check-item${checked ? ' is-checked' : ''}">${formatInlineMarkdown(checkMatch[2])}</li>`,
+      );
+      continue;
+    }
+
+    const ulMatch = trimmed.match(/^[-*]\s+(.+)$/);
+    if (ulMatch) {
+      if (inOl || inCheck) closeLists();
+      if (!inUl) {
+        html.push('<ul>');
+        inUl = true;
+      }
+      html.push(`<li>${formatInlineMarkdown(ulMatch[1])}</li>`);
+      continue;
+    }
+
+    const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+    if (olMatch) {
+      if (inUl || inCheck) closeLists();
+      if (!inOl) {
+        html.push('<ol>');
+        inOl = true;
+      }
+      html.push(`<li>${formatInlineMarkdown(olMatch[1])}</li>`);
+      continue;
+    }
+
+    closeLists();
+    html.push(`<p>${formatInlineMarkdown(trimmed)}</p>`);
+  }
+
+  if (inCode && codeBuf.length > 0) {
+    html.push(`<pre>${escapeHtml(codeBuf.join('\n'))}</pre>`);
+  }
+  closeLists();
+
+  return html.length > 0 ? html.join('') : '<p><br></p>';
+}
+
+// Chuyển HTML tài liệu sang văn bản gọn nhẹ giúp AI đọc tiết kiệm token
+function htmlToReadableText(rawHtml) {
+  return String(rawHtml || '')
+    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '\n# $1\n')
+    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '\n## $1\n')
+    .replace(/<li[^>]*class="[^"]*is-checked[^"]*"[^>]*>([\s\S]*?)<\/li>/gi, '- [x] $1\n')
+    .replace(/<li[^>]*class="[^"]*doc-check-item[^"]*"[^>]*>([\s\S]*?)<\/li>/gi, '- [ ] $1\n')
+    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '- $1\n')
+    .replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, '\n> $1\n')
+    .replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, '\n```\n$1\n```\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// Tính tọa độ rải vòng tròn gọn cho nút mới khi AI không truyền x, y
+function pickNextNodePosition(existingNodes, indexHint = 0) {
+  if (existingNodes.length === 0) return { x: 0, y: 0 };
+  const idx = existingNodes.length + indexHint;
+  const ring = Math.floor((idx - 1) / 6) + 1;
+  const posInRing = (idx - 1) % 6;
+  const angle = (posInRing / 6) * Math.PI * 2 + ring * 0.45;
+  const radius = ring * 195;
+  return {
+    x: Math.round(Math.cos(angle) * radius),
+    y: Math.round(Math.sin(angle) * radius),
+  };
+}
+
+// Áp dụng cập nhật tăng dần (patch) lên 1 sơ đồ Mindmap — dùng chung cho MCP & REST PATCH /api/mindmaps/:id
+export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
+  const nodesById = new Map((currentMap.nodes || []).map((n) => [n.id, { ...n }]));
+  const edgesById = new Map((currentMap.edges || []).map((e) => [e.id, { ...e }]));
+  const labelColorMap = new Map();
+
+  for (const n of nodesById.values()) {
+    if (n.label && n.color && !labelColorMap.has(n.label.toLowerCase())) {
+      labelColorMap.set(n.label.toLowerCase(), n.color);
+    }
+  }
+
+  // 1. Xóa các nút theo yêu cầu (và tự xóa cạnh liên quan)
+  const deleteNodeIds = Array.isArray(patch?.deleteNodeIds)
+    ? patch.deleteNodeIds.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  const deletedNodeSet = new Set(deleteNodeIds);
+  for (const id of deletedNodeSet) {
+    nodesById.delete(id);
+  }
+  if (deletedNodeSet.size > 0) {
+    for (const [edgeId, edge] of edgesById.entries()) {
+      if (deletedNodeSet.has(edge.source) || deletedNodeSet.has(edge.target)) {
+        edgesById.delete(edgeId);
+      }
+    }
+  }
+
+  // 2. Thêm hoặc cập nhật từng trường của nút (giữ nguyên x, y, imageId, noteImages nếu không truyền)
+  const upsertNodes = Array.isArray(patch?.upsertNodes) ? patch.upsertNodes : [];
+  let addedCount = 0;
+
+  for (const rawNode of upsertNodes) {
+    if (!rawNode || typeof rawNode !== 'object') continue;
+    const explicitId = String(rawNode.id || '').trim();
+    const existing = explicitId ? nodesById.get(explicitId) : null;
+
+    if (existing) {
+      const updated = { ...existing };
+      if (rawNode.title !== undefined) updated.title = String(rawNode.title);
+      if (rawNode.label !== undefined) updated.label = String(rawNode.label).trim();
+      if (rawNode.color !== undefined) updated.color = String(rawNode.color).trim();
+      if (rawNode.progress !== undefined) updated.progress = Number(rawNode.progress);
+      if (rawNode.note !== undefined) updated.note = String(rawNode.note);
+      if (Number.isFinite(Number(rawNode.x))) updated.x = Number(rawNode.x);
+      if (Number.isFinite(Number(rawNode.y))) updated.y = Number(rawNode.y);
+      if (rawNode.pinned !== undefined) updated.pinned = Boolean(rawNode.pinned);
+      nodesById.set(updated.id, updated);
+    } else {
+      const newId = explicitId || `node_${crypto.randomUUID().slice(0, 8)}`;
+      const cleanLabel = String(rawNode.label || '').trim();
+      let color = String(rawNode.color || '').trim();
+      if (!/^#[0-9a-f]{6}$/i.test(color)) {
+        if (cleanLabel && labelColorMap.has(cleanLabel.toLowerCase())) {
+          color = labelColorMap.get(cleanLabel.toLowerCase());
+        } else {
+          color = GRAPH_PALETTE_HEX[nodesById.size % GRAPH_PALETTE_HEX.length];
+        }
+      }
+      if (cleanLabel && !labelColorMap.has(cleanLabel.toLowerCase())) {
+        labelColorMap.set(cleanLabel.toLowerCase(), color);
+      }
+
+      const fallbackPos = pickNextNodePosition(Array.from(nodesById.values()), addedCount);
+      addedCount += 1;
+
+      nodesById.set(newId, {
+        id: newId,
+        title: String(rawNode.title || 'Nút mới'),
+        label: cleanLabel,
+        color,
+        progress: Number.isFinite(Number(rawNode.progress)) ? Number(rawNode.progress) : 0,
+        note: String(rawNode.note || ''),
+        imageId: '',
+        noteImages: [],
+        x: Number.isFinite(Number(rawNode.x)) ? Number(rawNode.x) : fallbackPos.x,
+        y: Number.isFinite(Number(rawNode.y)) ? Number(rawNode.y) : fallbackPos.y,
+        pinned: Boolean(rawNode.pinned),
+      });
+    }
+  }
+
+  // Hỗ trợ tra nút theo ID hoặc theo tiêu đề (giúp AI nối cạnh mượt khi vừa tạo nút)
+  const titleToNodeId = new Map();
+  for (const n of nodesById.values()) {
+    const key = String(n.title || '').trim().toLowerCase();
+    if (key && !titleToNodeId.has(key)) titleToNodeId.set(key, n.id);
+  }
+  const resolveNodeId = (ref) => {
+    const clean = String(ref || '').trim();
+    if (!clean) return '';
+    if (nodesById.has(clean)) return clean;
+    return titleToNodeId.get(clean.toLowerCase()) || '';
+  };
+
+  // 3. Xóa các cạnh theo ID
+  const deleteEdgeIds = Array.isArray(patch?.deleteEdgeIds)
+    ? patch.deleteEdgeIds.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  for (const id of deleteEdgeIds) {
+    edgesById.delete(id);
+  }
+
+  // 4. Thêm hoặc cập nhật các cạnh quan hệ (tránh tạo trùng source + target + type)
+  const upsertEdges = Array.isArray(patch?.upsertEdges) ? patch.upsertEdges : [];
+  for (const rawEdge of upsertEdges) {
+    if (!rawEdge || typeof rawEdge !== 'object') continue;
+    const explicitId = String(rawEdge.id || '').trim();
+    const existing = explicitId ? edgesById.get(explicitId) : null;
+
+    if (existing) {
+      const nextSource = rawEdge.source !== undefined ? resolveNodeId(rawEdge.source) : existing.source;
+      const nextTarget = rawEdge.target !== undefined ? resolveNodeId(rawEdge.target) : existing.target;
+      if (!nextSource || !nextTarget) continue;
+      edgesById.set(existing.id, {
+        ...existing,
+        source: nextSource,
+        target: nextTarget,
+        type: rawEdge.type !== undefined ? String(rawEdge.type).trim() : existing.type,
+      });
+    } else {
+      const source = resolveNodeId(rawEdge.source);
+      const target = resolveNodeId(rawEdge.target);
+      if (!source || !target) continue;
+      const type = String(rawEdge.type || '').trim();
+
+      const dup = Array.from(edgesById.values()).find(
+        (e) => e.source === source && e.target === target && e.type.toLowerCase() === type.toLowerCase(),
+      );
+      if (dup) continue;
+
+      const newEdgeId = explicitId || `edge_${crypto.randomUUID().slice(0, 8)}`;
+      edgesById.set(newEdgeId, { id: newEdgeId, source, target, type });
+    }
+  }
+
+  const nextName =
+    patch?.name !== undefined && String(patch.name).trim()
+      ? String(patch.name).trim()
+      : currentMap.name;
+
+  return sanitizeMindmap({
+    id: currentMap.id,
+    name: nextName,
+    nodes: Array.from(nodesById.values()),
+    edges: Array.from(edgesById.values()),
+    createdAt: currentMap.createdAt,
+    updatedAt: Date.now(),
+  });
+}
+
+// Định nghĩa 10 công cụ tinh gọn phủ trọn Mindmap, Tài liệu và Chi tiêu (tối ưu tiết kiệm token)
+const MCP_TOOLS = [
+  {
+    name: 'list_mindmaps',
+    description:
+      'List all Mindmap graphs with compact stats (id, name, nodeCount, edgeCount, masteredCount). Always call this before get_mindmap.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_mindmap',
+    description:
+      'Get compact graph details of one Mindmap (nodes with title/label/progress/note and directed edges). Omits layout coordinates and binary image data to save tokens.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Mindmap ID from list_mindmaps' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_mindmap',
+    description:
+      'Create a new Neo4j-style Mindmap graph, optionally with initial nodes and directed edges. Coordinates are auto-arranged.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Topic/title of the mindmap' },
+        nodes: {
+          type: 'array',
+          description: 'Optional initial nodes',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Optional short ID (e.g. "n1") for referencing in edges' },
+              title: { type: 'string' },
+              label: { type: 'string', description: 'Category/tag label (optional)' },
+              color: { type: 'string', description: 'Optional hex border color (#rrggbb)' },
+              progress: {
+                type: 'integer',
+                minimum: 0,
+                maximum: 3,
+                description: '0=Chưa học, 1=Đã hiểu, 2=Làm được, 3=Đã vững',
+              },
+              note: { type: 'string', description: 'Study note / explanation' },
+            },
+            required: ['title'],
+          },
+        },
+        edges: {
+          type: 'array',
+          description: 'Optional directed relationships between nodes',
+          items: {
+            type: 'object',
+            properties: {
+              source: { type: 'string', description: 'Source node ID or exact node title' },
+              target: { type: 'string', description: 'Target node ID or exact node title' },
+              type: { type: 'string', description: 'Short relationship name (e.g. DÙNG, THUỘC, GỌI)' },
+            },
+            required: ['source', 'target'],
+          },
+        },
+      },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'patch_mindmap',
+    description:
+      'Incrementally edit an existing Mindmap without resending untouched nodes. Use to add/edit/delete nodes, update progress (0..3), or add/remove relationships.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Target Mindmap ID' },
+        name: { type: 'string', description: 'Optional new name for the mindmap' },
+        upsertNodes: {
+          type: 'array',
+          description: 'Nodes to insert (new/omitted id) or partially update (existing id)',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              title: { type: 'string' },
+              label: { type: 'string' },
+              color: { type: 'string' },
+              progress: { type: 'integer', minimum: 0, maximum: 3 },
+              note: { type: 'string' },
+            },
+          },
+        },
+        deleteNodeIds: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        upsertEdges: {
+          type: 'array',
+          description: 'Directed edges to insert or update',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              source: { type: 'string', description: 'Source node ID or exact title' },
+              target: { type: 'string', description: 'Target node ID or exact title' },
+              type: { type: 'string' },
+            },
+          },
+        },
+        deleteEdgeIds: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_docs',
+    description:
+      'List personal Docs (title + short excerpt + updatedAt) with optional keyword search.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional search keyword' },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_doc',
+    description: 'Read full readable content of one personal Doc by ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Doc ID from list_docs' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'save_doc',
+    description:
+      'Create a new Doc (omit id) or update/append an existing Doc. Accepts clean Markdown (#, ##, -, 1., - [ ], >, ```, **bold**).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Existing Doc ID to update; omit to create new' },
+        title: { type: 'string', description: 'Document title' },
+        content: { type: 'string', description: 'Markdown or HTML body' },
+        mode: {
+          type: 'string',
+          enum: ['replace', 'append'],
+          description: 'Default "replace". Use "append" to add content to the end of an existing Doc.',
+        },
+      },
+      required: ['content'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_spending_summary',
+    description:
+      'Get compact daily spending totals (expense-only) for a month (YYYY-MM) or date range. Defaults to current month (Vietnam UTC+7).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        month: { type: 'string', description: 'Month in YYYY-MM format (e.g. 2026-12)' },
+        from: { type: 'string', description: 'Start date YYYY-MM-DD (overrides month)' },
+        to: { type: 'string', description: 'End date YYYY-MM-DD (overrides month)' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_expenses',
+    description:
+      'List individual expense transactions filtered by month, date range, or note keyword (default limit 30).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        month: { type: 'string', description: 'Optional YYYY-MM filter' },
+        from: { type: 'string', description: 'Optional YYYY-MM-DD start date' },
+        to: { type: 'string', description: 'Optional YYYY-MM-DD end date' },
+        query: { type: 'string', description: 'Optional keyword in note' },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'add_expense',
+    description:
+      'Record a new personal expense. Provide either quick Vietnamese text (e.g. "45k phở") OR explicit amount (VND integer) + note + optional date (YYYY-MM-DD).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Quick phrase like "45k phở" or "hôm qua 60k xăng"' },
+        amount: { type: 'integer', minimum: 1, description: 'Amount in VND (e.g. 45000)' },
+        note: { type: 'string', description: 'Short description' },
+        date: { type: 'string', description: 'Optional YYYY-MM-DD (defaults to today VN)' },
+      },
+      additionalProperties: false,
+    },
+  },
+];
+
+function toolResult(data, isError = false) {
+  const text = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  return {
+    content: [{ type: 'text', text }],
+    isError,
+  };
+}
+
+function formatCompactMindmap(map) {
+  return {
+    id: map.id,
+    name: map.name,
+    updatedAt: map.updatedAt,
+    nodes: (map.nodes || []).map((n) => ({
+      id: n.id,
+      title: n.title,
+      ...(n.label ? { label: n.label } : {}),
+      color: n.color,
+      progress: n.progress ?? 0,
+      progressLabel: PROGRESS_LABELS[n.progress ?? 0] || 'Chưa học',
+      ...(n.note ? { note: n.note } : {}),
+      ...(n.imageId ? { hasAvatar: true } : {}),
+      ...(Array.isArray(n.noteImages) && n.noteImages.length > 0
+        ? { noteImageCount: n.noteImages.length }
+        : {}),
+    })),
+    edges: (map.edges || []).map((e) => ({
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      ...(e.type ? { type: e.type } : {}),
+    })),
+  };
+}
+
+async function executeMcpTool(name, args, env, deps) {
+  const {
+    sanitizeMindmap,
+    parseMindmapRow,
+    sanitizeDoc,
+    sanitizeTransaction,
+    insertTransactions,
+    getTodayVN,
+  } = deps;
+  const input = args && typeof args === 'object' ? args : {};
+
+  switch (name) {
+    case 'list_mindmaps': {
+      const { results } = await env.DB.prepare(
+        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
+      ).all();
+      const summary = (results || []).map((row) => {
+        const m = parseMindmapRow(row);
+        const masteredCount = m.nodes.filter((n) => Number(n.progress) >= 3).length;
+        return {
+          id: m.id,
+          name: m.name,
+          nodeCount: m.nodes.length,
+          edgeCount: m.edges.length,
+          masteredCount,
+          updatedAt: m.updatedAt,
+        };
+      });
+      return toolResult({ count: summary.length, mindmaps: summary });
+    }
+
+    case 'get_mindmap': {
+      const id = String(input.id || '').trim();
+      if (!id) return toolResult('Thiếu id sơ đồ.', true);
+      const row = await env.DB.prepare(
+        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps WHERE id = ?1',
+      )
+        .bind(id)
+        .first();
+      if (!row) return toolResult(`Không tìm thấy sơ đồ id="${id}".`, true);
+      return toolResult(formatCompactMindmap(parseMindmapRow(row)));
+    }
+
+    case 'create_mindmap': {
+      const mapName = String(input.name || '').trim();
+      if (!mapName) return toolResult('Thiếu tên sơ đồ (name).', true);
+
+      const now = Date.now();
+      const blank = {
+        id: crypto.randomUUID(),
+        name: mapName,
+        nodes: [],
+        edges: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      const initialNodes =
+        Array.isArray(input.nodes) && input.nodes.length > 0
+          ? input.nodes
+          : [{ title: mapName }];
+      const created = applyMindmapPatch(
+        blank,
+        {
+          name: mapName,
+          upsertNodes: initialNodes,
+          upsertEdges: Array.isArray(input.edges) ? input.edges : [],
+        },
+        sanitizeMindmap,
+      );
+
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO mindmaps (id, name, data, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5)
+      `)
+        .bind(
+          created.id,
+          created.name,
+          JSON.stringify({ nodes: created.nodes, edges: created.edges }),
+          created.createdAt,
+          created.updatedAt,
+        )
+        .run();
+
+      return toolResult({
+        message: `Đã tạo sơ đồ "${created.name}" (${created.nodes.length} nút, ${created.edges.length} quan hệ).`,
+        mindmap: formatCompactMindmap(created),
+      });
+    }
+
+    case 'patch_mindmap': {
+      const id = String(input.id || '').trim();
+      if (!id) return toolResult('Thiếu id sơ đồ cần cập nhật.', true);
+
+      const row = await env.DB.prepare(
+        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps WHERE id = ?1',
+      )
+        .bind(id)
+        .first();
+      if (!row) return toolResult(`Không tìm thấy sơ đồ id="${id}".`, true);
+
+      const current = parseMindmapRow(row);
+      const updated = applyMindmapPatch(current, input, sanitizeMindmap);
+      if (!updated) return toolResult('Dữ liệu patch không hợp lệ.', true);
+
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO mindmaps (id, name, data, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5)
+      `)
+        .bind(
+          updated.id,
+          updated.name,
+          JSON.stringify({ nodes: updated.nodes, edges: updated.edges }),
+          updated.createdAt,
+          updated.updatedAt,
+        )
+        .run();
+
+      return toolResult({
+        message: `Đã cập nhật sơ đồ "${updated.name}" (${updated.nodes.length} nút, ${updated.edges.length} quan hệ).`,
+        mindmap: formatCompactMindmap(updated),
+      });
+    }
+
+    case 'list_docs': {
+      const limit = Math.max(1, Math.min(50, Number(input.limit) || 25));
+      const q = String(input.query || '').trim().toLowerCase();
+      const { results } = await env.DB.prepare(
+        'SELECT id, title, excerpt, updated_at AS updatedAt FROM documents ORDER BY updated_at DESC',
+      ).all();
+      const filtered = (results || [])
+        .filter((d) => {
+          if (!q) return true;
+          return (
+            String(d.title || '').toLowerCase().includes(q) ||
+            String(d.excerpt || '').toLowerCase().includes(q)
+          );
+        })
+        .slice(0, limit);
+      return toolResult({ count: filtered.length, docs: filtered });
+    }
+
+    case 'get_doc': {
+      const id = String(input.id || '').trim();
+      if (!id) return toolResult('Thiếu id tài liệu.', true);
+      const row = await env.DB.prepare(
+        'SELECT id, title, content, created_at AS createdAt, updated_at AS updatedAt FROM documents WHERE id = ?1',
+      )
+        .bind(id)
+        .first();
+      if (!row) return toolResult(`Không tìm thấy tài liệu id="${id}".`, true);
+      return toolResult({
+        id: row.id,
+        title: row.title || 'Chưa có tiêu đề',
+        updatedAt: row.updatedAt,
+        content: htmlToReadableText(row.content),
+      });
+    }
+
+    case 'save_doc': {
+      const rawContent = String(input.content || '').trim();
+      if (!rawContent) return toolResult('Thiếu nội dung tài liệu (content).', true);
+
+      const id = String(input.id || '').trim();
+      const mode = input.mode === 'append' ? 'append' : 'replace';
+      const incomingHtml = markdownToDocHtml(rawContent);
+
+      let existing = null;
+      if (id) {
+        existing = await env.DB.prepare(
+          'SELECT id, title, content, created_at AS createdAt FROM documents WHERE id = ?1',
+        )
+          .bind(id)
+          .first();
+      }
+
+      const finalHtml =
+        existing && mode === 'append'
+          ? `${existing.content || ''}${incomingHtml}`
+          : incomingHtml;
+
+      const doc = sanitizeDoc({
+        id: existing?.id || id || crypto.randomUUID(),
+        title: input.title !== undefined ? input.title : existing?.title || '',
+        content: finalHtml,
+        createdAt: existing?.createdAt || Date.now(),
+        updatedAt: Date.now(),
+      });
+
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO documents (id, title, content, excerpt, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+      `)
+        .bind(doc.id, doc.title, doc.content, doc.excerpt, doc.createdAt, doc.updatedAt)
+        .run();
+
+      return toolResult({
+        message: existing ? `Đã cập nhật tài liệu "${doc.title || doc.id}".` : `Đã tạo tài liệu "${doc.title || doc.id}".`,
+        id: doc.id,
+        title: doc.title,
+        excerpt: doc.excerpt,
+        updatedAt: doc.updatedAt,
+      });
+    }
+
+    case 'get_spending_summary': {
+      const todayVN = getTodayVN();
+      let from = String(input.from || '').trim();
+      let to = String(input.to || '').trim();
+      let periodLabel = '';
+
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+        const month = /^\d{4}-\d{2}$/.test(String(input.month || '').trim())
+          ? String(input.month).trim()
+          : todayVN.slice(0, 7);
+        from = `${month}-01`;
+        to = `${month}-31`;
+        periodLabel = month;
+      } else {
+        periodLabel = `${from} → ${to}`;
+      }
+
+      const { results } = await env.DB.prepare(
+        "SELECT date, amount FROM transactions WHERE type != 'income' AND date >= ?1 AND date <= ?2 ORDER BY date DESC",
+      )
+        .bind(from, to)
+        .all();
+
+      const rows = results || [];
+      let total = 0;
+      const byDay = new Map();
+      for (const r of rows) {
+        const amt = Number(r.amount) || 0;
+        total += amt;
+        const cur = byDay.get(r.date) || { date: r.date, total: 0, count: 0 };
+        cur.total += amt;
+        cur.count += 1;
+        byDay.set(r.date, cur);
+      }
+
+      const days = Array.from(byDay.values()).sort((a, b) => b.date.localeCompare(a.date));
+      const highestDay = days.reduce((best, d) => (!best || d.total > best.total ? d : best), null);
+      const activeDays = days.length;
+
+      return toolResult({
+        period: periodLabel,
+        totalVND: total,
+        transactionCount: rows.length,
+        daysWithSpending: activeDays,
+        avgPerActiveDayVND: activeDays > 0 ? Math.round(total / activeDays) : 0,
+        highestDay,
+        dailyTotals: days,
+      });
+    }
+
+    case 'list_expenses': {
+      const limit = Math.max(1, Math.min(100, Number(input.limit) || 30));
+      const month = String(input.month || '').trim();
+      let from = String(input.from || '').trim();
+      let to = String(input.to || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}$/.test(month)) {
+        from = `${month}-01`;
+        to = `${month}-31`;
+      }
+
+      const q = String(input.query || '').trim().toLowerCase();
+      const sql =
+        /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)
+          ? "SELECT id, amount, date, note, created_at AS createdAt FROM transactions WHERE type != 'income' AND date >= ?1 AND date <= ?2 ORDER BY date DESC, created_at DESC"
+          : "SELECT id, amount, date, note, created_at AS createdAt FROM transactions WHERE type != 'income' ORDER BY date DESC, created_at DESC";
+
+      const stmt = env.DB.prepare(sql);
+      const { results } =
+        /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)
+          ? await stmt.bind(from, to).all()
+          : await stmt.all();
+
+      const filtered = (results || [])
+        .filter((tx) => (!q ? true : String(tx.note || '').toLowerCase().includes(q)))
+        .slice(0, limit);
+
+      return toolResult({
+        count: filtered.length,
+        totalVND: filtered.reduce((s, tx) => s + (Number(tx.amount) || 0), 0),
+        items: filtered,
+      });
+    }
+
+    case 'add_expense': {
+      const todayVN = getTodayVN();
+      let candidate = null;
+
+      if (typeof input.text === 'string' && input.text.trim()) {
+        const parsed = parseQuickInput(input.text.trim(), todayVN);
+        if (!parsed.ok) {
+          return toolResult(
+            'Không tách được câu nhập nhanh. Hãy truyền trực tiếp amount (số nguyên VNĐ) và note.',
+            true,
+          );
+        }
+        candidate = {
+          ...parsed.item,
+          ...(input.date ? { date: input.date } : {}),
+        };
+      } else {
+        candidate = {
+          type: 'expense',
+          category: 'Khác',
+          amount: input.amount,
+          note: input.note || '',
+          date: input.date || todayVN,
+        };
+      }
+
+      const clean = sanitizeTransaction({ ...candidate, type: 'expense' }, todayVN);
+      if (!clean) {
+        return toolResult('Số tiền chi tiêu không hợp lệ (cần số nguyên dương VNĐ).', true);
+      }
+
+      await insertTransactions(env.DB, [clean]);
+      return toolResult({
+        message: `Đã lưu khoản chi ${clean.amount.toLocaleString('vi-VN')} ₫${clean.note ? ` · ${clean.note}` : ''} (${clean.date}).`,
+        item: clean,
+      });
+    }
+
+    default:
+      return toolResult(`Không tìm thấy công cụ "${name}".`, true);
+  }
+}
+
+function rpcOk(id, result) {
+  return { jsonrpc: '2.0', id, result };
+}
+
+function rpcError(id, code, message) {
+  return { jsonrpc: '2.0', id: id ?? null, error: { code, message } };
+}
+
+async function handleSingleRpc(msg, env, deps) {
+  if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+    return rpcError(msg?.id, -32600, 'Invalid JSON-RPC 2.0 request.');
+  }
+
+  // Notification không có id -> không trả về body JSON-RPC
+  const isNotification = msg.id === undefined;
+  const { id, method, params } = msg;
+
+  if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
+    return null;
+  }
+
+  if (method === 'initialize') {
+    const requestedVersion = String(params?.protocolVersion || '').trim();
+    const negotiated = SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
+      ? requestedVersion
+      : DEFAULT_PROTOCOL_VERSION;
+    return rpcOk(id, {
+      protocolVersion: negotiated,
+      capabilities: {
+        tools: {},
+      },
+      serverInfo: SERVER_INFO,
+      instructions: SERVER_INSTRUCTIONS,
+    });
+  }
+
+  if (method === 'ping') {
+    return rpcOk(id, {});
+  }
+
+  if (method === 'tools/list') {
+    return rpcOk(id, { tools: MCP_TOOLS });
+  }
+
+  if (method === 'resources/list') {
+    return rpcOk(id, { resources: [] });
+  }
+
+  if (method === 'prompts/list') {
+    return rpcOk(id, { prompts: [] });
+  }
+
+  if (method === 'tools/call') {
+    const toolName = String(params?.name || '').trim();
+    if (!toolName) {
+      return rpcError(id, -32602, 'Missing tool name.');
+    }
+    try {
+      const result = await executeMcpTool(toolName, params?.arguments, env, deps);
+      return rpcOk(id, result);
+    } catch (err) {
+      return rpcOk(id, toolResult(`Lỗi thực thi ${toolName}: ${err.message}`, true));
+    }
+  }
+
+  if (isNotification) return null;
+  return rpcError(id, -32601, `Method not found: ${method}`);
+}
+
+// Endpoint Streamable HTTP chuẩn MCP (/mcp) chạy ngay trên Cloudflare Worker
+export async function handleMcpRequest(request, env, deps) {
+  const method = request.method.toUpperCase();
+
+  if (method === 'DELETE') {
+    return new Response(null, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  if (method !== 'POST') {
+    return Response.json(
+      { ok: false, error: 'MCP endpoint chỉ nhận POST JSON-RPC 2.0.' },
+      { status: 405, headers: { Allow: 'POST, DELETE', 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const payload = await request.json().catch(() => null);
+  if (!payload) {
+    return Response.json(rpcError(null, -32700, 'Parse error: invalid JSON.'), {
+      status: 400,
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  }
+
+  if (Array.isArray(payload)) {
+    const replies = [];
+    for (const item of payload) {
+      const res = await handleSingleRpc(item, env, deps);
+      if (res !== null) replies.push(res);
+    }
+    if (replies.length === 0) {
+      return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store' } });
+    }
+    return Response.json(replies, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  const reply = await handleSingleRpc(payload, env, deps);
+  if (reply === null) {
+    return new Response(null, { status: 202, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  return Response.json(reply, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+}
