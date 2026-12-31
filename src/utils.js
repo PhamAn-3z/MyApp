@@ -106,3 +106,21 @@ export function groupItemsBy(items, getKey) {
   }
   return groups;
 }
+
+// 6 bậc màu theo giá trị từng giao dịch (nhỏ -> lớn: mát -> nóng)
+export const EXPENSE_TIERS = [
+  { id: 1, max: 25_000, label: '≤25k' },
+  { id: 2, max: 50_000, label: '25–50k' },
+  { id: 3, max: 100_000, label: '50–100k' },
+  { id: 4, max: 300_000, label: '100–300k' },
+  { id: 5, max: 1_000_000, label: '300k–1tr' },
+  { id: 6, max: Infinity, label: '>1tr' },
+];
+
+export function getExpenseTier(amount) {
+  const num = Number(amount) || 0;
+  for (const tier of EXPENSE_TIERS) {
+    if (num <= tier.max) return tier;
+  }
+  return EXPENSE_TIERS[EXPENSE_TIERS.length - 1];
+}

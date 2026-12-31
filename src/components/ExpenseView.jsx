@@ -17,6 +17,7 @@ import {
   formatDayGroupLabel,
   formatVND,
   getCurrentMonth,
+  getExpenseTier,
   getTimeHHMM,
   getTodayISO,
   groupItemsBy,
@@ -933,7 +934,7 @@ export default function ExpenseView({ autoFocusQuick = false }) {
                 >
                   <summary className="day-group-head day-summary">
                     <span className="day-label">{group.label}</span>
-                    <span className="day-count">{group.items.length} khoản</span>
+                    <span className="day-count">{group.items.length} lượt</span>
                     <strong className="day-total-out day-summary-total">
                       {formatVND(group.dayExpense)}
                     </strong>
@@ -942,17 +943,25 @@ export default function ExpenseView({ autoFocusQuick = false }) {
                   <ul className="tx-list">
                     {group.items.map((item) => {
                       const txTime = getTimeHHMM(item.createdAt);
+                      const tier = getExpenseTier(item.amount);
                       return (
                         <li key={item.id} className="tx-item">
                           <div className="tx-info">
                             <div className="tx-cat-row">
+                              <span
+                                className={`tx-tier-dot is-tier-${tier.id}`}
+                                title={tier.label}
+                                aria-hidden="true"
+                              />
                               <span className="tx-note-main">{item.note || 'Chi tiêu'}</span>
                               {txTime && <span className="tx-time">{txTime}</span>}
                             </div>
                           </div>
 
                           <div className="tx-right">
-                            <span className="tx-amount is-expense">{formatVND(item.amount)}</span>
+                            <span className={`tx-amount is-tier-text-${tier.id}`}>
+                              {formatVND(item.amount)}
+                            </span>
 
                             <div className="tx-actions">
                               <button

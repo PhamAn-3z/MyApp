@@ -383,7 +383,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
                 <li key={day.date} className="home-recent-row">
                   <div className="home-recent-left">
                     <span className="home-recent-cat">{formatDayGroupLabel(day.date)}</span>
-                    <span className="home-recent-note">{day.count} khoản</span>
+                    <span className="home-recent-note">{day.count} lượt</span>
                   </div>
                   <div className="home-recent-right">
                     <strong className="tx-amount is-expense">{formatVND(day.total)}</strong>

@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
-import { formatVND, getCurrentMonth, getTodayISO } from '../utils.js';
+import { EXPENSE_TIERS, formatVND, getCurrentMonth, getExpenseTier, getTodayISO } from '../utils.js';
 
 const RANGES = [
   { id: 'month', label: 'Tháng' },
   { id: 'year', label: 'Năm' },
   { id: 'all', label: 'Tất cả' },
 ];
+
+const MAX_INDIVIDUAL_SEGMENTS = 12;
 
 // Định dạng gọn trục tung: 500000 -> "500k", 2500000 -> "2.5tr"
 function formatAxisValue(num) {
@@ -38,6 +40,42 @@ function shiftMonth(ym, delta) {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
 }
 
+/**
+ * Tạo các khúc xếp chồng trong 1 cột theo thứ tự: giao dịch lớn ở dưới (index 0) -> nhỏ ở trên.
+ * - Chế độ Tháng (<= 12 GD/ngày): vẽ từng giao dịch riêng lẻ để nhìn rõ từng lượt chi.
+ * - Chế độ Năm / Tất cả (hoặc ngày > 12 GD): gom theo đúng 6 bậc màu (bậc cao ở dưới -> thấp ở trên).
+ */
+function buildStackedSegments(items, { individual = false } = {}) {
+  if (!items || items.length === 0) return [];
+
+  if (individual && items.length <= MAX_INDIVIDUAL_SEGMENTS) {
+    return items
+      .slice()
+      .sort((a, b) => b.amount - a.amount)
+      .map((tx, idx) => ({
+        key: tx.id || `tx-${idx}`,
+        amount: tx.amount,
+        tierId: getExpenseTier(tx.amount).id,
+        separated: true,
+      }));
+  }
+
+  const byTier = new Map();
+  for (const tx of items) {
+    const tierId = getExpenseTier(tx.amount).id;
+    byTier.set(tierId, (byTier.get(tierId) || 0) + tx.amount);
+  }
+
+  return Array.from(byTier.entries())
+    .sort((a, b) => b[0] - a[0]) // Bậc 6 (>1tr) ở đáy -> Bậc 1 (≤25k) trên đỉnh
+    .map(([tierId, amount]) => ({
+      key: `tier-${tierId}`,
+      amount,
+      tierId,
+      separated: false,
+    }));
+}
+
 export default function ExpenseChart({ transactions, selectedMonth, onSelectMonth }) {
   const [range, setRange] = useState('month'); // 'month' | 'year' | 'all'
   const [hoveredKey, setHoveredKey] = useState('');
@@ -65,6 +103,8 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
             d === 1 || (d % 5 === 0 && daysInMonth - d >= 2) || d === daysInMonth ? String(d) : '',
           fullLabel: `${dd}/${selMonthStr}/${selYearStr}`,
           expense: 0,
+          count: 0,
+          items: [],
           isCurrent: iso === todayISO,
         };
         buckets.push(bucket);
@@ -73,7 +113,14 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
 
       for (const tx of expenses) {
         const b = byDay[tx.date];
-        if (b) b.expense += tx.amount;
+        if (!b) continue;
+        b.expense += tx.amount;
+        b.count += 1;
+        b.items.push(tx);
+      }
+
+      for (const b of buckets) {
+        b.segments = buildStackedSegments(b.items, { individual: true });
       }
 
       return {
@@ -99,6 +146,8 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
           label: `T${m}`,
           fullLabel: `Tháng ${mm}/${selYearStr}`,
           expense: 0,
+          count: 0,
+          items: [],
           isCurrent: ym === selectedMonth,
           targetMonth: ym,
         };
@@ -109,7 +158,14 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
       for (const tx of expenses) {
         if (!tx.date) continue;
         const b = byMonth[tx.date.slice(0, 7)];
-        if (b) b.expense += tx.amount;
+        if (!b) continue;
+        b.expense += tx.amount;
+        b.count += 1;
+        b.items.push(tx);
+      }
+
+      for (const b of buckets) {
+        b.segments = buildStackedSegments(b.items, { individual: false });
       }
 
       return {
@@ -140,6 +196,8 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         label: yStr,
         fullLabel: `Năm ${yStr}`,
         expense: 0,
+        count: 0,
+        items: [],
         isCurrent: yStr === selYearStr,
         targetMonth: `${yStr}-${selMonthStr}`,
       };
@@ -149,7 +207,14 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
 
     for (const tx of expenses) {
       const b = byYear[tx.date?.slice(0, 4)];
-      if (b) b.expense += tx.amount;
+      if (!b) continue;
+      b.expense += tx.amount;
+      b.count += 1;
+      b.items.push(tx);
+    }
+
+    for (const b of buckets) {
+      b.segments = buildStackedSegments(b.items, { individual: false });
     }
 
     const title =
@@ -167,16 +232,19 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
     };
   }, [transactions, range, selectedMonth]);
 
-  const { maxVal, totalExpense } = useMemo(() => {
+  const { maxVal, totalExpense, totalCount } = useMemo(() => {
     let peak = 0;
     let exp = 0;
+    let cnt = 0;
     for (const b of chartData.buckets) {
       if (b.expense > peak) peak = b.expense;
       exp += b.expense;
+      cnt += b.count;
     }
     return {
       maxVal: getNiceMax(peak),
       totalExpense: exp,
+      totalCount: cnt,
     };
   }, [chartData.buckets]);
 
@@ -243,6 +311,9 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
     }
   }
 
+  const shownCount = focusedBucket ? focusedBucket.count : totalCount;
+  const shownExpense = focusedBucket ? focusedBucket.expense : totalExpense;
+
   return (
     <section className="panel panel-wide chart-panel" aria-labelledby="chart-heading">
       <div className="chart-head">
@@ -271,7 +342,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         </div>
       </div>
 
-      {/* Thanh điều hướng kỳ & hiển thị tổng chi chính xác */}
+      {/* Thanh điều hướng kỳ & hiển thị số lượt + tổng chi */}
       <div className="chart-focus-bar" aria-live="polite">
         <div className="chart-period-nav">
           {chartData.canStep && (
@@ -303,9 +374,8 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
 
         <div className="chart-focus-right">
           <div className="chart-focus-nums">
-            <strong className="day-total-out">
-              {formatVND(focusedBucket ? focusedBucket.expense : totalExpense)}
-            </strong>
+            <span className="chart-focus-count">{shownCount} lượt</span>
+            <strong className="chart-focus-total">{formatVND(shownExpense)}</strong>
           </div>
 
           {drillAction && (
@@ -316,7 +386,17 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         </div>
       </div>
 
-      {/* Vùng vẽ cột CSS thuần */}
+      {/* Chú thích 6 bậc màu gọn gàng (từ nhỏ đến lớn) */}
+      <div className="chart-tier-legend" aria-label="Thang màu theo giá trị từng giao dịch">
+        {EXPENSE_TIERS.map((tier) => (
+          <span key={tier.id} className="legend-item">
+            <span className={`legend-dot is-tier-${tier.id}`} aria-hidden="true" />
+            {tier.label}
+          </span>
+        ))}
+      </div>
+
+      {/* Vùng vẽ cột xếp chồng CSS thuần (giao dịch lớn ở dưới, nhỏ ở trên) */}
       <div className="chart-body">
         <div className="chart-y-axis" aria-hidden="true">
           <span>{formatAxisValue(maxVal)}</span>
@@ -361,13 +441,25 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
                     onBlur={() => setHoveredKey('')}
                     onClick={() => handleBucketClick(bucket)}
                     onDoubleClick={() => handleBucketDoubleClick(bucket)}
-                    aria-label={`${bucket.fullLabel}: Chi ${formatVND(bucket.expense)}`}
+                    aria-label={`${bucket.fullLabel}: ${bucket.count} lượt, tổng chi ${formatVND(bucket.expense)}`}
                   >
                     <span className="chart-bars" aria-hidden="true">
-                      <span
-                        className={`chart-bar is-expense ${bucket.expense > 0 ? 'has-val' : ''}`}
-                        style={{ height: `${expPct}%` }}
-                      />
+                      {bucket.expense > 0 ? (
+                        <span
+                          className="chart-stack"
+                          style={{ height: `${expPct}%` }}
+                        >
+                          {bucket.segments.map((seg) => (
+                            <span
+                              key={seg.key}
+                              className={`chart-seg is-tier-${seg.tierId} ${seg.separated ? 'is-sep' : ''}`}
+                              style={{ flexGrow: seg.amount }}
+                            />
+                          ))}
+                        </span>
+                      ) : (
+                        <span className="chart-stack is-empty" />
+                      )}
                     </span>
                     <span className="chart-x-wrap">
                       <span className="chart-x-label">{bucket.label}</span>
