@@ -134,6 +134,34 @@ export function deleteCloudMindmap(pin, id) {
   });
 }
 
+export function uploadCloudMedia(pin, payload) {
+  return apiRequest('/api/media', {
+    method: 'POST',
+    pin,
+    body: payload,
+  });
+}
+
+export async function fetchCloudMediaBlob(pin, id) {
+  const headers = {};
+  if (pin) headers.Authorization = `Bearer ${pin}`;
+  const res = await fetch(`/api/media/${encodeURIComponent(id)}`, {
+    method: 'GET',
+    headers,
+  });
+  if (!res.ok) {
+    throw new Error(`Không tải được ảnh (HTTP ${res.status}).`);
+  }
+  return res.blob();
+}
+
+export function deleteCloudMedia(pin, id) {
+  return apiRequest(`/api/media/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    pin,
+  });
+}
+
 export function submitQuickCloud(pin, payload) {
   return apiRequest('/api/quick', {
     method: 'POST',

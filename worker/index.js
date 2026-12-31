@@ -134,6 +134,15 @@ async function ensureSchema(db) {
       CREATE INDEX IF NOT EXISTS idx_mindmaps_updated
       ON mindmaps(updated_at DESC)
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS media_blobs (
+        id TEXT PRIMARY KEY,
+        mime_type TEXT NOT NULL,
+        data TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      )
+    `),
   ]);
   schemaInitialized = true;
 }
@@ -170,6 +179,23 @@ function sanitizeDoc(raw) {
   return { id, title, content, excerpt, createdAt, updatedAt };
 }
 
+const ALLOWED_MEDIA_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
+const MAX_MEDIA_BYTES = 650_000;
+
+function sanitizeMediaId(raw) {
+  const clean = String(raw || '').trim().slice(0, 80);
+  return /^[a-z0-9_-]+$/i.test(clean) ? clean : '';
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 function sanitizeMindmap(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '').trim().slice(0, 80) || crypto.randomUUID();
@@ -185,9 +211,13 @@ function sanitizeMindmap(raw) {
     nodeIds.add(nodeId);
 
     const rawColor = String(n.color || '').trim();
-    const color = /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor : '#3b82f6';
+    const color = /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor : '#2563eb';
     const x = Number.isFinite(Number(n.x)) ? Math.round(Number(n.x) * 10) / 10 : 0;
     const y = Number.isFinite(Number(n.y)) ? Math.round(Number(n.y) * 10) / 10 : 0;
+    const imageId = sanitizeMediaId(n.imageId);
+    const noteImages = Array.isArray(n.noteImages)
+      ? Array.from(new Set(n.noteImages.map(sanitizeMediaId).filter(Boolean))).slice(0, 12)
+      : [];
 
     nodes.push({
       id: nodeId,
@@ -195,6 +225,8 @@ function sanitizeMindmap(raw) {
       label: String(n.label || '').trim().slice(0, 48),
       color,
       note: String(n.note || '').slice(0, 10_000),
+      imageId,
+      noteImages,
       x,
       y,
       pinned: Boolean(n.pinned),
@@ -947,6 +979,111 @@ async function handleApiRequest(request, env, url) {
     if (method === 'DELETE') {
       await env.DB.prepare('DELETE FROM mindmaps WHERE id = ?1').bind(id).run();
       return jsonResponse({ ok: true, id });
+    }
+  }
+
+  // 8. POST / GET / DELETE /api/media -> Kho ảnh riêng cho Mindmap (tự dùng R2 nếu gắn MEDIA_BUCKET, mặc định D1)
+  if (path === '/api/media' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const mimeType = String(body?.mimeType || '').toLowerCase().trim();
+    if (!ALLOWED_MEDIA_MIMES.has(mimeType)) {
+      return jsonResponse({ ok: false, error: 'Định dạng ảnh không được hỗ trợ.' }, 400);
+    }
+
+    const rawBase64 = String(body?.dataBase64 || '').trim();
+    const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',')[1] : rawBase64;
+    if (!cleanBase64 || !/^[A-Za-z0-9+/=\s]+$/.test(cleanBase64)) {
+      return jsonResponse({ ok: false, error: 'Dữ liệu ảnh không hợp lệ.' }, 400);
+    }
+
+    const normalizedBase64 = cleanBase64.replace(/\s+/g, '');
+    let bytes;
+    try {
+      bytes = base64ToBytes(normalizedBase64);
+    } catch {
+      return jsonResponse({ ok: false, error: 'Không giải mã được dữ liệu ảnh.' }, 400);
+    }
+
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_MEDIA_BYTES) {
+      return jsonResponse(
+        { ok: false, error: 'Ảnh sau nén quá lớn (tối đa 650 KB).' },
+        413,
+      );
+    }
+
+    const mediaId = sanitizeMediaId(body?.id) || `img_${crypto.randomUUID().replace(/-/g, '')}`;
+    const now = Date.now();
+
+    if (env.MEDIA_BUCKET) {
+      await env.MEDIA_BUCKET.put(mediaId, bytes, {
+        httpMetadata: { contentType: mimeType },
+      });
+      return jsonResponse(
+        { ok: true, id: mediaId, mimeType, sizeBytes: bytes.byteLength, storage: 'r2' },
+        201,
+      );
+    }
+
+    await env.DB.prepare(`
+      INSERT OR REPLACE INTO media_blobs (id, mime_type, data, size_bytes, created_at)
+      VALUES (?1, ?2, ?3, ?4, ?5)
+    `)
+      .bind(mediaId, mimeType, normalizedBase64, bytes.byteLength, now)
+      .run();
+
+    return jsonResponse(
+      { ok: true, id: mediaId, mimeType, sizeBytes: bytes.byteLength, storage: 'd1' },
+      201,
+    );
+  }
+
+  const mediaIdMatch = path.match(/^\/api\/media\/([^/]+)$/);
+  if (mediaIdMatch) {
+    const mediaId = sanitizeMediaId(decodeURIComponent(mediaIdMatch[1]));
+    if (!mediaId) {
+      return jsonResponse({ ok: false, error: 'Mã ảnh không hợp lệ.' }, 400);
+    }
+
+    if (method === 'GET') {
+      // Nếu có R2 -> tìm ở R2 trước, sau đó mới fallback sang D1 để không mất ảnh cũ khi nâng cấp
+      if (env.MEDIA_BUCKET) {
+        const obj = await env.MEDIA_BUCKET.get(mediaId);
+        if (obj) {
+          return new Response(obj.body, {
+            status: 200,
+            headers: {
+              'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
+              'Cache-Control': 'private, max-age=31536000, immutable',
+            },
+          });
+        }
+      }
+
+      const row = await env.DB.prepare(
+        'SELECT mime_type AS mimeType, data FROM media_blobs WHERE id = ?1',
+      )
+        .bind(mediaId)
+        .first();
+      if (!row) {
+        return jsonResponse({ ok: false, error: 'Không tìm thấy ảnh.' }, 404);
+      }
+
+      const bytes = base64ToBytes(row.data);
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': row.mimeType || 'image/webp',
+          'Cache-Control': 'private, max-age=31536000, immutable',
+        },
+      });
+    }
+
+    if (method === 'DELETE') {
+      if (env.MEDIA_BUCKET) {
+        await env.MEDIA_BUCKET.delete(mediaId).catch(() => {});
+      }
+      await env.DB.prepare('DELETE FROM media_blobs WHERE id = ?1').bind(mediaId).run();
+      return jsonResponse({ ok: true, id: mediaId });
     }
   }
 

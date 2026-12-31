@@ -6,6 +6,7 @@ import {
   saveCloudMindmap,
   saveCloudMindmapsBatch,
 } from '../api.js';
+import { removeMedia, resolveMediaUrl, saveMediaFile } from '../mediaStore.js';
 import {
   computeEdgeGeometries,
   createGraphId,
@@ -25,6 +26,28 @@ import { normalizeText } from '../utils.js';
 const AUTOSAVE_DELAY_MS = 900;
 const MIN_ZOOM = 0.28;
 const MAX_ZOOM = 2.4;
+const MAX_NOTE_IMAGES = 12;
+
+function truncateCaption(text, maxLen = 18) {
+  const clean = String(text || '').trim() || 'Chưa đặt tên';
+  return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+}
+
+function collectUsedMediaIds(mapList) {
+  const used = new Set();
+  for (const m of mapList) {
+    if (!Array.isArray(m?.nodes)) continue;
+    for (const n of m.nodes) {
+      if (n?.imageId) used.add(n.imageId);
+      if (Array.isArray(n?.noteImages)) {
+        for (const id of n.noteImages) {
+          if (id) used.add(id);
+        }
+      }
+    }
+  }
+  return used;
+}
 
 function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
@@ -68,8 +91,17 @@ export default function MindmapView({ initialMapId = '' }) {
   const [svgSize, setSvgSize] = useState({ width: 720, height: 480 });
   const [simTick, setSimTick] = useState(0);
 
+  // Ảnh đại diện nút & ảnh đính kèm nội dung (tải lười từ IndexedDB / Cloud)
+  const [mediaUrls, setMediaUrls] = useState({});
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const [mediaError, setMediaError] = useState('');
+  const [lightboxImage, setLightboxImage] = useState(null); // { url, title }
+
   const svgRef = useRef(null);
   const inspectorRef = useRef(null);
+  const lightboxRef = useRef(null);
+  const nodeAvatarInputRef = useRef(null);
+  const noteImagesInputRef = useRef(null);
   const mapsRef = useRef(maps);
   const activeMapIdRef = useRef(activeMapId);
   const viewportRef = useRef(viewport);
@@ -666,10 +698,19 @@ export default function MindmapView({ initialMapId = '' }) {
     }
 
     const remaining = maps.filter((m) => m.id !== targetId);
+    const deletedMap = maps.find((m) => m.id === targetId);
     const nextList =
       remaining.length > 0
         ? remaining
         : [createGraphMap('Sơ đồ mới', { withInitialNode: false })];
+
+    if (deletedMap) {
+      const stillUsed = collectUsedMediaIds(remaining);
+      const candidates = collectUsedMediaIds([deletedMap]);
+      for (const mediaId of candidates) {
+        if (!stillUsed.has(mediaId)) removeMedia(mediaId).catch(() => {});
+      }
+    }
 
     setMaps(nextList);
     setActiveMapId(nextList[0].id);
@@ -716,6 +757,8 @@ export default function MindmapView({ initialMapId = '' }) {
         label: filterMatch ? filterMatch.label : '',
         color: filterMatch ? filterMatch.color : DEFAULT_NODE_COLOR,
         note: '',
+        imageId: '',
+        noteImages: [],
         x,
         y,
         pinned: Boolean(atWorld),
@@ -790,16 +833,214 @@ export default function MindmapView({ initialMapId = '' }) {
 
   const handleDeleteNode = useCallback(
     (nodeId) => {
+      const victim = mapsRef.current
+        .find((m) => m.id === activeMapIdRef.current)
+        ?.nodes.find((n) => n.id === nodeId);
+
       mutateActiveMap((m) => ({
         ...m,
         nodes: m.nodes.filter((n) => n.id !== nodeId),
         edges: m.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
       }));
+
+      if (victim) {
+        const candidateIds = [
+          ...(victim.imageId ? [victim.imageId] : []),
+          ...(Array.isArray(victim.noteImages) ? victim.noteImages : []),
+        ];
+        if (candidateIds.length > 0) {
+          const otherMaps = mapsRef.current.map((m) =>
+            m.id === activeMapIdRef.current
+              ? { ...m, nodes: m.nodes.filter((n) => n.id !== nodeId) }
+              : m,
+          );
+          const stillUsed = collectUsedMediaIds(otherMaps);
+          for (const mediaId of candidateIds) {
+            if (!stillUsed.has(mediaId)) removeMedia(mediaId).catch(() => {});
+          }
+        }
+      }
+
       setSelection(null);
       if (connectFromId === nodeId) setConnectFromId('');
     },
     [connectFromId, mutateActiveMap],
   );
+
+  // Tải lười ảnh đại diện nút (của sơ đồ đang mở) và ảnh nội dung (của nút đang chọn)
+  const visibleMediaIdsKey = useMemo(() => {
+    const ids = new Set();
+    if (activeMap) {
+      for (const n of activeMap.nodes) {
+        if (n.imageId) ids.add(n.imageId);
+      }
+    }
+    if (selectedNode && Array.isArray(selectedNode.noteImages)) {
+      for (const id of selectedNode.noteImages) {
+        if (id) ids.add(id);
+      }
+    }
+    return Array.from(ids).sort().join('|');
+  }, [activeMap, selectedNode]);
+
+  useEffect(() => {
+    if (!visibleMediaIdsKey) return undefined;
+    const ids = visibleMediaIdsKey.split('|').filter(Boolean);
+    let cancelled = false;
+
+    for (const id of ids) {
+      if (mediaUrls[id]) continue;
+      resolveMediaUrl(id).then((url) => {
+        if (cancelled || !url) return;
+        setMediaUrls((prev) => (prev[id] === url ? prev : { ...prev, [id]: url }));
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleMediaIdsKey]);
+
+  // Mở Lightbox xem ảnh phóng to bằng native <dialog> + fallback click-outside cho Safari
+  useEffect(() => {
+    const dialog = lightboxRef.current;
+    if (!dialog) return undefined;
+
+    if (lightboxImage) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+
+    if (!lightboxImage || 'closedBy' in HTMLDialogElement.prototype) return undefined;
+
+    const isOutside = (e) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    const onDown = (e) => {
+      pressedOutside = isOutside(e);
+    };
+    const onUp = (e) => {
+      if (pressedOutside && isOutside(e)) dialog.close();
+    };
+    dialog.addEventListener('pointerdown', onDown);
+    dialog.addEventListener('pointerup', onUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', onDown);
+      dialog.removeEventListener('pointerup', onUp);
+    };
+  }, [lightboxImage]);
+
+  useEffect(() => {
+    setMediaError('');
+  }, [selectedNode?.id]);
+
+  // Tải ảnh đại diện cho 1 nút (nén vuông 192x192px)
+  async function handlePickNodeAvatar(file) {
+    if (!file || !selectedNode) return;
+    const targetNodeId = selectedNode.id;
+    const prevImageId = selectedNode.imageId;
+
+    setMediaBusy(true);
+    setMediaError('');
+    try {
+      const saved = await saveMediaFile(file, { kind: 'node' });
+      setMediaUrls((prev) => ({ ...prev, [saved.id]: saved.url }));
+      handleUpdateNode(targetNodeId, { imageId: saved.id });
+
+      if (prevImageId && prevImageId !== saved.id) {
+        removeMedia(prevImageId).catch(() => {});
+      }
+    } catch (err) {
+      setMediaError(err.message || 'Không thêm được ảnh nút.');
+    } finally {
+      setMediaBusy(false);
+    }
+  }
+
+  function handleRemoveNodeAvatar(node) {
+    if (!node?.imageId) return;
+    const oldId = node.imageId;
+    handleUpdateNode(node.id, { imageId: '' });
+    removeMedia(oldId).catch(() => {});
+  }
+
+  // Thêm 1 hoặc nhiều ảnh vào Nội dung ghi chú của nút (tối đa 12 ảnh / nút)
+  async function handleAddNoteImages(fileList) {
+    if (!selectedNode || !fileList || fileList.length === 0) return;
+    const targetNodeId = selectedNode.id;
+    const existing = Array.isArray(selectedNode.noteImages) ? selectedNode.noteImages : [];
+    const remainingSlots = MAX_NOTE_IMAGES - existing.length;
+    if (remainingSlots <= 0) {
+      setMediaError(`Mỗi nút tối đa ${MAX_NOTE_IMAGES} ảnh nội dung.`);
+      return;
+    }
+
+    const imageFiles = Array.from(fileList)
+      .filter((f) => f && String(f.type || '').startsWith('image/'))
+      .slice(0, remainingSlots);
+    if (imageFiles.length === 0) return;
+
+    setMediaBusy(true);
+    setMediaError('');
+    const addedIds = [];
+    const addedUrls = {};
+
+    try {
+      for (const file of imageFiles) {
+        const saved = await saveMediaFile(file, { kind: 'note' });
+        addedIds.push(saved.id);
+        addedUrls[saved.id] = saved.url;
+      }
+
+      if (addedIds.length > 0) {
+        setMediaUrls((prev) => ({ ...prev, ...addedUrls }));
+        mutateActiveMap((m) => ({
+          ...m,
+          nodes: m.nodes.map((n) =>
+            n.id === targetNodeId
+              ? {
+                  ...n,
+                  noteImages: [...(Array.isArray(n.noteImages) ? n.noteImages : []), ...addedIds].slice(
+                    0,
+                    MAX_NOTE_IMAGES,
+                  ),
+                }
+              : n,
+          ),
+        }));
+      }
+    } catch (err) {
+      setMediaError(err.message || 'Không thêm được ảnh nội dung.');
+    } finally {
+      setMediaBusy(false);
+    }
+  }
+
+  function handleRemoveNoteImage(node, mediaId) {
+    if (!node || !mediaId) return;
+    const nextList = (Array.isArray(node.noteImages) ? node.noteImages : []).filter(
+      (id) => id !== mediaId,
+    );
+    handleUpdateNode(node.id, { noteImages: nextList });
+    removeMedia(mediaId).catch(() => {});
+  }
+
+  // Hỗ trợ dán trực tiếp ảnh (Ctrl + V) vào phần nội dung khi đang chọn 1 nút
+  function handleInspectorPaste(e) {
+    if (!selectedNode) return;
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedImages = items
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (pastedImages.length > 0) {
+      e.preventDefault();
+      handleAddNoteImages(pastedImages);
+    }
+  }
 
   function handleUpdateEdge(edgeId, patch) {
     mutateActiveMap((m) => ({
@@ -1412,6 +1653,9 @@ export default function MindmapView({ initialMapId = '' }) {
               onDoubleClick={handleSvgDoubleClick}
             >
               <defs>
+                <clipPath id="mm-node-img-clip">
+                  <circle cx="0" cy="0" r={NODE_RADIUS - 2} />
+                </clipPath>
                 <marker
                   id="mm-arrow"
                   viewBox="0 0 10 10"
@@ -1522,11 +1766,16 @@ export default function MindmapView({ initialMapId = '' }) {
                   const isDimmed = Boolean(highlightedNodeIds && !highlightedNodeIds.has(node.id));
                   const lines = wrapNodeTitle(node.title);
                   const textFallback = getContrastTextHex(node.color);
+                  const avatarUrl = node.imageId ? mediaUrls[node.imageId] : '';
+                  const hasNoteContent = Boolean(
+                    node.note || (Array.isArray(node.noteImages) && node.noteImages.length > 0),
+                  );
+                  const captionText = truncateCaption(node.title, 18);
 
                   return (
                     <g
                       key={node.id}
-                      className={`mm-node-group ${isSelected ? 'is-selected' : ''} ${isConnectSource ? 'is-connect-src' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                      className={`mm-node-group ${isSelected ? 'is-selected' : ''} ${isConnectSource ? 'is-connect-src' : ''} ${isDimmed ? 'is-dimmed' : ''} ${avatarUrl ? 'has-avatar' : ''}`}
                       style={{
                         '--node-bg': node.color,
                         '--node-fg-fallback': textFallback,
@@ -1541,35 +1790,62 @@ export default function MindmapView({ initialMapId = '' }) {
                         />
                       )}
 
-                      <circle
-                        className="mm-node-circle"
-                        r={NODE_RADIUS}
-                        fill={node.color}
-                      />
+                      {avatarUrl ? (
+                        <>
+                          <circle
+                            className="mm-node-circle is-avatar-bg"
+                            r={NODE_RADIUS}
+                            fill="#ffffff"
+                          />
+                          <image
+                            href={avatarUrl}
+                            x={-(NODE_RADIUS - 2)}
+                            y={-(NODE_RADIUS - 2)}
+                            width={(NODE_RADIUS - 2) * 2}
+                            height={(NODE_RADIUS - 2) * 2}
+                            preserveAspectRatio="xMidYMid slice"
+                            clipPath="url(#mm-node-img-clip)"
+                            className="mm-node-avatar-img"
+                          />
+                          <circle
+                            className="mm-node-avatar-ring"
+                            r={NODE_RADIUS - 1}
+                            stroke={node.color}
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <circle
+                            className="mm-node-circle"
+                            r={NODE_RADIUS}
+                            fill={node.color}
+                          />
 
-                      <text
-                        className="mm-node-text"
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                      >
-                        {lines.length === 1 ? (
-                          <tspan x="0" dy="0">
-                            {lines[0]}
-                          </tspan>
-                        ) : (
-                          <>
-                            <tspan x="0" dy="-0.55em">
-                              {lines[0]}
-                            </tspan>
-                            <tspan x="0" dy="1.2em">
-                              {lines[1]}
-                            </tspan>
-                          </>
-                        )}
-                      </text>
+                          <text
+                            className="mm-node-text"
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                          >
+                            {lines.length === 1 ? (
+                              <tspan x="0" dy="0">
+                                {lines[0]}
+                              </tspan>
+                            ) : (
+                              <>
+                                <tspan x="0" dy="-0.55em">
+                                  {lines[0]}
+                                </tspan>
+                                <tspan x="0" dy="1.2em">
+                                  {lines[1]}
+                                </tspan>
+                              </>
+                            )}
+                          </text>
+                        </>
+                      )}
 
-                      {/* Chấm chỉ báo nhỏ khi nút có ghi chú */}
-                      {node.note && (
+                      {/* Chấm chỉ báo nhỏ khi nút có ghi chú hoặc ảnh nội dung */}
+                      {hasNoteContent && (
                         <circle
                           className="mm-node-note-dot"
                           cx={NODE_RADIUS * 0.72}
@@ -1578,20 +1854,40 @@ export default function MindmapView({ initialMapId = '' }) {
                         />
                       )}
 
+                      {/* Khi nút có ảnh đại diện -> đặt tiêu đề gọn phía dưới vòng tròn */}
+                      {avatarUrl && (
+                        <>
+                          <text
+                            className="mm-node-caption-halo"
+                            textAnchor="middle"
+                            y={NODE_RADIUS + 14}
+                          >
+                            {captionText}
+                          </text>
+                          <text
+                            className="mm-node-caption"
+                            textAnchor="middle"
+                            y={NODE_RADIUS + 14}
+                          >
+                            {captionText}
+                          </text>
+                        </>
+                      )}
+
                       {/* Nhãn phụ nhỏ phía dưới vòng tròn (có halo trắng tránh mũi tên đè chữ) */}
                       {node.label && (
                         <>
                           <text
                             className="mm-node-sublabel-halo"
                             textAnchor="middle"
-                            y={NODE_RADIUS + 14}
+                            y={NODE_RADIUS + (avatarUrl ? 26 : 14)}
                           >
                             :{node.label}
                           </text>
                           <text
                             className="mm-node-sublabel"
                             textAnchor="middle"
-                            y={NODE_RADIUS + 14}
+                            y={NODE_RADIUS + (avatarUrl ? 26 : 14)}
                           >
                             :{node.label}
                           </text>
@@ -1608,7 +1904,7 @@ export default function MindmapView({ initialMapId = '' }) {
         {/* Bảng Chi tiết bên phải (tự thích ứng theo Node / Edge / Tổng quan) */}
         <aside ref={inspectorRef} className="panel mm-inspector" aria-label="Chi tiết đối tượng">
           {selectedNode ? (
-            <div className="mm-inspector-body">
+            <div className="mm-inspector-body" onPaste={handleInspectorPaste}>
               <div className="mm-inspector-head">
                 <div className="mm-inspector-title-row">
                   <span
@@ -1728,6 +2024,77 @@ export default function MindmapView({ initialMapId = '' }) {
                 </div>
               </div>
 
+              {/* Ảnh đại diện hiển thị trực tiếp trên vòng tròn nút */}
+              <div className="field">
+                <div className="mm-media-head">
+                  <span>Ảnh nút</span>
+                </div>
+                <input
+                  ref={nodeAvatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="visually-hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) handlePickNodeAvatar(file);
+                  }}
+                />
+                {selectedNode.imageId ? (
+                  <div className="mm-avatar-row">
+                    <button
+                      type="button"
+                      className="mm-avatar-preview-btn"
+                      onClick={() => {
+                        const url = mediaUrls[selectedNode.imageId];
+                        if (url) {
+                          setLightboxImage({
+                            url,
+                            title: selectedNode.title || 'Ảnh nút',
+                          });
+                        }
+                      }}
+                      aria-label="Phóng to ảnh nút"
+                    >
+                      {mediaUrls[selectedNode.imageId] ? (
+                        <img
+                          src={mediaUrls[selectedNode.imageId]}
+                          alt={selectedNode.title || 'Ảnh nút'}
+                          className="mm-avatar-thumb"
+                        />
+                      ) : (
+                        <span className="mm-img-loading">...</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary-sm mm-media-btn"
+                      disabled={mediaBusy}
+                      onClick={() => nodeAvatarInputRef.current?.click()}
+                    >
+                      Đổi ảnh
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-delete mm-media-btn"
+                      disabled={mediaBusy}
+                      onClick={() => handleRemoveNodeAvatar(selectedNode)}
+                    >
+                      Gỡ
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-secondary-sm mm-media-add-btn"
+                    disabled={mediaBusy}
+                    onClick={() => nodeAvatarInputRef.current?.click()}
+                  >
+                    {mediaBusy ? 'Đang nén ảnh...' : '+ Chọn ảnh cho nút'}
+                  </button>
+                )}
+              </div>
+
               <div className="field">
                 <label htmlFor={nodeNoteId}>Ghi chú</label>
                 <textarea
@@ -1735,8 +2102,92 @@ export default function MindmapView({ initialMapId = '' }) {
                   rows={4}
                   value={selectedNode.note}
                   onChange={(e) => handleUpdateNode(selectedNode.id, { note: e.target.value })}
-                  placeholder="Chi tiết, ví dụ, liên kết..."
+                  placeholder="Chi tiết, ví dụ, hoặc dán ảnh (Ctrl+V)..."
                 />
+              </div>
+
+              {/* Ảnh đính kèm trong nội dung ghi chú của nút */}
+              <div className="field">
+                <div className="mm-media-head">
+                  <span>
+                    Ảnh nội dung ({Array.isArray(selectedNode.noteImages) ? selectedNode.noteImages.length : 0})
+                  </span>
+                  {(!Array.isArray(selectedNode.noteImages) ||
+                    selectedNode.noteImages.length < MAX_NOTE_IMAGES) && (
+                    <button
+                      type="button"
+                      className="btn-link-reset mm-sync-color-btn"
+                      disabled={mediaBusy}
+                      onClick={() => noteImagesInputRef.current?.click()}
+                    >
+                      + Thêm ảnh
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  ref={noteImagesInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="visually-hidden"
+                  onChange={(e) => {
+                    const files = e.target.files ? Array.from(e.target.files) : [];
+                    e.target.value = '';
+                    if (files.length > 0) handleAddNoteImages(files);
+                  }}
+                />
+
+                {Array.isArray(selectedNode.noteImages) && selectedNode.noteImages.length > 0 && (
+                  <ul className="mm-note-gallery" role="list">
+                    {selectedNode.noteImages.map((mediaId, idx) => {
+                      const imgUrl = mediaUrls[mediaId];
+                      return (
+                        <li key={mediaId} className="mm-gallery-item">
+                          <button
+                            type="button"
+                            className="mm-gallery-thumb-btn"
+                            onClick={() => {
+                              if (imgUrl) {
+                                setLightboxImage({
+                                  url: imgUrl,
+                                  title: `${selectedNode.title || 'Nút'} · Ảnh ${idx + 1}`,
+                                });
+                              }
+                            }}
+                            aria-label={`Xem phóng to ảnh ${idx + 1}`}
+                          >
+                            {imgUrl ? (
+                              <img
+                                src={imgUrl}
+                                alt={`Ảnh minh họa ${idx + 1} của ${selectedNode.title || 'nút'}`}
+                                className="mm-gallery-thumb"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <span className="mm-img-loading">...</span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className="mm-gallery-del"
+                            onClick={() => handleRemoveNoteImage(selectedNode, mediaId)}
+                            aria-label={`Xóa ảnh ${idx + 1}`}
+                            title="Xóa ảnh"
+                          >
+                            ×
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                {mediaError && (
+                  <p className="mm-media-error" role="alert">
+                    {mediaError}
+                  </p>
+                )}
               </div>
 
               {selectedNodeEdges.length > 0 && (
@@ -1917,6 +2368,37 @@ export default function MindmapView({ initialMapId = '' }) {
           )}
         </aside>
       </div>
+
+      {/* Lightbox xem ảnh phóng to dùng native <dialog> (Modern Web Guidance) */}
+      <dialog
+        ref={lightboxRef}
+        className="mm-lightbox"
+        closedby="any"
+        aria-label={lightboxImage?.title || 'Xem ảnh phóng to'}
+        onClose={() => setLightboxImage(null)}
+      >
+        {lightboxImage && (
+          <div className="mm-lightbox-inner">
+            <div className="mm-lightbox-bar">
+              <span className="mm-lightbox-title">{lightboxImage.title}</span>
+              <button
+                type="button"
+                className="mm-lightbox-close"
+                autoFocus
+                onClick={() => lightboxRef.current?.close()}
+                aria-label="Đóng ảnh"
+              >
+                ×
+              </button>
+            </div>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.title}
+              className="mm-lightbox-img"
+            />
+          </div>
+        )}
+      </dialog>
     </div>
   );
 }

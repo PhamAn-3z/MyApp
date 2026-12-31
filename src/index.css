@@ -2672,6 +2672,33 @@ input:user-invalid {
   pointer-events: none;
 }
 
+.mm-node-avatar-img {
+  pointer-events: none;
+}
+
+.mm-node-avatar-ring {
+  fill: none;
+  stroke-width: 3;
+  pointer-events: none;
+}
+
+.mm-node-caption-halo {
+  font-size: 10.5px;
+  font-weight: 700;
+  fill: none;
+  stroke: #f8fafc;
+  stroke-width: 4.5px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.mm-node-caption {
+  font-size: 10.5px;
+  font-weight: 700;
+  fill: #0f172a;
+  pointer-events: none;
+}
+
 .mm-node-note-dot {
   fill: #f59e0b;
   stroke: #ffffff;
@@ -3006,6 +3033,216 @@ input:user-invalid {
   min-height: 40px;
   padding: 0 1rem;
   width: 100%;
+}
+
+/* Ảnh đại diện nút & thư viện ảnh trong ghi chú */
+.mm-media-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.mm-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.mm-avatar-preview-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid var(--border-strong);
+  overflow: hidden;
+  background: var(--bg);
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mm-avatar-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mm-media-btn {
+  min-height: 36px;
+  padding: 0 0.75rem;
+  font-size: 0.82rem;
+}
+
+.mm-media-add-btn {
+  width: 100%;
+  min-height: 38px;
+  font-size: 0.84rem;
+}
+
+.mm-note-gallery {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.mm-gallery-item {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.mm-gallery-thumb-btn {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mm-gallery-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.15s ease;
+}
+
+.mm-gallery-thumb-btn:hover .mm-gallery-thumb {
+  transform: scale(1.04);
+}
+
+.mm-gallery-del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.74);
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.mm-gallery-del:hover {
+  background: #dc2626;
+}
+
+.mm-img-loading {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.mm-media-error {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--expense);
+}
+
+/* Lightbox phóng to ảnh (native <dialog> theo Modern Web Guidance) */
+.mm-lightbox {
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: #0f172a;
+  color: #f8fafc;
+  max-width: min(94dvw, 900px);
+  max-height: 90dvh;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.55);
+}
+
+.mm-lightbox[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.mm-lightbox:modal {
+  overscroll-behavior: contain;
+}
+
+.mm-lightbox::backdrop {
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.mm-lightbox-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: 90dvh;
+}
+
+.mm-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  background: rgba(15, 23, 42, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.mm-lightbox-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mm-lightbox-close {
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font: inherit;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mm-lightbox-close:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.mm-lightbox-img {
+  display: block;
+  max-width: min(94dvw, 900px);
+  max-height: calc(90dvh - 54px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin: auto;
 }
 
 .btn-delete:disabled {

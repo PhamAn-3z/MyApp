@@ -50,6 +50,8 @@ export function createGraphMap(name, { withInitialNode = true } = {}) {
           label: '',
           color: DEFAULT_NODE_COLOR,
           note: '',
+          imageId: '',
+          noteImages: [],
           x: 0,
           y: 0,
           pinned: false,
@@ -85,6 +87,8 @@ function migrateTreeToGraph(rawMap) {
       label: '',
       color: GRAPH_PALETTE[depth % GRAPH_PALETTE.length].hex,
       note: String(treeNode.note || ''),
+      imageId: '',
+      noteImages: [],
       x: Math.round(Math.cos(midAngle) * radius),
       y: Math.round(Math.sin(midAngle) * radius),
       pinned: false,
@@ -149,6 +153,10 @@ export function normalizeMindmap(raw) {
       label: String(n.label ?? '').trim(),
       color: isValidHexColor(n.color) ? n.color : DEFAULT_NODE_COLOR,
       note: String(n.note ?? ''),
+      imageId: typeof n.imageId === 'string' ? n.imageId.trim() : '',
+      noteImages: Array.isArray(n.noteImages)
+        ? Array.from(new Set(n.noteImages.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim()))).slice(0, 12)
+        : [],
       x: Number.isFinite(Number(n.x)) ? Number(n.x) : Math.round(Math.cos(angle) * fallbackDist),
       y: Number.isFinite(Number(n.y)) ? Number(n.y) : Math.round(Math.sin(angle) * fallbackDist),
       pinned: Boolean(n.pinned),
