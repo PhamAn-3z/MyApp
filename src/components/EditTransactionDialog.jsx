@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../constants.js';
 import {
   combineDateTimeToTimestamp,
   getCurrentTimeHHMM,
@@ -7,27 +6,17 @@ import {
   getTodayISO,
 } from '../utils.js';
 
-export default function EditTransactionDialog({
-  open,
-  transaction,
-  expenseCategories = EXPENSE_CATEGORIES,
-  incomeCategories = INCOME_CATEGORIES,
-  onSave,
-  onClose,
-}) {
+export default function EditTransactionDialog({ open, transaction, onSave, onClose }) {
   const dialogRef = useRef(null);
   const amountInputRef = useRef(null);
   const titleId = useId();
   const amountId = useId();
   const amountErrorId = useId();
-  const categoryId = useId();
   const dateId = useId();
   const timeId = useId();
   const noteId = useId();
 
-  const [type, setType] = useState('expense');
   const [amountText, setAmountText] = useState('');
-  const [category, setCategory] = useState(expenseCategories[0] || EXPENSE_CATEGORIES[0]);
   const [date, setDate] = useState(getTodayISO);
   const [time, setTime] = useState(getCurrentTimeHHMM);
   const [note, setNote] = useState('');
@@ -42,16 +31,12 @@ export default function EditTransactionDialog({
 
     if (open) {
       if (transaction) {
-        setType(transaction.type);
         setAmountText(String(transaction.amount));
-        setCategory(transaction.category);
         setDate(transaction.date);
         setTime(getTimeHHMM(transaction.createdAt) || getCurrentTimeHHMM());
         setNote(transaction.note || '');
       } else {
-        setType('expense');
         setAmountText('');
-        setCategory(expenseCategories[0] || EXPENSE_CATEGORIES[0]);
         setDate(getTodayISO());
         setTime(getCurrentTimeHHMM());
         setNote('');
@@ -65,7 +50,7 @@ export default function EditTransactionDialog({
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [open, transaction, expenseCategories]);
+  }, [open, transaction]);
 
   // Fallback chạm/bấm ra ngoài để đóng trên trình duyệt chưa hỗ trợ thuộc tính closedby (như Safari)
   useEffect(() => {
@@ -100,18 +85,6 @@ export default function EditTransactionDialog({
       dialog.removeEventListener('pointerup', onPointerUp);
     };
   }, []);
-
-  const baseCategories = type === 'expense' ? expenseCategories : incomeCategories;
-  const categories =
-    category && !baseCategories.includes(category) ? [category, ...baseCategories] : baseCategories;
-
-  function handleTypeChange(nextType) {
-    setType(nextType);
-    const nextList = nextType === 'expense' ? expenseCategories : incomeCategories;
-    if (!nextList.includes(category)) {
-      setCategory(nextList[0] || 'Khác');
-    }
-  }
 
   function handleAmountChange(e) {
     const digitsOnly = e.target.value.replace(/\D/g, '');
@@ -148,9 +121,9 @@ export default function EditTransactionDialog({
       onSave(
         {
           ...transaction,
-          type,
+          type: 'expense',
           amount: numericAmount,
-          category,
+          category: transaction.category || 'Khác',
           date: nextDate,
           note: note.trim(),
           createdAt: nextCreatedAt,
@@ -164,9 +137,9 @@ export default function EditTransactionDialog({
     onSave(
       {
         id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-        type,
+        type: 'expense',
         amount: numericAmount,
-        category,
+        category: 'Khác',
         date: nextDate,
         note: note.trim(),
         createdAt: combineDateTimeToTimestamp(nextDate, time),
@@ -185,7 +158,7 @@ export default function EditTransactionDialog({
     >
       <div className="dialog-head">
         <h1 id={titleId} className="dialog-title">
-          {isEdit ? 'Sửa giao dịch' : 'Ghi thu / chi chi tiết'}
+          {isEdit ? 'Sửa khoản chi' : 'Ghi chi tiêu'}
         </h1>
         <button
           type="button"
@@ -198,30 +171,6 @@ export default function EditTransactionDialog({
       </div>
 
       <form onSubmit={handleSubmit} noValidate>
-        <fieldset className="type-toggle">
-          <legend className="visually-hidden">Loại giao dịch</legend>
-          <label className={`toggle-option ${type === 'expense' ? 'is-active-expense' : ''}`}>
-            <input
-              type="radio"
-              name="edit-type"
-              value="expense"
-              checked={type === 'expense'}
-              onChange={() => handleTypeChange('expense')}
-            />
-            Chi tiền
-          </label>
-          <label className={`toggle-option ${type === 'income' ? 'is-active-income' : ''}`}>
-            <input
-              type="radio"
-              name="edit-type"
-              value="income"
-              checked={type === 'income'}
-              onChange={() => handleTypeChange('income')}
-            />
-            Thu tiền
-          </label>
-        </fieldset>
-
         <div className="field">
           <label htmlFor={amountId}>
             Số tiền (VNĐ) <span aria-hidden="true">*</span>
@@ -246,22 +195,6 @@ export default function EditTransactionDialog({
               {amountError}
             </span>
           )}
-        </div>
-
-        <div className="field">
-          <label htmlFor={categoryId}>Danh mục</label>
-          <select
-            id={categoryId}
-            name="category"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-          >
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
         </div>
 
         <div className="field-row">
@@ -289,7 +222,7 @@ export default function EditTransactionDialog({
         </div>
 
         <div className="field">
-          <label htmlFor={noteId}>Ghi chú</label>
+          <label htmlFor={noteId}>Ghi chú (tùy chọn)</label>
           <input
             id={noteId}
             name="note"
@@ -310,7 +243,7 @@ export default function EditTransactionDialog({
             Hủy
           </button>
           <button type="submit" className="btn-primary">
-            {isEdit ? 'Lưu thay đổi' : '+ Lưu giao dịch'}
+            {isEdit ? 'Lưu thay đổi' : 'Lưu khoản chi'}
           </button>
         </div>
       </form>

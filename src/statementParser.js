@@ -8,14 +8,14 @@ function toTitleCaseSimple(str) {
     .replace(/(^|[\s\-_/])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase());
 }
 
-// Chuẩn hóa chuỗi để khớp từ khóa ổn định (đổi dấu *, _, -, / thành khoảng trắng)
-export function normalizeMatchText(str) {
-  return normalizeVietnamese(String(str || '').replace(/[*_\-/.,;:]+/g, ' '));
-}
-
-function parseVndNumber(raw) {
+// Chuyển chuỗi số tiền VNĐ (VD: "26.000", "543,333", "20000") thành số nguyên dương
+function parseAbsVndNumber(raw) {
   if (raw === undefined || raw === null || raw === '') return 0;
-  const cleaned = String(raw).trim().replace(/\s+/g, '');
+  const cleaned = String(raw)
+    .trim()
+    .replace(/^[+\-−]+/, '')
+    .replace(/\s+/g, '');
+  if (!cleaned) return 0;
   if (/^\d{1,3}(?:[.,]\d{3})+$/.test(cleaned)) {
     return Number(cleaned.replace(/[.,]/g, '')) || 0;
   }
@@ -23,7 +23,16 @@ function parseVndNumber(raw) {
   return Number.isFinite(numeric) ? Math.round(Math.abs(numeric)) : 0;
 }
 
-// Chuyển ngày DD-MM-YYYY [HH:mm:ss] hoặc DD/MM/YYYY sang { isoDate, createdAt, stamp }
+// Phân tích cột số tiền có dấu (+/-) của mẫu Web iPay: trả về { sign: '-' | '+', amount }
+function parseSignedVndNumber(raw) {
+  if (raw === undefined || raw === null || raw === '') return { sign: '+', amount: 0 };
+  const trimmed = String(raw).trim();
+  const isNegative = trimmed.startsWith('-') || trimmed.startsWith('−');
+  const amount = parseAbsVndNumber(trimmed);
+  return { sign: isNegative ? '-' : '+', amount };
+}
+
+// Chuyển ngày DD-MM-YYYY [HH:mm:ss] hoặc DD/MM/YYYY [HH:mm:ss] sang { isoDate, createdAt, stamp }
 function parseBankDate(raw) {
   const str = String(raw || '').trim();
   const match = str.match(
@@ -47,6 +56,7 @@ function parseBankDate(raw) {
   };
 }
 
+// Tự nhận diện cả 2 mẫu: Sao kê chi tiết (Ghi Nợ / Ghi Có) và Web iPay (1 cột Số tiền GD +/-)
 function detectColumnMap(rows) {
   for (let i = 0; i < Math.min(rows.length, 35); i += 1) {
     const cells = rows[i].cells;
@@ -54,17 +64,25 @@ function detectColumnMap(rows) {
     let detailCol = '';
     let debitCol = '';
     let creditCol = '';
-    let counterAccountCol = '';
+    let amountCol = '';
     let counterNameCol = '';
     let refCol = '';
 
     for (const [col, rawVal] of Object.entries(cells)) {
       const norm = normalizeVietnamese(rawVal);
-      if (!dateCol && (norm.includes('ngay giao dich') || norm.includes('transaction date'))) {
+      if (
+        !dateCol &&
+        (norm === 'ngay' ||
+          norm.includes('ngay giao dich') ||
+          norm.includes('ngay gd') ||
+          norm.includes('transaction date'))
+      ) {
         dateCol = col;
       } else if (
         !detailCol &&
-        (norm.includes('noi dung') || norm.includes('transaction details') || norm.includes('dien giai'))
+        (norm.includes('noi dung') ||
+          norm.includes('transaction details') ||
+          norm.includes('dien giai'))
       ) {
         detailCol = col;
       } else if (!debitCol && (norm === 'ghi no' || norm.includes('phat sinh no') || norm === 'debit')) {
@@ -72,10 +90,10 @@ function detectColumnMap(rows) {
       } else if (!creditCol && (norm === 'ghi co' || norm.includes('phat sinh co') || norm === 'credit')) {
         creditCol = col;
       } else if (
-        !counterAccountCol &&
-        (norm.includes('so tai khoan doi ung') || norm.includes('corresponsive account'))
+        !amountCol &&
+        (norm.includes('so tien gd') || norm === 'so tien' || norm === 'amount')
       ) {
-        counterAccountCol = col;
+        amountCol = col;
       } else if (
         !counterNameCol &&
         (norm.includes('ten tai khoan doi ung') || norm.includes('corresponsive name'))
@@ -91,52 +109,51 @@ function detectColumnMap(rows) {
 
     if (dateCol && (debitCol || creditCol)) {
       return {
+        mode: 'split',
         headerRowIndex: i,
         dateCol,
         detailCol: detailCol || 'C',
         debitCol: debitCol || 'D',
         creditCol: creditCol || 'E',
-        counterAccountCol: counterAccountCol || 'G',
-        counterNameCol: counterNameCol || 'H',
-        refCol: refCol || 'J',
+        amountCol: '',
+        counterNameCol,
+        refCol,
+      };
+    }
+
+    if (dateCol && amountCol) {
+      return {
+        mode: 'signed',
+        headerRowIndex: i,
+        dateCol,
+        detailCol: detailCol || 'C',
+        debitCol: '',
+        creditCol: '',
+        amountCol,
+        counterNameCol: '',
+        refCol: '',
       };
     }
   }
   return null;
 }
 
-// Tạo khóa tra cứu Sổ nhớ: ưu tiên Số TK đối ứng ổn định, dự phòng bằng tên đối ứng (cho mã đơn 1 lần như PSP/CHR)
-function buildRuleKeys(counterAccount, counterName, detail) {
-  const cleanAcct = String(counterAccount || '').trim().replace(/\s+/g, '');
-  const isEphemeralOrderCode = /^(PSP|CHR)\d/i.test(cleanAcct);
-  const acctKey = cleanAcct && !isEphemeralOrderCode ? `acct:${cleanAcct}` : '';
+// Trích mã giao dịch từ cột Nội dung khi file không có cột Mã GD riêng -> chống trùng chéo giữa 2 mẫu file
+function extractRefFromDetail(detail) {
+  const str = String(detail || '').trim();
+  if (!str) return '';
 
-  let cleanName = String(counterName || '').trim();
-  if (/dich vu di dong truc\s*tuyen/i.test(normalizeVietnamese(cleanName))) {
-    const momoPerson = String(detail || '').match(/\d+-([A-Z\s]+?)\s+chuyen tien/i);
-    if (momoPerson) cleanName = momoPerson[1].trim();
-  }
-  const nameNorm = normalizeVietnamese(cleanName);
-  const nameKey = nameNorm ? `name:${nameNorm}` : '';
+  const ctMatch = str.match(/^CT\s+(?:DI|DEN):\s*([A-Za-z0-9_-]{8,24})\b/i);
+  if (ctMatch) return ctMatch[1];
 
-  let merchantKey = '';
-  if (!acctKey && !nameKey) {
-    const cardMatch = String(detail || '').match(/GD thanh toan tai\s+([^,;]+)/i);
-    if (cardMatch) {
-      const mNorm = normalizeMatchText(cardMatch[1].replace(/\s*,\s*the\s+\d+.*$/i, ''));
-      if (mNorm) merchantKey = `kw:${mNorm}`;
-    }
-  }
+  const qrMatch = str.match(/^([0-9A-Z]{12,20})\s+[0-9A-Z]{10,24}\b/);
+  if (qrMatch) return qrMatch[1];
 
-  return {
-    primaryKey: acctKey || nameKey || merchantKey,
-    fallbackKey: acctKey && nameKey ? nameKey : '',
-    acctSuffix: cleanAcct && !isEphemeralOrderCode ? cleanAcct.slice(-4) : '',
-  };
+  return '';
 }
 
-// Làm gọn chuỗi ghi chú gốc từ sao kê (chỉ hiển thị rõ tên đối tác, không tự đoán danh mục)
-function extractCleanFallbackNote(detail, counterName) {
+// Làm gọn ghi chú để nhìn rõ món/cửa hàng (không đoán mò danh mục)
+function extractCleanNote(detail, counterName) {
   const detailStr = String(detail || '').trim();
   const counterStr = String(counterName || '').trim();
   const combinedNorm = normalizeVietnamese(`${counterStr} ${detailStr}`);
@@ -169,207 +186,98 @@ function extractCleanFallbackNote(detail, counterName) {
     return note;
   }
 
-  return (
-    detailStr
-      .replace(/;\s*thoi gian GD:.*$/i, '')
-      .replace(/^(?:CT\s+(?:DI|DEN):\S+\s*)/i, '')
-      .trim()
-      .slice(0, 80) || 'Giao dịch ngân hàng'
-  );
+  const cleanedDetail = detailStr
+    .replace(/;\s*thoi gian GD:.*$/i, '')
+    .replace(/^CT\s+(?:DI|DEN):\S+\s*/i, '')
+    .replace(/^[0-9A-Z]{12,20}\s+[0-9A-Z]{10,24}\s+/i, '')
+    .replace(/^QR\s*-\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return cleanedDetail.slice(0, 80) || 'Chi tiêu ngân hàng';
 }
 
-// Khớp quy tắc từ khóa do người dùng tự cấu hình (ưu tiên từ khóa dài hơn)
-function findKeywordRule(keywordRules, type, searchableNorm) {
-  for (const entry of keywordRules) {
-    if (entry.rule.type !== 'any' && entry.rule.type !== type) continue;
-    if (searchableNorm.includes(entry.needle)) {
-      return entry.rule;
-    }
+function detectBankLabel(rows, mode) {
+  const topText = rows
+    .slice(0, 12)
+    .map((r) => Object.values(r.cells).join(' '))
+    .join(' ');
+  const norm = normalizeVietnamese(topText);
+  if (norm.includes('vietinbank') || norm.includes('cong thuong viet nam')) {
+    return mode === 'signed' ? 'VietinBank iPay' : 'VietinBank';
   }
-  return null;
-}
-
-/**
- * Tìm các giao dịch cũ đang ở danh mục 'Khác' khớp với quy tắc (Từ khóa / Tên đối ứng) của người dùng.
- * An toàn tuyệt đối: không bao giờ ghi đè các giao dịch bạn đã phân loại vào danh mục cụ thể.
- */
-export function findMatchingTransactionsForRules(transactions = [], rules = []) {
-  const matchers = [];
-  for (const rule of rules) {
-    if (!rule?.ruleKey) continue;
-    let rawNeedle = '';
-    if (rule.ruleKey.startsWith('kw:')) rawNeedle = rule.ruleKey.slice(3);
-    else if (rule.ruleKey.startsWith('name:')) rawNeedle = rule.ruleKey.slice(5);
-    else continue;
-
-    const needle = normalizeMatchText(rawNeedle);
-    if (needle) matchers.push({ needle, rule });
-  }
-  if (matchers.length === 0) return [];
-  matchers.sort((a, b) => b.needle.length - a.needle.length);
-
-  const updates = [];
-  for (const tx of transactions) {
-    if (tx.category !== 'Khác' || !tx.note) continue;
-    const noteNorm = normalizeMatchText(tx.note);
-    const matched = findKeywordRule(matchers, tx.type, noteNorm);
-    if (!matched) continue;
-
-    const nextCategory = matched.category || 'Khác';
-    const nextNote = matched.label ? matched.label : tx.note;
-    if (nextCategory === tx.category && nextNote === tx.note) continue;
-
-    updates.push({
-      ...tx,
-      category: nextCategory,
-      note: nextNote,
-    });
-  }
-  return updates;
+  return 'Excel';
 }
 
 /**
- * Gom nhóm các ghi chú thực tế đang ở danh mục 'Khác' trong dữ liệu của người dùng
- * để liệt kê cho người dùng bấm chọn tạo quy tắc (không phải tự nhớ chữ/số để gõ tay).
+ * Đọc file Excel sao kê (.xlsx) và chỉ lấy các khoản CHI TIÊU (tự bỏ qua các khoản thu).
+ * Hỗ trợ cả 2 mẫu:
+ * - Sao kê chi tiết 10 cột (Ghi Nợ / Ghi Có)
+ * - Lịch sử Web VietinBank iPay 5 cột (Số tiền GD có dấu +/-)
  */
-export function groupUncategorizedNotes(transactions = [], rules = []) {
-  const existingRuleKeys = new Set(rules.map((r) => r.ruleKey));
-  const byGroup = new Map();
-
-  for (const tx of transactions) {
-    if (tx.category !== 'Khác') continue;
-    const rawNote = String(tx.note || '').trim();
-    if (!rawNote) continue;
-
-    const norm = normalizeMatchText(rawNote);
-    if (!norm) continue;
-
-    const groupKey = `${tx.type}::${norm}`;
-    let entry = byGroup.get(groupKey);
-    if (!entry) {
-      entry = {
-        groupKey,
-        type: tx.type,
-        note: rawNote,
-        keyword: norm,
-        count: 0,
-        totalAmount: 0,
-        hasRule: existingRuleKeys.has(`kw:${norm}`) || existingRuleKeys.has(`name:${norm}`),
-      };
-      byGroup.set(groupKey, entry);
-    }
-    entry.count += 1;
-    entry.totalAmount += Number(tx.amount) || 0;
-  }
-
-  return Array.from(byGroup.values()).sort(
-    (a, b) => b.count - a.count || b.totalAmount - a.totalAmount,
-  );
-}
-
-/**
- * Phân tích file sao kê .xlsx (VietinBank) 100% minh bạch theo bảng Quy tắc do người dùng tự đặt:
- * 1) Khớp chính xác theo Số TK đối ứng (acct:...)
- * 2) Khớp theo Tên đối ứng (name:...)
- * 3) Khớp theo Từ khóa do người dùng cấu hình (kw:...)
- * 4) Còn lại -> giữ danh mục 'Khác' và gắn needsReview = true (KHÔNG tự đoán mò!)
- */
-export async function parseBankStatementXlsx(
-  arrayBuffer,
-  existingTransactions = [],
-  accountRules = [],
-) {
+export async function parseBankStatementXlsx(arrayBuffer, existingTransactions = []) {
   const rows = await readXlsxRows(arrayBuffer);
   const colMap = detectColumnMap(rows);
 
   if (!colMap) {
-    throw new Error('Không nhận diện được bảng sao kê (cần cột Ngày giao dịch & Ghi Nợ/Ghi Có).');
+    throw new Error(
+      'Không nhận diện được bảng sao kê (cần cột Ngày và Ghi Nợ/Ghi Có hoặc Số tiền GD).',
+    );
   }
 
-  // Tách bảng quy tắc thành 2 chỉ mục: tra cứu chính xác (acct/name) và danh sách từ khóa (kw) xếp dài -> ngắn
-  const exactRulesMap = new Map();
-  const keywordRules = [];
-  for (const rule of accountRules) {
-    if (!rule?.ruleKey) continue;
-    if (rule.ruleKey.startsWith('kw:')) {
-      const needle = normalizeMatchText(rule.ruleKey.slice(3));
-      if (needle) keywordRules.push({ needle, rule });
-    } else {
-      exactRulesMap.set(rule.ruleKey, rule);
-    }
-  }
-  keywordRules.sort((a, b) => b.needle.length - a.needle.length);
-
-  // Bảng đối chiếu chống trùng 2 lớp
-  const existingIds = new Set(existingTransactions.map((tx) => tx.id));
+  // Bảng đối chiếu chống trùng 2 lớp (chỉ so với các khoản chi đã lưu)
+  const existingExpenses = existingTransactions.filter((tx) => tx.type !== 'income');
+  const existingIds = new Set(existingExpenses.map((tx) => tx.id));
   const existingFuzzyCounts = Object.create(null);
-  for (const tx of existingTransactions) {
-    const key = `${tx.date}|${tx.type}|${tx.amount}`;
+  for (const tx of existingExpenses) {
+    const key = `${tx.date}|${tx.amount}`;
     existingFuzzyCounts[key] = (existingFuzzyCounts[key] || 0) + 1;
   }
 
   const seenIdCount = Object.create(null);
   const parsedItems = [];
+  let skippedIncomeCount = 0;
 
   for (let i = colMap.headerRowIndex + 1; i < rows.length; i += 1) {
     const cells = rows[i].cells;
     const dateInfo = parseBankDate(cells[colMap.dateCol]);
     if (!dateInfo) continue;
 
-    const debit = parseVndNumber(cells[colMap.debitCol]);
-    const credit = parseVndNumber(cells[colMap.creditCol]);
-    if (debit <= 0 && credit <= 0) continue;
+    let amount = 0;
+    if (colMap.mode === 'signed') {
+      const parsed = parseSignedVndNumber(cells[colMap.amountCol]);
+      if (parsed.amount <= 0) continue;
+      if (parsed.sign !== '-') {
+        skippedIncomeCount += 1;
+        continue;
+      }
+      amount = parsed.amount;
+    } else {
+      const debit = parseAbsVndNumber(cells[colMap.debitCol]);
+      const credit = parseAbsVndNumber(cells[colMap.creditCol]);
+      if (debit <= 0) {
+        if (credit > 0) skippedIncomeCount += 1;
+        continue;
+      }
+      amount = debit;
+    }
 
-    const type = debit > 0 ? 'expense' : 'income';
-    const amount = debit > 0 ? debit : credit;
     const detail = cells[colMap.detailCol] || '';
-    const counterAccount = cells[colMap.counterAccountCol] || '';
-    const counterName = cells[colMap.counterNameCol] || '';
-    const refNo = String(cells[colMap.refCol] || '')
+    const counterName = colMap.counterNameCol ? cells[colMap.counterNameCol] || '' : '';
+    const rawRef = colMap.refCol ? cells[colMap.refCol] || '' : extractRefFromDetail(detail);
+    const refNo = String(rawRef)
       .trim()
       .replace(/[^a-zA-Z0-9_-]/g, '');
 
     const baseId = refNo
-      ? `vtb_${refNo}_${type}_${amount}`
-      : `vtb_${dateInfo.stamp}_${type}_${amount}`;
+      ? `vtb_${refNo}_expense_${amount}`
+      : `vtb_${dateInfo.stamp}_expense_${amount}`;
     seenIdCount[baseId] = (seenIdCount[baseId] || 0) + 1;
     const id = seenIdCount[baseId] > 1 ? `${baseId}_${seenIdCount[baseId]}` : baseId;
 
-    const { primaryKey, fallbackKey, acctSuffix } = buildRuleKeys(
-      counterAccount,
-      counterName,
-      detail,
-    );
+    const note = extractCleanNote(detail, counterName);
 
-    const fallbackNote = extractCleanFallbackNote(detail, counterName);
-    const searchableNorm = normalizeMatchText(`${counterName} ${detail}`);
-    const isCardFee = /^phi gd thanh toan tai\b/i.test(normalizeVietnamese(detail));
-
-    // Chỉ áp đúng quy tắc do người dùng tự đặt: 1. Số TK / Tên đối ứng -> 2. Từ khóa của bạn -> 3. Cần phân loại
-    const exactMatch =
-      (primaryKey && exactRulesMap.get(primaryKey)) ||
-      (fallbackKey && exactRulesMap.get(fallbackKey)) ||
-      null;
-    const kwMatch = !exactMatch ? findKeywordRule(keywordRules, type, searchableNorm) : null;
-    const matchedRule = exactMatch || kwMatch;
-
-    let category = 'Khác';
-    let finalNote = fallbackNote;
-    let tag = '';
-    let needsReview = true;
-    let matchedByRule = false;
-
-    if (matchedRule) {
-      matchedByRule = true;
-      category = matchedRule.category;
-      const baseLabel = matchedRule.label || fallbackNote;
-      finalNote = isCardFee && kwMatch ? `Phí ngoại tệ · ${baseLabel}` : baseLabel;
-      tag = exactMatch ? 'Theo TK' : 'Từ khóa';
-      needsReview = false;
-    }
-
-    // Chống trùng
-    const fuzzyKey = `${dateInfo.isoDate}|${type}|${amount}`;
+    const fuzzyKey = `${dateInfo.isoDate}|${amount}`;
     let isDuplicate = existingIds.has(id);
     if (!isDuplicate && existingFuzzyCounts[fuzzyKey] > 0) {
       isDuplicate = true;
@@ -378,32 +286,24 @@ export async function parseBankStatementXlsx(
 
     parsedItems.push({
       id,
-      type,
+      type: 'expense',
       amount,
-      category,
+      category: 'Khác',
       date: dateInfo.isoDate,
-      note: finalNote,
+      note,
       createdAt: dateInfo.createdAt,
-      ruleKey: primaryKey,
-      fallbackRuleKey: fallbackKey,
-      acctSuffix,
       isDuplicate,
-      needsReview: needsReview && !isDuplicate,
-      matchedByRule,
-      saveRule: false,
-      tag,
       selected: !isDuplicate,
     });
   }
 
   if (parsedItems.length === 0) {
-    throw new Error('Không tìm thấy giao dịch nào trong file Excel này.');
+    throw new Error('Không tìm thấy khoản chi nào trong file Excel này.');
   }
 
-  parsedItems.sort((a, b) => b.createdAt - a.createdAt);
-
   return {
-    bankName: 'VietinBank',
+    bankName: detectBankLabel(rows, colMap.mode),
+    skippedIncomeCount,
     items: parsedItems,
   };
 }

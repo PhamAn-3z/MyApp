@@ -44,6 +44,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
   const [selectedKey, setSelectedKey] = useState('');
 
   const chartData = useMemo(() => {
+    const expenses = transactions.filter((tx) => tx.type !== 'income');
     const todayISO = getTodayISO();
     const [selYearStr, selMonthStr] = selectedMonth.split('-');
     const selYear = Number(selYearStr);
@@ -63,7 +64,6 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
           label:
             d === 1 || (d % 5 === 0 && daysInMonth - d >= 2) || d === daysInMonth ? String(d) : '',
           fullLabel: `${dd}/${selMonthStr}/${selYearStr}`,
-          income: 0,
           expense: 0,
           isCurrent: iso === todayISO,
         };
@@ -71,11 +71,9 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         byDay[iso] = bucket;
       }
 
-      for (const tx of transactions) {
+      for (const tx of expenses) {
         const b = byDay[tx.date];
-        if (!b) continue;
-        if (tx.type === 'income') b.income += tx.amount;
-        else b.expense += tx.amount;
+        if (b) b.expense += tx.amount;
       }
 
       return {
@@ -100,7 +98,6 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
           key: ym,
           label: `T${m}`,
           fullLabel: `Tháng ${mm}/${selYearStr}`,
-          income: 0,
           expense: 0,
           isCurrent: ym === selectedMonth,
           targetMonth: ym,
@@ -109,12 +106,10 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         byMonth[ym] = bucket;
       }
 
-      for (const tx of transactions) {
+      for (const tx of expenses) {
         if (!tx.date) continue;
         const b = byMonth[tx.date.slice(0, 7)];
-        if (!b) continue;
-        if (tx.type === 'income') b.income += tx.amount;
-        else b.expense += tx.amount;
+        if (b) b.expense += tx.amount;
       }
 
       return {
@@ -130,7 +125,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
     // 3. TẤT CẢ: tổng hợp theo từng năm có dữ liệu (cộng thêm năm đang xem)
     const currentYear = Number(getCurrentMonth().slice(0, 4));
     const yearSet = new Set([selYear]);
-    for (const tx of transactions) {
+    for (const tx of expenses) {
       const y = Number(tx.date?.slice(0, 4));
       if (Number.isFinite(y) && y >= 2000) yearSet.add(y);
     }
@@ -144,7 +139,6 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         key: yStr,
         label: yStr,
         fullLabel: `Năm ${yStr}`,
-        income: 0,
         expense: 0,
         isCurrent: yStr === selYearStr,
         targetMonth: `${yStr}-${selMonthStr}`,
@@ -153,11 +147,9 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
       return bucket;
     });
 
-    for (const tx of transactions) {
+    for (const tx of expenses) {
       const b = byYear[tx.date?.slice(0, 4)];
-      if (!b) continue;
-      if (tx.type === 'income') b.income += tx.amount;
-      else b.expense += tx.amount;
+      if (b) b.expense += tx.amount;
     }
 
     const title =
@@ -175,19 +167,15 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
     };
   }, [transactions, range, selectedMonth]);
 
-  const { maxVal, totalIncome, totalExpense } = useMemo(() => {
+  const { maxVal, totalExpense } = useMemo(() => {
     let peak = 0;
-    let inc = 0;
     let exp = 0;
     for (const b of chartData.buckets) {
-      if (b.income > peak) peak = b.income;
       if (b.expense > peak) peak = b.expense;
-      inc += b.income;
       exp += b.expense;
     }
     return {
       maxVal: getNiceMax(peak),
-      totalIncome: inc,
       totalExpense: exp,
     };
   }, [chartData.buckets]);
@@ -258,21 +246,9 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
   return (
     <section className="panel panel-wide chart-panel" aria-labelledby="chart-heading">
       <div className="chart-head">
-        <div className="chart-title-wrap">
-          <h2 id="chart-heading" className="panel-title">
-            Biểu đồ dòng tiền
-          </h2>
-          <div className="chart-legend" aria-hidden="true">
-            <span className="legend-item">
-              <span className="legend-dot is-income" />
-              Thu
-            </span>
-            <span className="legend-item">
-              <span className="legend-dot is-expense" />
-              Chi
-            </span>
-          </div>
-        </div>
+        <h2 id="chart-heading" className="panel-title">
+          Biểu đồ chi tiêu
+        </h2>
 
         <div className="chart-controls">
           <div className="chart-range-pills" role="group" aria-label="Khung thời gian biểu đồ">
@@ -295,7 +271,7 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
         </div>
       </div>
 
-      {/* Thanh điều hướng kỳ & hiển thị số liệu chính xác */}
+      {/* Thanh điều hướng kỳ & hiển thị tổng chi chính xác */}
       <div className="chart-focus-bar" aria-live="polite">
         <div className="chart-period-nav">
           {chartData.canStep && (
@@ -327,11 +303,8 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
 
         <div className="chart-focus-right">
           <div className="chart-focus-nums">
-            <strong className="day-total-in">
-              +{formatVND(focusedBucket ? focusedBucket.income : totalIncome)}
-            </strong>
             <strong className="day-total-out">
-              −{formatVND(focusedBucket ? focusedBucket.expense : totalExpense)}
+              {formatVND(focusedBucket ? focusedBucket.expense : totalExpense)}
             </strong>
           </div>
 
@@ -363,7 +336,6 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
 
             <div className="chart-cols">
               {chartData.buckets.map((bucket) => {
-                const incPct = bucket.income > 0 ? Math.max(2, (bucket.income / maxVal) * 100) : 0;
                 const expPct =
                   bucket.expense > 0 ? Math.max(2, (bucket.expense / maxVal) * 100) : 0;
                 const isSelected = activeKey === bucket.key;
@@ -389,13 +361,9 @@ export default function ExpenseChart({ transactions, selectedMonth, onSelectMont
                     onBlur={() => setHoveredKey('')}
                     onClick={() => handleBucketClick(bucket)}
                     onDoubleClick={() => handleBucketDoubleClick(bucket)}
-                    aria-label={`${bucket.fullLabel}: Thu ${formatVND(bucket.income)}, Chi ${formatVND(bucket.expense)}`}
+                    aria-label={`${bucket.fullLabel}: Chi ${formatVND(bucket.expense)}`}
                   >
                     <span className="chart-bars" aria-hidden="true">
-                      <span
-                        className={`chart-bar is-income ${bucket.income > 0 ? 'has-val' : ''}`}
-                        style={{ height: `${incPct}%` }}
-                      />
                       <span
                         className={`chart-bar is-expense ${bucket.expense > 0 ? 'has-val' : ''}`}
                         style={{ height: `${expPct}%` }}

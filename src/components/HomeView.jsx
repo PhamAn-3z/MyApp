@@ -9,7 +9,13 @@ import {
   submitQuickCloud,
 } from '../api.js';
 import { DOCS_STORAGE_KEY, MINDMAP_STORAGE_KEY, STORAGE_KEY } from '../constants.js';
-import { formatDateVN, formatVND, getCurrentMonth, getTodayISO } from '../utils.js';
+import {
+  formatDateVN,
+  formatDayGroupLabel,
+  formatVND,
+  getCurrentMonth,
+  getTodayISO,
+} from '../utils.js';
 
 function loadStoredList(key) {
   try {
@@ -120,23 +126,33 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
   const monthLabel = currentMonth.split('-').reverse().join('/');
 
   const monthStats = useMemo(() => {
-    const inMonth = transactions
-      .filter((tx) => tx.date && tx.date.startsWith(currentMonth))
-      .slice()
-      .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+    const todayISO = getTodayISO();
+    const inMonth = transactions.filter(
+      (tx) => tx.type !== 'income' && tx.date && tx.date.startsWith(currentMonth),
+    );
 
-    let income = 0;
-    let expense = 0;
+    let today = 0;
+    let monthTotal = 0;
+    const byDay = Object.create(null);
+
     for (const tx of inMonth) {
-      if (tx.type === 'income') income += tx.amount;
-      else expense += tx.amount;
+      monthTotal += tx.amount;
+      if (tx.date === todayISO) today += tx.amount;
+      if (!byDay[tx.date]) byDay[tx.date] = { date: tx.date, total: 0, count: 0 };
+      byDay[tx.date].total += tx.amount;
+      byDay[tx.date].count += 1;
     }
 
+    const elapsedDays = Math.max(1, Number(todayISO.slice(8, 10)));
+    const recentDays = Object.values(byDay)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 4);
+
     return {
-      income,
-      expense,
-      balance: income - expense,
-      recent: inMonth.slice(0, 4),
+      today,
+      dailyAvg: monthTotal > 0 ? Math.round(monthTotal / elapsedDays) : 0,
+      monthTotal,
+      recentDays,
     };
   }, [transactions, currentMonth]);
 
@@ -168,10 +184,10 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
         // ignore
       }
       setQuickText('');
-      const sign = newItem.type === 'income' ? '+' : '−';
+      const noteSuffix = newItem.note ? ` · ${newItem.note}` : '';
       setQuickMsg({
         kind: 'ok',
-        text: `Đã lưu: ${newItem.category} ${sign}${formatVND(newItem.amount)}`,
+        text: `Đã lưu: ${formatVND(newItem.amount)}${noteSuffix}`,
       });
 
       if (pin) {
@@ -318,32 +334,30 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
           </div>
 
           <div className="home-money-grid">
-            <div className="home-money-box is-income">
-              <span className="home-money-label">Thu</span>
-              <strong className="home-money-val">{formatVND(monthStats.income)}</strong>
-            </div>
             <div className="home-money-box is-expense">
-              <span className="home-money-label">Chi</span>
-              <strong className="home-money-val">{formatVND(monthStats.expense)}</strong>
+              <span className="home-money-label">Hôm nay</span>
+              <strong className="home-money-val">{formatVND(monthStats.today)}</strong>
             </div>
             <div className="home-money-box is-balance">
-              <span className="home-money-label">Còn lại</span>
-              <strong className={`home-money-val ${monthStats.balance < 0 ? 'is-negative' : ''}`}>
-                {formatVND(monthStats.balance)}
-              </strong>
+              <span className="home-money-label">TB / ngày</span>
+              <strong className="home-money-val">{formatVND(monthStats.dailyAvg)}</strong>
+            </div>
+            <div className="home-money-box is-month">
+              <span className="home-money-label">Tháng {monthLabel}</span>
+              <strong className="home-money-val">{formatVND(monthStats.monthTotal)}</strong>
             </div>
           </div>
 
           <form className="home-mini-form" onSubmit={handleQuickAdd}>
             <label htmlFor={quickInputId} className="visually-hidden">
-              Ghi nhanh thu chi
+              Ghi nhanh khoản chi
             </label>
             <input
               id={quickInputId}
               type="text"
               enterKeyHint="send"
               autoComplete="off"
-              placeholder="Ghi nhanh: phở 45k · xăng 60k..."
+              placeholder="Ghi nhanh: 45k phở · 60k xăng..."
               value={quickText}
               onChange={(e) => setQuickText(e.target.value)}
               disabled={quickBusy}
@@ -363,26 +377,22 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
             </p>
           )}
 
-          {monthStats.recent.length > 0 ? (
+          {monthStats.recentDays.length > 0 ? (
             <ul className="home-recent-list">
-              {monthStats.recent.map((tx) => (
-                <li key={tx.id} className="home-recent-row">
+              {monthStats.recentDays.map((day) => (
+                <li key={day.date} className="home-recent-row">
                   <div className="home-recent-left">
-                    <span className="home-recent-cat">{tx.category}</span>
-                    {tx.note && <span className="home-recent-note">{tx.note}</span>}
+                    <span className="home-recent-cat">{formatDayGroupLabel(day.date)}</span>
+                    <span className="home-recent-note">{day.count} khoản</span>
                   </div>
                   <div className="home-recent-right">
-                    <strong className={`tx-amount ${tx.type === 'income' ? 'is-income' : 'is-expense'}`}>
-                      {tx.type === 'income' ? '+' : '−'}
-                      {formatVND(tx.amount)}
-                    </strong>
-                    <span className="home-recent-date">{formatDateVN(tx.date).slice(0, 5)}</span>
+                    <strong className="tx-amount is-expense">{formatVND(day.total)}</strong>
                   </div>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="empty-state">Chưa có giao dịch trong tháng này.</p>
+            <p className="empty-state">Chưa có khoản chi trong tháng này.</p>
           )}
         </section>
 

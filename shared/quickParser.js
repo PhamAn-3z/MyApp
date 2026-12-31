@@ -170,22 +170,13 @@ function detectDate(rawText, todayISO) {
   return { date: todayISO, cleanedText: rawText };
 }
 
-// Chỉ nhận diện Thu khi người dùng ghi tường minh "+" hoặc bắt đầu bằng "thu "
-function detectExplicitType(rawText, explicitSign) {
-  const trimmed = rawText.trim();
-  if (explicitSign === '+' || trimmed.startsWith('+') || /^thu\s+/iu.test(trimmed)) {
-    return 'income';
-  }
-  return 'expense';
-}
-
 function cleanNote(text, amountMatch) {
   const withoutAmount =
     text.slice(0, amountMatch.start) + ' ' + text.slice(amountMatch.end);
 
   const cleaned = withoutAmount
     .replace(/^[+\-−]\s*/, '')
-    .replace(/^(chi|thu)\s+/iu, '')
+    .replace(/^chi\s+/iu, '')
     .replace(/\s+(het|hết|mat|mất|gia|giá)\s*$/iu, '')
     .replace(/^[\s,;:-]+|[\s,;:-]+$/g, '')
     .replace(/\s+/g, ' ')
@@ -196,9 +187,9 @@ function cleanNote(text, amountMatch) {
 }
 
 /**
- * Phân tích 1 chuỗi nhập nhanh (VD: "phở 45k", "+10tr lương", "hôm qua đổ xăng 60k").
- * - Không đoán mò danh mục: luôn gán mặc định "Khác" (người dùng chọn nhanh trên UI nếu muốn).
- * - Trả về { ok: true, item } nếu tách chắc chắn 1 giao dịch đơn, ngược lại { ok: false, needsAI: true }.
+ * Phân tích 1 chuỗi ghi chi tiêu nhanh (VD: "phở 45k", "60k đổ xăng", "hôm qua 50k").
+ * - Chỉ ghi nhận khoản chi (type: 'expense'), không đoán mò danh mục.
+ * - Trả về { ok: true, item } nếu tách chắc chắn 1 khoản đơn, ngược lại { ok: false, needsAI: true }.
  */
 export function parseQuickInput(rawInput, todayISO) {
   const raw = String(rawInput ?? '').trim();
@@ -220,14 +211,13 @@ export function parseQuickInput(rawInput, todayISO) {
   }
 
   const chosen = amountMatches[0];
-  const type = detectExplicitType(cleanedText, chosen.explicitSign);
   const note = cleanNote(cleanedText, chosen);
 
   return {
     ok: true,
     needsAI: false,
     item: {
-      type,
+      type: 'expense',
       amount: chosen.amount,
       category: 'Khác',
       date,

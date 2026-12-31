@@ -238,20 +238,11 @@ async function insertTransactions(db, items) {
 function buildQuickSummaryMessage(items) {
   if (items.length === 1) {
     const it = items[0];
-    const sign = it.type === 'income' ? '+' : '−';
-    const suffix = it.note ? ` (${it.note})` : '';
-    return `Đã lưu: ${it.category} ${sign}${formatVNDShort(it.amount)}${suffix}`;
+    const suffix = it.note ? ` · ${it.note}` : '';
+    return `Đã lưu: ${formatVNDShort(it.amount)}${suffix}`;
   }
-  let totalExpense = 0;
-  let totalIncome = 0;
-  for (const it of items) {
-    if (it.type === 'income') totalIncome += it.amount;
-    else totalExpense += it.amount;
-  }
-  const parts = [];
-  if (totalExpense > 0) parts.push(`Chi ${formatVNDShort(totalExpense)}`);
-  if (totalIncome > 0) parts.push(`Thu ${formatVNDShort(totalIncome)}`);
-  return `Đã lưu ${items.length} khoản (${parts.join(' · ')})`;
+  const total = items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+  return `Đã lưu ${items.length} khoản (${formatVNDShort(total)})`;
 }
 
 async function callGeminiModel({ model, apiKey, parts }) {
@@ -324,7 +315,7 @@ function parseAiJsonItems(rawJsonText, fallbackDate) {
   const baseTime = Date.now();
   rawList.forEach((entry, idx) => {
     const item = sanitizeTransaction(
-      { ...entry, createdAt: baseTime + idx },
+      { ...entry, type: 'expense', category: 'Khác', createdAt: baseTime + idx },
       fallbackDate,
     );
     if (item) validItems.push(item);
@@ -338,17 +329,11 @@ async function extractTransactionsWithAI({
   mimeType,
   todayVN,
   apiKey,
-  expenseCategories,
-  incomeCategories,
 }) {
-  const expList = expenseCategories?.length ? expenseCategories : EXPENSE_CATEGORIES;
-  const incList = incomeCategories?.length ? incomeCategories : INCOME_CATEGORIES;
   const prompt = [
     `Hôm nay là ${todayVN} (giờ Việt Nam).`,
-    'Hãy trích xuất tất cả các khoản thu/chi từ nội dung (văn bản và/hoặc ảnh hóa đơn, ảnh chuyển khoản ngân hàng).',
-    'Chỉ trả về JSON hợp lệ dạng: {"items":[{"type":"expense"|"income","amount":number,"category":string,"date":"YYYY-MM-DD","note":string}]}',
-    `Danh mục expense hợp lệ: ${expList.join(', ')}.`,
-    `Danh mục income hợp lệ: ${incList.join(', ')}.`,
+    'Hãy trích xuất tất cả các khoản CHI TIÊU từ nội dung (văn bản và/hoặc ảnh hóa đơn, ảnh chuyển khoản ngân hàng). Bỏ qua các khoản thu/nhận tiền.',
+    'Chỉ trả về JSON hợp lệ dạng: {"items":[{"amount":number,"date":"YYYY-MM-DD","note":string}]}',
     'Quy tắc: amount là số nguyên VNĐ (> 0); nếu không rõ ngày dùng hôm nay; note ngắn gọn rõ món/nội dung; không bịa thêm khoản không có.',
     text ? `Nội dung người dùng nhập: ${text}` : '',
   ]
@@ -595,23 +580,12 @@ async function handleApiRequest(request, env, url) {
     }
 
     try {
-      const catRows = await env.DB.prepare(
-        'SELECT name, type FROM categories ORDER BY sort_order ASC, name ASC',
-      )
-        .all()
-        .then((r) => r.results || [])
-        .catch(() => []);
-      const expenseCategories = catRows.filter((c) => c.type === 'expense').map((c) => c.name);
-      const incomeCategories = catRows.filter((c) => c.type === 'income').map((c) => c.name);
-
       const { items, model } = await extractTransactionsWithAI({
         text,
         imageBase64,
         mimeType,
         todayVN: refToday,
         apiKey: env.GEMINI_API_KEY,
-        expenseCategories,
-        incomeCategories,
       });
 
       await insertTransactions(env.DB, items);

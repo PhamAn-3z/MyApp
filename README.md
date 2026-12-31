@@ -7,19 +7,20 @@
 ## Tính năng hiện có
 
 ### 1. Tổng quan (Home Dashboard — màn hình mặc định)
-- Tóm tắt nhanh thu/chi tháng hiện tại, nhập nhanh 1 dòng ngay tại màn hình chính.
+- Tóm tắt nhanh **Hôm nay · TB/ngày · Tháng này** cùng các ngày chi tiêu gần nhất, ghi nhanh 1 dòng ngay tại màn hình chính.
 - Truy cập nhanh Tài liệu gần đây và Mindmap học tập.
 
-### 2. Dòng tiền & Chi tiêu
-- **Nhập nhanh 1 dòng** (`phở 45k`, `+10tr lương`, `hôm qua...`): tách chính xác số tiền, loại Thu/Chi theo dấu `+`, ngày & ghi chú (không đoán mò danh mục — mặc định `Khác` và cho chọn nhanh danh mục ngay dòng xem trước); tự chuyển sang Gemini Flash Lite nếu nhập nhiều món hoặc tải ảnh hóa đơn.
-- **Nhập sao kê Excel (`.xlsx` VietinBank)** hoàn toàn trên trình duyệt (không tải file gốc lên server):
-  - Đọc `.xlsx` thuần JS (`DecompressionStream`), tự chống trùng 2 lớp.
-  - Phân loại minh bạch 100% theo **Sổ quy tắc CRUD do bạn tự đặt** dạng **`NẾU gặp ... → THÌ xếp vào ...`** (`Số TK` → `Tên đối ứng` → `Từ khóa`): tự liệt kê các nhóm ghi chú thực tế đang nằm ở `"Khác"` (kèm số giao dịch & tổng tiền) để bấm chọn xếp danh mục trực tiếp không cần nhớ gõ tay, hỗ trợ áp dụng hàng loạt cho giao dịch cũ.
-- **Biểu đồ cột dòng tiền (CSS thuần)** với 3 mức gọn gàng:
+### 2. Chi tiêu theo ngày
+- **Tổng quan gọn tập trung theo ngày:** 3 thẻ **Hôm nay** (hoặc **Ngày cao nhất** khi xem tháng cũ) · **TB / ngày** · **Tổng chi tháng** — bỏ toàn bộ phần Thu tiền, Danh mục & Quy tắc kiểm toán rườm rà.
+- **Ghi nhanh 1 dòng** (`45k phở`, `60k xăng`, `hôm qua 50k`, hoặc chỉ gõ `20k`): lưu ngay trong 0ms (0 token AI); tự chuyển sang Gemini Flash Lite nếu nhập nhiều món hoặc tải ảnh hóa đơn.
+- **Nhập sao kê Excel (`.xlsx`)** hoàn toàn trên trình duyệt (không tải file gốc lên server):
+  - Tự động nhận diện cả 2 mẫu **VietinBank iPay Web (5 cột `Số tiền GD +/-`)** lẫn **Sao kê chi tiết (10 cột `Ghi Nợ / Ghi Có`)**.
+  - Tự bỏ qua các khoản thu (`+`), trích mã giao dịch chung để **chống trùng chéo** giữa 2 mẫu file — chỉ cần chọn file → xem nhanh → bấm **Lưu**.
+- **Biểu đồ cột chi tiêu (CSS thuần)** với 3 mức gọn gàng:
   - **Tháng:** từng ngày **1–31** trong tháng đang xem (điều hướng `‹ ›`).
   - **Năm:** 12 tháng **T1–T12** trong năm đang xem (bấm cột tháng để đổi tháng & khoan sâu `Xem ngày ›`).
   - **Tất cả:** tổng hợp theo từng năm có dữ liệu (bấm cột năm để khoan sâu `Xem tháng ›`).
-- **Quản lý chi tiết:** nút **`+ Chi tiết`** trên thanh nhập nhanh mở hộp thoại ghi/sửa giao dịch (chọn ngày & **giờ**); **CRUD Danh mục** tùy chỉnh (chỉ giữ duy nhất `Khác` làm mặc định hệ thống, thêm / đổi tên tự cập nhật giao dịch & quy tắc cũ / xóa an toàn, đồng bộ D1); bộ lọc Lịch sử tự rút gọn chỉ hiện các danh mục có trong tháng kèm số lượng; hoàn tác khi xóa (Undo toast).
+- **Danh sách gọn từng ngày:** mỗi ngày mặc định hiển thị 1 dòng (`Ngày · số khoản · Tổng chi`) dùng thẻ `<details>` chuẩn web, chạm vào mới bung các khoản nhỏ (kèm giờ, ghi chú, sửa/xóa và Undo toast); tìm kiếm theo ghi chú/số tiền tự động bung ngày khớp.
 - **Đồng bộ đám mây (Cloudflare D1):** bảo vệ bằng Mã PIN (`APP_SECRET`), hỗ trợ API `/api/quick` cho Apple Shortcuts.
 
 ### 3. Tài liệu (Docs — kiểu Notion / Google Docs)
@@ -74,20 +75,18 @@ MyApp/
     ├── main.jsx                # Điểm khởi chạy React
     ├── App.jsx                 # Điều hướng 4 tab: Tổng quan · Tài liệu · Mindmap · Chi tiêu
     ├── api.js                  # Giao tiếp API đồng bộ Cloudflare D1
-    ├── constants.js            # Danh mục mặc định và khóa lưu trữ
+    ├── constants.js            # Các khóa lưu trữ cục bộ
     ├── htmlSanitizer.js        # Làm sạch HTML an toàn cho trình soạn thảo Tài liệu
-    ├── statementParser.js      # Phân tích sao kê VietinBank theo quy tắc CRUD
+    ├── statementParser.js      # Đọc sao kê Excel VietinBank (mẫu 5 cột iPay & 10 cột cũ, chỉ lấy khoản chi)
     ├── xlsxReader.js           # Đọc file .xlsx thuần JS trên trình duyệt
     ├── utils.js                # Định dạng tiền VNĐ, ngày giờ và tìm kiếm không dấu
     ├── index.css               # Giao diện responsive cho Windows & iPhone
     └── components/
         ├── HomeView.jsx                # Màn hình Tổng quan mặc định
-        ├── ExpenseView.jsx             # Quản lý Thu / Chi & lịch sử
-        ├── ExpenseChart.jsx            # Biểu đồ cột Tháng / Năm / Tất cả
-        ├── EditTransactionDialog.jsx   # Modal thêm chi tiết & sửa giao dịch (kèm ngày & giờ)
-        ├── CategoriesDialog.jsx        # Quản lý CRUD Danh mục Thu / Chi tùy chỉnh
-        ├── ImportStatementDialog.jsx   # Xem trước & nhập sao kê Excel
-        ├── RulesDialog.jsx             # Quản lý CRUD Sổ quy tắc phân loại
+        ├── ExpenseView.jsx             # Theo dõi Chi tiêu theo ngày & lịch sử thu gọn
+        ├── ExpenseChart.jsx            # Biểu đồ cột chi tiêu Tháng / Năm / Tất cả
+        ├── EditTransactionDialog.jsx   # Modal ghi & sửa khoản chi (số tiền, ngày, giờ, ghi chú)
+        ├── ImportStatementDialog.jsx   # Xem trước & nhập khoản chi từ Excel
         ├── SyncDialog.jsx              # Kết nối Cloud (PIN) & đồng bộ D1
         ├── DocsView.jsx                # Trình soạn thảo Tài liệu WYSIWYG
         ├── MindmapView.jsx             # Sơ đồ tư duy học tập

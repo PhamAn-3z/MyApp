@@ -73,81 +73,10 @@ export function updateCloudTransaction(pin, item) {
   });
 }
 
-export async function batchUpdateCloudTransactions(pin, items) {
-  const CHUNK_SIZE = 40;
-  let lastRes = null;
-  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
-    const chunk = items.slice(i, i + CHUNK_SIZE).map(({ id, category, note }) => ({
-      id,
-      category,
-      note,
-    }));
-    lastRes = await apiRequest('/api/transactions/batch-update', {
-      method: 'POST',
-      pin,
-      body: { items: chunk },
-    });
-  }
-  return lastRes;
-}
-
 export function deleteCloudTransaction(pin, id) {
   return apiRequest(`/api/transactions/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     pin,
-  });
-}
-
-export function fetchCloudRules(pin) {
-  return apiRequest('/api/rules', { pin });
-}
-
-export async function saveCloudRules(pin, rules) {
-  const CHUNK_SIZE = 40;
-  let lastRes = null;
-  for (let i = 0; i < rules.length; i += CHUNK_SIZE) {
-    const chunk = rules.slice(i, i + CHUNK_SIZE);
-    lastRes = await apiRequest('/api/rules', {
-      method: 'POST',
-      pin,
-      body: { rules: chunk },
-    });
-  }
-  return lastRes;
-}
-
-export function deleteCloudRule(pin, ruleKey) {
-  return apiRequest(`/api/rules/${encodeURIComponent(ruleKey)}`, {
-    method: 'DELETE',
-    pin,
-  });
-}
-
-export function fetchCloudCategories(pin) {
-  return apiRequest('/api/categories', { pin });
-}
-
-export function saveCloudCategories(pin, categories) {
-  return apiRequest('/api/categories', {
-    method: 'POST',
-    pin,
-    body: { categories },
-  });
-}
-
-export function renameCloudCategory(pin, { type, oldName, newName }) {
-  return apiRequest('/api/categories/rename', {
-    method: 'POST',
-    pin,
-    body: { type, oldName, newName },
-  });
-}
-
-export function deleteCloudCategory(pin, { type, name }) {
-  return apiRequest('/api/categories/delete', {
-    method: 'POST',
-    pin,
-    body: { type, name },
   });
 }
 
