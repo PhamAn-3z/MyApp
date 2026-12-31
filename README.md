@@ -45,7 +45,8 @@
 
 ### 6. Cổng MCP cho AI (`/mcp` & `mcp/stdio-bridge.mjs`)
 - **AI-native & tiết kiệm token:** Thay vì để AI chụp ảnh/bấm UI, Aoi Minato mở sẵn **Remote MCP Server** chuẩn Streamable HTTP (JSON-RPC 2.0) ngay tại `https://aoi-minato.flugel.workers.dev/mcp` (bảo vệ bằng `Authorization: Bearer <PIN>`), kèm REST `PATCH /api/mindmaps/:id` để cập nhật tăng dần từng nút/cạnh/tiến độ.
-- **10 công cụ tinh gọn:**
+- **11 công cụ tinh gọn + Resource `am://context`:**
+  - *Ngữ cảnh chung:* `get_workspace_overview` (và MCP Resource `am://context`) — 1 lần gọi (~300–500 token) nạp trang Tài liệu tên **`AI Context`** (do bạn tự tạo/sửa trong tab Tài liệu), danh sách Mindmap kèm tiến độ 4 mức, 5 Tài liệu gần nhất và tổng chi tiêu tháng hiện tại để mọi AI mới hiểu bạn ngay lập tức.
   - *Mindmap:* `list_mindmaps`, `get_mindmap`, `create_mindmap`, `patch_mindmap` (tự xếp tọa độ, chấm tiến độ `0..3` mà không ghi đè dữ liệu cũ).
   - *Tài liệu:* `list_docs`, `get_doc`, `save_doc` (hỗ trợ Markdown gọn → HTML sạch và nối thêm cuối bài `mode: "append"`).
   - *Chi tiêu:* `get_spending_summary` (tính sẵn tổng & theo ngày trên server), `list_expenses`, `add_expense`.
@@ -73,7 +74,7 @@ MyApp/
 │   └── quickParser.js          # Bộ tách câu nhập nhanh dùng chung Frontend & Worker
 ├── worker/
 │   ├── index.js                # API Cloudflare Worker + D1 + Gemini fallback + định tuyến /mcp
-│   └── mcp.js                  # MCP Server (Streamable HTTP, 10 tools tiết kiệm token cho AI)
+│   └── mcp.js                  # MCP Server (Streamable HTTP, 11 tools + resource am://context)
 ├── mcp/
 │   └── stdio-bridge.mjs        # Cầu nối Stdio <-> Streamable HTTP (0 thư viện ngoài) cho Antigravity/Claude
 ├── desktop/                    # App Windows độc lập 100% (Python + Edge WebView2)

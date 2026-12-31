@@ -15,9 +15,13 @@ const SERVER_INFO = {
 
 const SERVER_INSTRUCTIONS = [
   'Aoi Minato personal workspace (Mindmap graph, Docs, Daily Expenses).',
+  'At the start of a new conversation about the user, their learning, notes, or spending, call get_workspace_overview once to load their personal "AI Context" doc and compact workspace summary.',
   'Mindmap node progress levels: 0=Chưa học, 1=Đã hiểu, 2=Làm được, 3=Đã vững.',
-  'Prefer list_* and get_spending_summary first to minimize tokens; use patch_mindmap for incremental edits.',
+  'Use patch_mindmap for incremental edits instead of rewriting whole graphs.',
 ].join(' ');
+
+const CONTEXT_RESOURCE_URI = 'am://context';
+const CONTEXT_DOC_TITLE = 'ai context';
 
 const GRAPH_PALETTE_HEX = [
   '#2563eb',
@@ -357,8 +361,18 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
   });
 }
 
-// Định nghĩa 10 công cụ tinh gọn phủ trọn Mindmap, Tài liệu và Chi tiêu (tối ưu tiết kiệm token)
+// Định nghĩa 11 công cụ tinh gọn phủ trọn Ngữ cảnh cá nhân, Mindmap, Tài liệu và Chi tiêu (tiết kiệm token)
 const MCP_TOOLS = [
+  {
+    name: 'get_workspace_overview',
+    description:
+      'Load compact personal context in 1 call (~300-500 tokens): the user\'s "AI Context" Doc (if created), Mindmaps with 4-level progress counts, 5 recent Docs, and current month spending total. Call first in a new conversation.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
   {
     name: 'list_mindmaps',
     description:
@@ -606,6 +620,101 @@ function formatCompactMindmap(map) {
   };
 }
 
+async function buildWorkspaceOverview(env, deps) {
+  const { parseMindmapRow, getTodayVN } = deps;
+  const todayVN = getTodayVN();
+  const currentMonth = todayVN.slice(0, 7);
+  const from = `${currentMonth}-01`;
+  const to = `${currentMonth}-31`;
+
+  const [mapsRes, docsRes, txRes] = await Promise.all([
+    env.DB.prepare(
+      'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
+    ).all(),
+    env.DB.prepare(
+      'SELECT id, title, content, excerpt, updated_at AS updatedAt FROM documents ORDER BY updated_at DESC',
+    ).all(),
+    env.DB.prepare(
+      "SELECT date, amount FROM transactions WHERE type != 'income' AND date >= ?1 AND date <= ?2",
+    )
+      .bind(from, to)
+      .all(),
+  ]);
+
+  const allDocs = docsRes.results || [];
+  const contextDocRow = allDocs.find(
+    (d) => String(d.title || '').trim().toLowerCase() === CONTEXT_DOC_TITLE,
+  );
+  const personalContext = contextDocRow
+    ? {
+        docId: contextDocRow.id,
+        title: contextDocRow.title,
+        updatedAt: contextDocRow.updatedAt,
+        content: htmlToReadableText(contextDocRow.content).slice(0, 2500),
+      }
+    : null;
+
+  const recentDocs = allDocs
+    .filter((d) => !contextDocRow || d.id !== contextDocRow.id)
+    .slice(0, 5)
+    .map((d) => ({
+      id: d.id,
+      title: d.title || 'Chưa có tiêu đề',
+      excerpt: d.excerpt || '',
+      updatedAt: d.updatedAt,
+    }));
+
+  const mindmaps = (mapsRes.results || []).slice(0, 15).map((row) => {
+    const m = parseMindmapRow(row);
+    const counts = [0, 0, 0, 0];
+    for (const n of m.nodes) {
+      const lv = Math.max(0, Math.min(3, Math.round(Number(n.progress) || 0)));
+      counts[lv] += 1;
+    }
+    return {
+      id: m.id,
+      name: m.name,
+      nodeCount: m.nodes.length,
+      edgeCount: m.edges.length,
+      progress: {
+        chuaHoc: counts[0],
+        daHieu: counts[1],
+        lamDuoc: counts[2],
+        daVung: counts[3],
+      },
+      updatedAt: m.updatedAt,
+    };
+  });
+
+  const txRows = txRes.results || [];
+  let monthTotalVND = 0;
+  let todayVND = 0;
+  for (const r of txRows) {
+    const amt = Number(r.amount) || 0;
+    monthTotalVND += amt;
+    if (r.date === todayVN) todayVND += amt;
+  }
+
+  return {
+    todayVN,
+    personalContext,
+    ...(personalContext
+      ? {}
+      : {
+          personalContextHint:
+            'Chưa có trang Tài liệu tên "AI Context". Người dùng có thể tự tạo trang này trong tab Tài liệu để mọi AI mới hiểu ngay mục tiêu & phong cách cá nhân.',
+        }),
+    mindmaps,
+    recentDocs,
+    spendingThisMonth: {
+      month: currentMonth,
+      todayVND,
+      totalVND: monthTotalVND,
+      transactionCount: txRows.length,
+    },
+  };
+}
+
 async function executeMcpTool(name, args, env, deps) {
   const {
     sanitizeMindmap,
@@ -618,6 +727,11 @@ async function executeMcpTool(name, args, env, deps) {
   const input = args && typeof args === 'object' ? args : {};
 
   switch (name) {
+    case 'get_workspace_overview': {
+      const overview = await buildWorkspaceOverview(env, deps);
+      return toolResult(overview);
+    }
+
     case 'list_mindmaps': {
       const { results } = await env.DB.prepare(
         'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
@@ -966,6 +1080,7 @@ async function handleSingleRpc(msg, env, deps) {
       protocolVersion: negotiated,
       capabilities: {
         tools: {},
+        resources: {},
       },
       serverInfo: SERVER_INFO,
       instructions: SERVER_INSTRUCTIONS,
@@ -981,7 +1096,34 @@ async function handleSingleRpc(msg, env, deps) {
   }
 
   if (method === 'resources/list') {
-    return rpcOk(id, { resources: [] });
+    return rpcOk(id, {
+      resources: [
+        {
+          uri: CONTEXT_RESOURCE_URI,
+          name: 'Aoi Minato Workspace Context',
+          description:
+            'Compact personal context (AI Context doc + Mindmap progress + recent Docs + current month spending).',
+          mimeType: 'application/json',
+        },
+      ],
+    });
+  }
+
+  if (method === 'resources/read') {
+    const uri = String(params?.uri || '').trim();
+    if (uri !== CONTEXT_RESOURCE_URI) {
+      return rpcError(id, -32602, `Unknown resource URI: ${uri}`);
+    }
+    const overview = await buildWorkspaceOverview(env, deps);
+    return rpcOk(id, {
+      contents: [
+        {
+          uri: CONTEXT_RESOURCE_URI,
+          mimeType: 'application/json',
+          text: JSON.stringify(overview, null, 2),
+        },
+      ],
+    });
   }
 
   if (method === 'prompts/list') {
