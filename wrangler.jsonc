@@ -1,12 +1,12 @@
 {
-  // Cấu hình Cloudflare Worker: phục vụ cả giao diện React tĩnh (./dist) lẫn API (/api/*)
+  // Cấu hình Cloudflare Worker: phục vụ giao diện React tĩnh (./dist), API (/api/*) và cổng MCP (/mcp)
   "name": "aoi-minato",
   "main": "./worker/index.js",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"],
+    "run_worker_first": ["/api/*", "/mcp"],
     "not_found_handling": "single-page-application"
   },
   "d1_databases": [

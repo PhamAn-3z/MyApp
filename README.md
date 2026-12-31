@@ -66,7 +66,7 @@ MyApp/
 ├── AGENTS.md                   # Quy tắc & bối cảnh làm việc cho AI
 ├── README.md                   # Tổng quan dự án và hướng dẫn chạy
 ├── index.html                  # HTML gốc (meta cho iPhone & PWA)
-├── wrangler.jsonc              # Cấu hình Cloudflare Workers & D1 binding
+├── wrangler.jsonc              # Cấu hình Cloudflare Workers (run_worker_first: /api/*, /mcp) & D1 binding
 ├── public/
 │   ├── manifest.json           # Khai báo PWA để cài ra màn hình chính iPhone
 │   └── icon.svg                # Biểu tượng app
