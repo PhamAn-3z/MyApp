@@ -235,6 +235,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
       title: '',
       content: '<p><br></p>',
       excerpt: '',
+      aiVisible: false,
       createdAt: now,
       updatedAt: now,
     };

@@ -27,6 +27,7 @@
 - Danh sách gọn kiểu Notion (chỉ hiện **Tiêu đề + giờ cập nhật**), tìm kiếm được cả trong nội dung bài.
 - Soạn thảo trực quan WYSIWYG: H1/H2, in đậm/nghiêng/gạch chân/gạch ngang, highlight, danh sách, **checklist tương tác**, trích dẫn, khối code, phím tắt markdown (`# `, `- `, `[] `, `> `).
 - Chống XSS (`setHTML` / `DOMPurify` + lọc tầng server), tự động lưu & đồng bộ Cloudflare D1, tự hỏi xác nhận trước khi xóa tài liệu có nội dung (trang trống xóa ngay 1 chạm).
+- **Quyền riêng tư với AI (Default-Deny, chặn cứng ở server):** mọi trang Tài liệu mặc định **Ẩn với AI** (`ai_visible = 0`); AI qua MCP chỉ thấy và đọc đúng những trang bạn chủ động bấm bật công tắc **`AI đọc được`** ngay đầu trang (trang được chia sẻ hiện nhãn nhỏ `AI` trong danh sách).
 
 ### 4. Mindmap dạng đồ thị kiểu Neo4j
 - **Đồ thị mạng (Nodes & Relationships):** Mỗi **Nút** tách 2 lớp màu trực quan — **viền ngoài dày** chỉ **Nội dung / Chủ đề** (8 màu, khớp màu chip `:Label`), **màu nền bên trong** theo dõi **4 mức Tiến độ học dựa trên bằng chứng hành động** (`Chưa học` trắng → `Đã hiểu` vàng → `Làm được` xanh dương → `Đã vững` xanh lá đậm; nút có ảnh đại diện tròn hiển thị chấm tiến độ kèm dấu tích ở góc dưới phải); kèm thanh tiến độ xếp chồng 4 màu và bộ lọc theo mức tiến độ trong Tổng quan. Ngoài ra mỗi nút có Tên (tự ngắt 2 dòng theo độ rộng thị giác), Ghi chú và **nhiều Ảnh nội dung** (chọn file & dán `Ctrl + V`, xem phóng to & xóa ảnh an toàn trong Lightbox `<dialog>`). Các **Quan hệ** là mũi tên có hướng kèm tên quan hệ (VD `DÙNG`, `THUỘC`, `LIÊN QUAN`), nối nhiều-nhiều, tự uốn cong khi có nhiều quan hệ giữa cùng 2 nút hoặc tự nối chính mình, tách rõ nút sửa quan hệ và nhảy nút kề.
@@ -48,7 +49,7 @@
 - **11 công cụ tinh gọn + Resource `am://context`:**
   - *Ngữ cảnh chung:* `get_workspace_overview` (và MCP Resource `am://context`) — 1 lần gọi (~300–500 token) nạp trang Tài liệu tên **`AI Context`** (do bạn tự tạo/sửa trong tab Tài liệu), danh sách Mindmap kèm tiến độ 4 mức, 5 Tài liệu gần nhất và tổng chi tiêu tháng hiện tại để mọi AI mới hiểu bạn ngay lập tức.
   - *Mindmap:* `list_mindmaps`, `get_mindmap`, `create_mindmap`, `patch_mindmap` (tự xếp tọa độ, chấm tiến độ `0..3` mà không ghi đè dữ liệu cũ).
-  - *Tài liệu:* `list_docs`, `get_doc`, `save_doc` (hỗ trợ Markdown gọn → HTML sạch và nối thêm cuối bài `mode: "append"`).
+  - *Tài liệu:* `list_docs`, `get_doc`, `save_doc` (chặn cứng tầng server các trang đang **Ẩn với AI**; hỗ trợ Markdown gọn → HTML sạch và nối thêm cuối bài `mode: "append"`).
   - *Chi tiêu:* `get_spending_summary` (tính sẵn tổng & theo ngày trên server), `list_expenses`, `add_expense`.
 - **Cầu nối Stdio 0 thư viện ngoài (`mcp/stdio-bridge.mjs`):** Gắn trực tiếp vào Antigravity (`~/.gemini/config/mcp_config.json`) hoặc Claude Desktop bằng Node.js sẵn có trên Windows (Mã PIN chỉ lưu trong biến môi trường cục bộ, không đưa lên GitHub).
 

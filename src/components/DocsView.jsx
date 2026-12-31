@@ -33,6 +33,7 @@ function createStarterDocs() {
       title: 'Ghi chú đầu tiên',
       content,
       excerpt: extractDocExcerpt(content),
+      aiVisible: false,
       createdAt: now,
       updatedAt: now,
     },
@@ -357,6 +358,40 @@ export default function DocsView({ initialDocId = '' }) {
     refreshToolbarState();
   }
 
+  function handleToggleAiVisible() {
+    if (!activeDoc) return;
+    if (confirmDeleteId) setConfirmDeleteId('');
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+
+    const nextVisible = !activeDoc.aiVisible;
+    const now = Date.now();
+    const updated = {
+      ...activeDoc,
+      aiVisible: nextVisible,
+      updatedAt: now,
+    };
+
+    isEditingLocallyRef.current = false;
+    loadedDocVersionRef.current = `${updated.id}:${updated.updatedAt}`;
+    setDocs((prev) =>
+      prev
+        .map((d) => (d.id === updated.id ? updated : d))
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
+    );
+
+    const pin = loadSavedPin();
+    if (pin) {
+      setSaveState('saving');
+      saveCloudDoc(pin, updated)
+        .then(() => setSaveState('synced'))
+        .catch(() => setSaveState('error'));
+    }
+    setToolbarAnnouncement(nextVisible ? 'Đã cho AI đọc trang này' : 'Đã ẩn trang này với AI');
+  }
+
   function handleCreateDoc() {
     const now = Date.now();
     const newDoc = {
@@ -364,6 +399,7 @@ export default function DocsView({ initialDocId = '' }) {
       title: '',
       content: '<p><br></p>',
       excerpt: '',
+      aiVisible: false,
       createdAt: now,
       updatedAt: now,
     };
@@ -409,6 +445,7 @@ export default function DocsView({ initialDocId = '' }) {
         title: '',
         content: '<p><br></p>',
         excerpt: '',
+        aiVisible: false,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
@@ -674,7 +711,14 @@ export default function DocsView({ initialDocId = '' }) {
                 >
                   <div className="docs-item-head">
                     <span className="docs-item-title">{doc.title || 'Chưa có tiêu đề'}</span>
-                    <span className="docs-item-time">{formatShortUpdated(doc.updatedAt)}</span>
+                    <div className="docs-item-right">
+                      {doc.aiVisible && (
+                        <span className="docs-ai-pill" title="AI có thể đọc trang này">
+                          AI
+                        </span>
+                      )}
+                      <span className="docs-item-time">{formatShortUpdated(doc.updatedAt)}</span>
+                    </div>
                   </div>
                 </button>
               </li>
@@ -696,43 +740,89 @@ export default function DocsView({ initialDocId = '' }) {
                   : 'Đã lưu trên máy'}
           </span>
 
-          {confirmDeleteId && confirmDeleteId === activeDoc?.id ? (
-            <div className="doc-delete-confirm" role="alert">
-              <span className="doc-delete-confirm-text">Xóa trang này?</span>
+          <div className="docs-meta-actions">
+            {activeDoc && !(confirmDeleteId && confirmDeleteId === activeDoc.id) && (
               <button
                 type="button"
-                className="btn-danger-sm doc-confirm-btn"
-                onClick={performDeleteActiveDoc}
+                className={`doc-ai-toggle ${activeDoc.aiVisible ? 'is-visible' : ''}`}
+                aria-pressed={Boolean(activeDoc.aiVisible)}
+                onClick={handleToggleAiVisible}
+                title={
+                  activeDoc.aiVisible
+                    ? 'AI qua MCP có thể đọc trang này — bấm để ẩn lại'
+                    : 'Đang ẩn với AI (chặn ở server) — bấm để cho AI đọc'
+                }
               >
-                Xóa
+                {activeDoc.aiVisible ? (
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true">
+                    <path
+                      d="M10 3l1.6 4.4L16 9l-4.4 1.6L10 15l-1.6-4.4L4 9l4.4-1.6L10 3z"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true">
+                    <rect
+                      x="4.5"
+                      y="9"
+                      width="11"
+                      height="7.5"
+                      rx="2"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                    />
+                    <path
+                      d="M7 9V6.8a3 3 0 016 0V9"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                )}
+                <span>{activeDoc.aiVisible ? 'AI đọc được' : 'Ẩn với AI'}</span>
               </button>
+            )}
+
+            {confirmDeleteId && confirmDeleteId === activeDoc?.id ? (
+              <div className="doc-delete-confirm" role="alert">
+                <span className="doc-delete-confirm-text">Xóa trang này?</span>
+                <button
+                  type="button"
+                  className="btn-danger-sm doc-confirm-btn"
+                  onClick={performDeleteActiveDoc}
+                >
+                  Xóa
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary-sm doc-confirm-btn"
+                  onClick={() => setConfirmDeleteId('')}
+                >
+                  Hủy
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                className="btn-secondary-sm doc-confirm-btn"
-                onClick={() => setConfirmDeleteId('')}
+                className="tx-icon-btn is-delete"
+                onClick={handleDeleteActiveDoc}
+                aria-label="Xóa tài liệu hiện tại"
+                title="Xóa trang này"
               >
-                Hủy
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path
+                    d="M4.5 6h11M8 6V4.5h4V6m-5.5 0l.7 9.5a1 1 0 001 .9h3.6a1 1 0 001-.9L13.5 6"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="tx-icon-btn is-delete"
-              onClick={handleDeleteActiveDoc}
-              aria-label="Xóa tài liệu hiện tại"
-              title="Xóa trang này"
-            >
-              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path
-                  d="M4.5 6h11M8 6V4.5h4V6m-5.5 0l.7 9.5a1 1 0 001 .9h3.6a1 1 0 001-.9L13.5 6"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          )}
+            )}
+          </div>
         </div>
 
         {/* Thanh công cụ định dạng chuẩn ARIA toolbar + focusgroup */}

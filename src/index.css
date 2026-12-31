@@ -3937,6 +3937,25 @@ input:user-invalid {
   white-space: nowrap;
 }
 
+.docs-item-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.docs-ai-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
 .docs-item-time {
   font-size: 0.75rem;
   color: var(--text-muted);
@@ -3958,6 +3977,42 @@ input:user-invalid {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+}
+
+.docs-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-inline-start: auto;
+}
+
+.doc-ai-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.doc-ai-toggle:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.doc-ai-toggle.is-visible {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+  color: #0369a1;
 }
 
 .doc-delete-confirm {

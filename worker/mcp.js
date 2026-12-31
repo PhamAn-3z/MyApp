@@ -496,7 +496,7 @@ const MCP_TOOLS = [
   {
     name: 'list_docs',
     description:
-      'List personal Docs (title + short excerpt + updatedAt) with optional keyword search.',
+      'List Docs that the user explicitly shared with AI (aiVisible=true). Private/hidden Docs are excluded on the server.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -508,7 +508,8 @@ const MCP_TOOLS = [
   },
   {
     name: 'get_doc',
-    description: 'Read full readable content of one personal Doc by ID.',
+    description:
+      'Read full readable content of one AI-visible Doc by ID. Hidden/private Docs are blocked on the server.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -521,7 +522,7 @@ const MCP_TOOLS = [
   {
     name: 'save_doc',
     description:
-      'Create a new Doc (omit id) or update/append an existing Doc. Accepts clean Markdown (#, ##, -, 1., - [ ], >, ```, **bold**).',
+      'Create a new AI-visible Doc (omit id) or update/append an existing AI-visible Doc. Cannot edit hidden Docs. Accepts Markdown.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -632,7 +633,7 @@ async function buildWorkspaceOverview(env, deps) {
       'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
     ).all(),
     env.DB.prepare(
-      'SELECT id, title, content, excerpt, updated_at AS updatedAt FROM documents ORDER BY updated_at DESC',
+      'SELECT id, title, content, excerpt, updated_at AS updatedAt FROM documents WHERE ai_visible = 1 ORDER BY updated_at DESC',
     ).all(),
     env.DB.prepare(
       "SELECT date, amount FROM transactions WHERE type != 'income' AND date >= ?1 AND date <= ?2",
@@ -702,7 +703,7 @@ async function buildWorkspaceOverview(env, deps) {
       ? {}
       : {
           personalContextHint:
-            'Chưa có trang Tài liệu tên "AI Context". Người dùng có thể tự tạo trang này trong tab Tài liệu để mọi AI mới hiểu ngay mục tiêu & phong cách cá nhân.',
+            'Chưa có trang Tài liệu tên "AI Context" được bật quyền "AI đọc được". Người dùng có thể tự tạo trang này và bật công tắc chia sẻ cho AI trong tab Tài liệu.',
         }),
     mindmaps,
     recentDocs,
@@ -846,8 +847,9 @@ async function executeMcpTool(name, args, env, deps) {
     case 'list_docs': {
       const limit = Math.max(1, Math.min(50, Number(input.limit) || 25));
       const q = String(input.query || '').trim().toLowerCase();
+      // Chỉ trả về những trang Tài liệu mà người dùng đã chủ động bật "AI đọc được" (ai_visible = 1)
       const { results } = await env.DB.prepare(
-        'SELECT id, title, excerpt, updated_at AS updatedAt FROM documents ORDER BY updated_at DESC',
+        'SELECT id, title, excerpt, updated_at AS updatedAt FROM documents WHERE ai_visible = 1 ORDER BY updated_at DESC',
       ).all();
       const filtered = (results || [])
         .filter((d) => {
@@ -865,11 +867,13 @@ async function executeMcpTool(name, args, env, deps) {
       const id = String(input.id || '').trim();
       if (!id) return toolResult('Thiếu id tài liệu.', true);
       const row = await env.DB.prepare(
-        'SELECT id, title, content, created_at AS createdAt, updated_at AS updatedAt FROM documents WHERE id = ?1',
+        'SELECT id, title, content, created_at AS createdAt, updated_at AS updatedAt FROM documents WHERE id = ?1 AND ai_visible = 1',
       )
         .bind(id)
         .first();
-      if (!row) return toolResult(`Không tìm thấy tài liệu id="${id}".`, true);
+      if (!row) {
+        return toolResult(`Không tìm thấy tài liệu hoặc tài liệu đang ẩn với AI (id="${id}").`, true);
+      }
       return toolResult({
         id: row.id,
         title: row.title || 'Chưa có tiêu đề',
@@ -889,10 +893,13 @@ async function executeMcpTool(name, args, env, deps) {
       let existing = null;
       if (id) {
         existing = await env.DB.prepare(
-          'SELECT id, title, content, created_at AS createdAt FROM documents WHERE id = ?1',
+          'SELECT id, title, content, ai_visible AS aiVisible, created_at AS createdAt FROM documents WHERE id = ?1',
         )
           .bind(id)
           .first();
+        if (existing && !existing.aiVisible) {
+          return toolResult('Tài liệu này đang ẩn với AI nên không thể đọc hoặc chỉnh sửa.', true);
+        }
       }
 
       const finalHtml =
@@ -904,15 +911,24 @@ async function executeMcpTool(name, args, env, deps) {
         id: existing?.id || id || crypto.randomUUID(),
         title: input.title !== undefined ? input.title : existing?.title || '',
         content: finalHtml,
+        aiVisible: true,
         createdAt: existing?.createdAt || Date.now(),
         updatedAt: Date.now(),
       });
 
       await env.DB.prepare(`
-        INSERT OR REPLACE INTO documents (id, title, content, excerpt, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        INSERT OR REPLACE INTO documents (id, title, content, excerpt, ai_visible, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
       `)
-        .bind(doc.id, doc.title, doc.content, doc.excerpt, doc.createdAt, doc.updatedAt)
+        .bind(
+          doc.id,
+          doc.title,
+          doc.content,
+          doc.excerpt,
+          doc.aiVisible ? 1 : 0,
+          doc.createdAt,
+          doc.updatedAt,
+        )
         .run();
 
       return toolResult({

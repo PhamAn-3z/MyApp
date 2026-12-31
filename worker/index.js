@@ -114,6 +114,7 @@ async function ensureSchema(db) {
         title TEXT NOT NULL DEFAULT '',
         content TEXT NOT NULL DEFAULT '',
         excerpt TEXT NOT NULL DEFAULT '',
+        ai_visible INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       )
@@ -145,6 +146,21 @@ async function ensureSchema(db) {
       )
     `),
   ]);
+
+  // Tự bổ sung cột ai_visible (mặc định 0 = Ẩn với AI) cho bảng documents đã tồn tại trước đó trên D1
+  try {
+    const info = await db.prepare('PRAGMA table_info(documents)').all();
+    const cols = Array.isArray(info?.results) ? info.results : [];
+    const hasAiVisible = cols.some((c) => c?.name === 'ai_visible');
+    if (cols.length > 0 && !hasAiVisible) {
+      await db
+        .prepare('ALTER TABLE documents ADD COLUMN ai_visible INTEGER NOT NULL DEFAULT 0')
+        .run();
+    }
+  } catch {
+    // Bỏ qua nếu môi trường mock/DB không hỗ trợ PRAGMA hoặc cột đã tồn tại
+  }
+
   schemaInitialized = true;
 }
 
@@ -176,8 +192,10 @@ function sanitizeDoc(raw) {
   const updatedAt = Number.isFinite(Number(raw.updatedAt))
     ? Math.round(Number(raw.updatedAt))
     : now;
+  // Mặc định ẨN với AI (Default-Deny): chỉ bật khi người dùng chủ động cho phép
+  const aiVisible = Boolean(raw.aiVisible ?? raw.ai_visible);
 
-  return { id, title, content, excerpt, createdAt, updatedAt };
+  return { id, title, content, excerpt, aiVisible, createdAt, updatedAt };
 }
 
 const ALLOWED_MEDIA_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
@@ -870,9 +888,13 @@ async function handleApiRequest(request, env, url) {
   // 6. GET / POST / PUT / DELETE /api/docs -> Tài liệu cá nhân (WYSIWYG) đồng bộ Cloudflare D1
   if (path === '/api/docs' && method === 'GET') {
     const { results } = await env.DB.prepare(
-      'SELECT id, title, content, excerpt, created_at AS createdAt, updated_at AS updatedAt FROM documents ORDER BY updated_at DESC',
+      'SELECT id, title, content, excerpt, ai_visible AS aiVisible, created_at AS createdAt, updated_at AS updatedAt FROM documents ORDER BY updated_at DESC',
     ).all();
-    return jsonResponse({ ok: true, docs: results || [] });
+    const docs = (results || []).map((row) => ({
+      ...row,
+      aiVisible: Boolean(row.aiVisible),
+    }));
+    return jsonResponse({ ok: true, docs });
   }
 
   if (path === '/api/docs' && method === 'POST') {
@@ -884,12 +906,20 @@ async function handleApiRequest(request, env, url) {
     }
 
     const stmt = env.DB.prepare(`
-      INSERT OR REPLACE INTO documents (id, title, content, excerpt, created_at, updated_at)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+      INSERT OR REPLACE INTO documents (id, title, content, excerpt, ai_visible, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
     `);
     await env.DB.batch(
       validDocs.map((d) =>
-        stmt.bind(d.id, d.title, d.content, d.excerpt, d.createdAt, d.updatedAt),
+        stmt.bind(
+          d.id,
+          d.title,
+          d.content,
+          d.excerpt,
+          d.aiVisible ? 1 : 0,
+          d.createdAt,
+          d.updatedAt,
+        ),
       ),
     );
     return jsonResponse({ ok: true, docs: validDocs }, 201);
@@ -906,10 +936,18 @@ async function handleApiRequest(request, env, url) {
         return jsonResponse({ ok: false, error: 'Dữ liệu tài liệu không hợp lệ.' }, 400);
       }
       await env.DB.prepare(`
-        INSERT OR REPLACE INTO documents (id, title, content, excerpt, created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        INSERT OR REPLACE INTO documents (id, title, content, excerpt, ai_visible, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
       `)
-        .bind(doc.id, doc.title, doc.content, doc.excerpt, doc.createdAt, doc.updatedAt)
+        .bind(
+          doc.id,
+          doc.title,
+          doc.content,
+          doc.excerpt,
+          doc.aiVisible ? 1 : 0,
+          doc.createdAt,
+          doc.updatedAt,
+        )
         .run();
       return jsonResponse({ ok: true, doc });
     }
