@@ -1,6 +1,6 @@
 import { MINDMAP_STORAGE_KEY } from './constants.js';
 
-export const NODE_RADIUS = 30;
+export const NODE_RADIUS = 32;
 
 // Bảng màu lấy cảm hứng từ Neo4j Browser (tất cả đều đạt tương phản chữ trắng > 5:1 theo WCAG AA)
 export const GRAPH_PALETTE = [
@@ -255,11 +255,11 @@ export function stepForceSimulation(simNodes, edges, { alpha = 0.5, draggingId =
   const n = simNodes.length;
   if (n <= 1) return;
 
-  const REPULSION = 10500;
-  const MIN_SEPARATION = NODE_RADIUS * 2 + 26;
-  const REST_LENGTH = 170;
-  const SPRING_K = 0.048;
-  const GRAVITY = 0.015;
+  const REPULSION = 15500;
+  const MIN_SEPARATION = NODE_RADIUS * 2 + 44;
+  const REST_LENGTH = 195;
+  const SPRING_K = 0.042;
+  const GRAVITY = 0.012;
   const DAMPING = 0.8;
   const MAX_SPEED = 24;
 
@@ -459,25 +459,66 @@ export function computeEdgeGeometries(edges, nodePositions) {
   return geometries;
 }
 
-// Chia tiêu đề nút thành tối đa 2 dòng gọn vừa trong vòng tròn
+// Ước lượng độ rộng thị giác của 1 ký tự (chữ in hoa/ký tự rộng chiếm chỗ nhiều hơn chữ thường)
+function getCharVisualWidth(ch) {
+  if ('ilIjtfr1.,:;-|!()[] '.includes(ch)) return 0.56;
+  if ('WM@%&'.includes(ch)) return 1.38;
+  if (ch >= 'A' && ch <= 'Z') return 1.18;
+  if (/[À-Ý]/.test(ch)) return 1.18;
+  return 0.96;
+}
+
+function getTextVisualWidth(str) {
+  let total = 0;
+  for (const ch of str) total += getCharVisualWidth(ch);
+  return total;
+}
+
+function truncateByVisualWidth(str, maxWidth) {
+  let acc = 0;
+  let out = '';
+  const limit = maxWidth - 0.9;
+  for (const ch of str) {
+    const w = getCharVisualWidth(ch);
+    if (acc + w > limit) return `${out.trimEnd()}…`;
+    acc += w;
+    out += ch;
+  }
+  return out;
+}
+
+// Chia tiêu đề nút thành tối đa 2 dòng cân đối có khoảng thở trong vòng tròn
 export function wrapNodeTitle(rawTitle) {
   const clean = String(rawTitle || '').trim() || 'Chưa đặt tên';
-  const MAX_LINE = 10;
-  if (clean.length <= MAX_LINE) return [clean];
+  const MAX_WIDTH = 9.0;
+  if (getTextVisualWidth(clean) <= MAX_WIDTH) return [clean];
 
   const words = clean.split(/\s+/);
   if (words.length === 1) {
-    const first = clean.slice(0, MAX_LINE);
-    const rest = clean.slice(MAX_LINE);
-    return [first, rest.length > MAX_LINE ? `${rest.slice(0, MAX_LINE - 1)}…` : rest];
+    let line1 = '';
+    let acc = 0;
+    let splitIdx = 0;
+    for (let i = 0; i < clean.length; i += 1) {
+      const w = getCharVisualWidth(clean[i]);
+      if (acc + w > MAX_WIDTH && line1) break;
+      acc += w;
+      line1 += clean[i];
+      splitIdx = i + 1;
+    }
+    const rest = clean.slice(splitIdx);
+    if (!rest) return [line1];
+    return [
+      line1,
+      getTextVisualWidth(rest) > MAX_WIDTH ? truncateByVisualWidth(rest, MAX_WIDTH) : rest,
+    ];
   }
 
   let line1 = '';
   let line2 = '';
   for (const w of words) {
     if (!line1) {
-      line1 = w.length > MAX_LINE ? `${w.slice(0, MAX_LINE - 1)}…` : w;
-    } else if (line1.length + 1 + w.length <= MAX_LINE && !line2) {
+      line1 = getTextVisualWidth(w) > MAX_WIDTH ? truncateByVisualWidth(w, MAX_WIDTH) : w;
+    } else if (!line2 && getTextVisualWidth(`${line1} ${w}`) <= MAX_WIDTH) {
       line1 += ` ${w}`;
     } else {
       line2 = line2 ? `${line2} ${w}` : w;
@@ -485,8 +526,8 @@ export function wrapNodeTitle(rawTitle) {
   }
 
   if (!line2) return [line1];
-  if (line2.length > MAX_LINE) {
-    line2 = `${line2.slice(0, MAX_LINE - 1)}…`;
+  if (getTextVisualWidth(line2) > MAX_WIDTH) {
+    line2 = truncateByVisualWidth(line2, MAX_WIDTH);
   }
   return [line1, line2];
 }

@@ -2273,19 +2273,34 @@ input:user-invalid {
 
 .mm-stage-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+@media (min-width: 600px) {
+  .mm-stage-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+  }
 }
 
 .mm-label-chips {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0.35rem;
   flex: 1;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 1px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mm-label-chips::-webkit-scrollbar {
+  display: none;
 }
 
 .mm-chip {
@@ -2293,7 +2308,7 @@ input:user-invalid {
   align-items: center;
   gap: 0.3rem;
   min-block-size: 30px;
-  padding: 0.2rem 0.6rem;
+  padding: 0.2rem 0.62rem;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
@@ -2301,6 +2316,8 @@ input:user-invalid {
   font: inherit;
   font-size: 0.78rem;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
 }
@@ -2667,7 +2684,7 @@ input:user-invalid {
 
 .mm-node-text {
   fill: currentColor;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   pointer-events: none;
 }
@@ -3132,14 +3149,14 @@ input:user-invalid {
   position: absolute;
   top: 4px;
   right: 4px;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.74);
+  background: rgba(15, 23, 42, 0.76);
   color: #ffffff;
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 0.95rem;
   font-weight: 700;
   line-height: 1;
   display: inline-flex;
@@ -3215,6 +3232,34 @@ input:user-invalid {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.mm-lightbox-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.mm-lightbox-del {
+  min-block-size: 36px;
+  padding: 0 0.75rem;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  border-radius: 999px;
+  background: rgba(220, 38, 38, 0.2);
+  color: #fecaca;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mm-lightbox-del:hover {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: transparent;
 }
 
 .mm-lightbox-close {
@@ -3262,6 +3307,10 @@ input:user-invalid {
   }
   .mm-fab-btn {
     min-block-size: 40px;
+  }
+  .mm-gallery-del {
+    width: 30px;
+    height: 30px;
   }
 }
 

@@ -737,8 +737,8 @@ export default function MindmapView({ initialMapId = '' }) {
       } else if (connectFrom && positionMap.has(connectFrom)) {
         const origin = positionMap.get(connectFrom);
         const angle = (activeMap.nodes.length * 1.15) % (Math.PI * 2);
-        x = Math.round(origin.x + Math.cos(angle) * 165);
-        y = Math.round(origin.y + Math.sin(angle) * 165);
+        x = Math.round(origin.x + Math.cos(angle) * 190);
+        y = Math.round(origin.y + Math.sin(angle) * 190);
       } else {
         const { x: vx, y: vy, scale } = viewportRef.current;
         const jitter = ((activeMap.nodes.length % 5) - 2) * 28;
@@ -2051,6 +2051,9 @@ export default function MindmapView({ initialMapId = '' }) {
                           setLightboxImage({
                             url,
                             title: selectedNode.title || 'Ảnh nút',
+                            kind: 'avatar',
+                            nodeId: selectedNode.id,
+                            mediaId: selectedNode.imageId,
                           });
                         }
                       }}
@@ -2152,6 +2155,9 @@ export default function MindmapView({ initialMapId = '' }) {
                                 setLightboxImage({
                                   url: imgUrl,
                                   title: `${selectedNode.title || 'Nút'} · Ảnh ${idx + 1}`,
+                                  kind: 'note',
+                                  nodeId: selectedNode.id,
+                                  mediaId,
                                 });
                               }
                             }}
@@ -2381,15 +2387,36 @@ export default function MindmapView({ initialMapId = '' }) {
           <div className="mm-lightbox-inner">
             <div className="mm-lightbox-bar">
               <span className="mm-lightbox-title">{lightboxImage.title}</span>
-              <button
-                type="button"
-                className="mm-lightbox-close"
-                autoFocus
-                onClick={() => lightboxRef.current?.close()}
-                aria-label="Đóng ảnh"
-              >
-                ×
-              </button>
+              <div className="mm-lightbox-actions">
+                {lightboxImage.nodeId && (
+                  <button
+                    type="button"
+                    className="mm-lightbox-del"
+                    onClick={() => {
+                      const targetNode = nodesById.get(lightboxImage.nodeId);
+                      if (targetNode) {
+                        if (lightboxImage.kind === 'avatar') {
+                          handleRemoveNodeAvatar(targetNode);
+                        } else if (lightboxImage.mediaId) {
+                          handleRemoveNoteImage(targetNode, lightboxImage.mediaId);
+                        }
+                      }
+                      lightboxRef.current?.close();
+                    }}
+                  >
+                    Xóa ảnh
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="mm-lightbox-close"
+                  autoFocus
+                  onClick={() => lightboxRef.current?.close()}
+                  aria-label="Đóng ảnh"
+                >
+                  ×
+                </button>
+              </div>
             </div>
             <img
               src={lightboxImage.url}
