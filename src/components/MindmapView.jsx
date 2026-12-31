@@ -1,204 +1,609 @@
-import { useEffect, useState } from 'react';
-import { MINDMAP_STORAGE_KEY } from '../constants.js';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  deleteCloudMindmap,
+  fetchCloudMindmaps,
+  loadSavedPin,
+  saveCloudMindmap,
+  saveCloudMindmapsBatch,
+} from '../api.js';
+import {
+  computeEdgeGeometries,
+  createGraphId,
+  createGraphMap,
+  DEFAULT_NODE_COLOR,
+  getContrastTextHex,
+  GRAPH_PALETTE,
+  loadStoredMindmaps,
+  mergeMindmapsByTimestamp,
+  NODE_RADIUS,
+  saveStoredMindmaps,
+  stepForceSimulation,
+  wrapNodeTitle,
+} from '../mindmapGraph.js';
+import { normalizeText } from '../utils.js';
 
-// Tạo ID ngắn gọn duy nhất cho mỗi nút / sơ đồ
-function createId() {
-  return crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+const AUTOSAVE_DELAY_MS = 900;
+const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 2.4;
+
+function clamp(val, min, max) {
+  return Math.min(max, Math.max(min, val));
 }
 
-// Dữ liệu mẫu để lần đầu mở app bạn thấy ngay cách mindmap hoạt động
-function createStarterMaps() {
-  return [
-    {
-      id: createId(),
-      name: 'Học lập trình Web',
-      root: {
-        id: 'root-web',
-        title: 'Lập trình Web cơ bản',
-        note: 'Bản đồ tổng quan các mảnh ghép để làm 1 app chạy trên cả Windows và iPhone.',
-        collapsed: false,
-        children: [
-          {
-            id: 'node-src',
-            title: 'src/ (Mã nguồn)',
-            note: 'Nơi mình viết code React (.jsx) và CSS dễ đọc cho con người.',
-            collapsed: false,
-            children: [],
-          },
-          {
-            id: 'node-build',
-            title: 'dist/ (Bản đóng gói)',
-            note: 'Vite biên dịch từ src/ thành HTML/CSS/JS gọn nhẹ để trình duyệt đọc nhanh.',
-            collapsed: false,
-            children: [],
-          },
-          {
-            id: 'node-deploy',
-            title: 'Cloudflare Workers',
-            note: 'Lấy code từ GitHub, tự build và đưa lên mạng miễn phí có HTTPS.',
-            collapsed: false,
-            children: [],
-          },
-        ],
-      },
-    },
-  ];
+function loadInitialMaps() {
+  const stored = loadStoredMindmaps();
+  if (stored.length > 0) return stored;
+  return [createGraphMap('Sơ đồ mới', { withInitialNode: false })];
 }
 
-function loadMaps() {
-  try {
-    const raw = localStorage.getItem(MINDMAP_STORAGE_KEY);
-    if (!raw) return createStarterMaps();
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : createStarterMaps();
-  } catch {
-    return createStarterMaps();
-  }
-}
-
-// Các hàm đệ quy nhỏ giúp tìm / sửa / thêm / xóa nút trong cây mà không làm biến đổi dữ liệu gốc
-function findNode(node, targetId) {
-  if (node.id === targetId) return node;
-  for (const child of node.children) {
-    const found = findNode(child, targetId);
-    if (found) return found;
-  }
-  return null;
-}
-
-function updateNodeInTree(node, targetId, updater) {
-  if (node.id === targetId) return updater(node);
-  return {
-    ...node,
-    children: node.children.map((child) => updateNodeInTree(child, targetId, updater)),
-  };
-}
-
-function removeNodeInTree(node, targetId) {
-  return {
-    ...node,
-    children: node.children
-      .filter((child) => child.id !== targetId)
-      .map((child) => removeNodeInTree(child, targetId)),
-  };
-}
-
-// Component hiển thị 1 nhánh (tự gọi lại chính nó để vẽ các nhánh con)
-function TreeBranch({
-  node,
-  isRoot,
-  selectedId,
-  onSelect,
-  onToggleCollapse,
-  onAddChild,
-}) {
-  const hasChildren = node.children.length > 0;
-  const isSelected = node.id === selectedId;
-
-  return (
-    <li className={`mm-branch ${isRoot ? 'is-root' : ''}`}>
-      <div className={`mm-node ${isRoot ? 'mm-node-root' : ''} ${isSelected ? 'is-selected' : ''}`}>
-        {hasChildren && (
-          <button
-            type="button"
-            className="mm-collapse-btn"
-            onClick={() => onToggleCollapse(node.id)}
-            aria-expanded={!node.collapsed}
-            aria-label={node.collapsed ? `Mở rộng ${node.title}` : `Thu gọn ${node.title}`}
-          >
-            {node.collapsed ? '+' : '−'}
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="mm-node-btn"
-          onClick={() => onSelect(node.id)}
-          aria-pressed={isSelected}
-        >
-          <span className="mm-node-title">{node.title || 'Chưa đặt tên'}</span>
-          {node.note && (
-            <span className="mm-note-badge" title="Có ghi chú">
-              Ghi chú
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          className="mm-add-child-btn"
-          onClick={() => onAddChild(node.id)}
-          aria-label={`Thêm nhánh con cho ${node.title}`}
-          title="Thêm nhánh con"
-        >
-          +
-        </button>
-      </div>
-
-      {hasChildren && !node.collapsed && (
-        <ul className="mm-children">
-          {node.children.map((child) => (
-            <TreeBranch
-              key={child.id}
-              node={child}
-              isRoot={false}
-              selectedId={selectedId}
-              onSelect={onSelect}
-              onToggleCollapse={onToggleCollapse}
-              onAddChild={onAddChild}
-            />
-          ))}
-        </ul>
-      )}
-    </li>
-  );
+function prefersReducedMotion() {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export default function MindmapView({ initialMapId = '' }) {
-  const [maps, setMaps] = useState(loadMaps);
+  const [maps, setMaps] = useState(loadInitialMaps);
   const [activeMapId, setActiveMapId] = useState(() => {
     if (initialMapId && maps.some((m) => m.id === initialMapId)) return initialMapId;
-    return maps[0]?.id;
+    return maps[0]?.id || '';
   });
-  const [selectedNodeId, setSelectedNodeId] = useState(() => {
-    const startMap =
-      (initialMapId && maps.find((m) => m.id === initialMapId)) || maps[0];
-    return startMap?.root.id;
-  });
+
+  // Lựa chọn hiện tại trên đồ thị: { kind: 'node' | 'edge', id } | null
+  const [selection, setSelection] = useState(null);
+  // Chế độ nối 2 chạm: lưu ID nút nguồn đang chờ bấm nút đích
+  const [connectFromId, setConnectFromId] = useState('');
+  const [connectCursor, setConnectCursor] = useState(null); // { x, y } tọa độ thế giới để vẽ dây nối tạm
+
+  // Bộ lọc nhãn & tìm kiếm
+  const [activeLabelFilter, setActiveLabelFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Thanh trên: tạo sơ đồ mới & xác nhận xóa sơ đồ inline
   const [newMapName, setNewMapName] = useState('');
+  const [confirmDeleteMapId, setConfirmDeleteMapId] = useState('');
+  const [saveState, setSaveState] = useState(() => (loadSavedPin() ? 'synced' : 'local'));
+
+  // Khung nhìn SVG (Pan & Zoom tính theo tâm SVG)
+  const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
+  const [svgSize, setSvgSize] = useState({ width: 720, height: 480 });
+  const [simTick, setSimTick] = useState(0);
+
+  const svgRef = useRef(null);
+  const mapsRef = useRef(maps);
+  const activeMapIdRef = useRef(activeMapId);
+  const viewportRef = useRef(viewport);
+  const svgSizeRef = useRef(svgSize);
+  const autosaveTimerRef = useRef(null);
+  const isEditingLocallyRef = useRef(false);
+  const edgeTypeInputRef = useRef(null);
+  const nodeTitleInputRef = useRef(null);
+
+  // Dữ liệu mô phỏng lực vật lý chạy 60fps tách khỏi React state để tránh ghi localStorage liên tục
+  const simMapIdRef = useRef('');
+  const simNodesRef = useRef([]);
+  const simEdgesRef = useRef([]);
+  const simAlphaRef = useRef(0);
+  const rafIdRef = useRef(0);
+  const draggingNodeIdRef = useRef('');
+
+  // Trạng thái thao tác chuột / cảm ứng (kéo nền, kéo nút, chụm 2 ngón zoom trên iPhone)
+  const interactionRef = useRef({
+    mode: 'idle', // 'idle' | 'pan' | 'dragNode' | 'pinch'
+    pointerId: null,
+    nodeId: '',
+    startClientX: 0,
+    startClientY: 0,
+    startViewX: 0,
+    startViewY: 0,
+    moved: false,
+    pinchStartDist: 0,
+    pinchStartScale: 1,
+    pinchStartViewX: 0,
+    pinchStartViewY: 0,
+    pinchMidClientX: 0,
+    pinchMidClientY: 0,
+  });
+  const activePointersRef = useRef(new Map());
+
+  const selectMapId = useId();
+  const newMapInputId = useId();
+  const searchInputId = useId();
+  const nodeTitleId = useId();
+  const nodeLabelId = useId();
+  const nodeNoteId = useId();
+  const edgeTypeId = useId();
+  const mapRenameId = useId();
+  const labelDatalistId = useId();
+  const edgeDatalistId = useId();
 
   useEffect(() => {
-    if (!initialMapId) return;
-    const target = maps.find((m) => m.id === initialMapId);
-    if (target) {
-      setActiveMapId(target.id);
-      setSelectedNodeId(target.root.id);
+    mapsRef.current = maps;
+    saveStoredMindmaps(maps);
+  }, [maps]);
+
+  useEffect(() => {
+    activeMapIdRef.current = activeMapId;
+  }, [activeMapId]);
+
+  useEffect(() => {
+    viewportRef.current = viewport;
+  }, [viewport]);
+
+  useEffect(() => {
+    svgSizeRef.current = svgSize;
+  }, [svgSize]);
+
+  useEffect(() => {
+    if (initialMapId && mapsRef.current.some((m) => m.id === initialMapId)) {
+      setActiveMapId(initialMapId);
+      setSelection(null);
+      setConnectFromId('');
+      setActiveLabelFilter('');
     }
   }, [initialMapId]);
 
-  // Tự động lưu toàn bộ mindmap vào localStorage mỗi khi thay đổi
+  const activeMap = useMemo(
+    () => maps.find((m) => m.id === activeMapId) || maps[0],
+    [maps, activeMapId],
+  );
+
+  // Theo dõi kích thước khung SVG thực tế để tâm (0,0) luôn nằm giữa khung
   useEffect(() => {
-    try {
-      localStorage.setItem(MINDMAP_STORAGE_KEY, JSON.stringify(maps));
-    } catch {
-      // Bỏ qua nếu trình duyệt chặn lưu trữ
+    const svgEl = svgRef.current;
+    if (!svgEl || typeof ResizeObserver === 'undefined') return undefined;
+
+    const updateSize = () => {
+      const rect = svgEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setSvgSize({ width: rect.width, height: rect.height });
+      }
+    };
+    updateSize();
+
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(svgEl);
+    return () => observer.disconnect();
+  }, []);
+
+  // Đẩy bản lưu lên Cloudflare D1 (debounce 900ms giống Tài liệu)
+  const scheduleCloudSave = useCallback((mapToSave) => {
+    const pin = loadSavedPin();
+    if (!pin) {
+      setSaveState('local');
+      isEditingLocallyRef.current = false;
+      return;
     }
-  }, [maps]);
 
-  const activeMap = maps.find((m) => m.id === activeMapId) || maps[0];
-  const selectedNode = activeMap ? findNode(activeMap.root, selectedNodeId) || activeMap.root : null;
+    setSaveState('saving');
+    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
 
-  function updateActiveRoot(updater) {
-    setMaps((prev) =>
-      prev.map((m) => (m.id === activeMap.id ? { ...m, root: updater(m.root) } : m))
-    );
-  }
+    autosaveTimerRef.current = window.setTimeout(async () => {
+      try {
+        await saveCloudMindmap(pin, mapToSave);
+        setSaveState('synced');
+      } catch {
+        setSaveState('error');
+      } finally {
+        isEditingLocallyRef.current = false;
+      }
+    }, AUTOSAVE_DELAY_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+      if (rafIdRef.current) window.cancelAnimationFrame(rafIdRef.current);
+    };
+  }, []);
+
+  // Đồng bộ Mindmap từ Cloudflare D1 khi mở tab hoặc quay lại tab
+  const syncMapsFromCloud = useCallback(async () => {
+    const pin = loadSavedPin();
+    if (!pin) {
+      setSaveState('local');
+      return;
+    }
+
+    try {
+      const res = await fetchCloudMindmaps(pin);
+      const cloudMaps = Array.isArray(res.mindmaps) ? res.mindmaps : [];
+      const localMaps = mapsRef.current;
+
+      if (cloudMaps.length === 0) {
+        // Chỉ đẩy lên Cloud nếu trên máy có sơ đồ thật (có nút hoặc đã đổi tên)
+        const nonEmptyLocal = localMaps.filter(
+          (m) => m.nodes.length > 0 || m.name !== 'Sơ đồ mới',
+        );
+        if (nonEmptyLocal.length > 0) {
+          await saveCloudMindmapsBatch(pin, nonEmptyLocal);
+        }
+        setSaveState('synced');
+        return;
+      }
+
+      // Loại bỏ bản khởi tạo trống mặc định nếu Cloud đã có sơ đồ thật
+      const meaningfulLocal = localMaps.filter(
+        (m) => m.nodes.length > 0 || cloudMaps.some((c) => c.id === m.id),
+      );
+      const merged = mergeMindmapsByTimestamp(meaningfulLocal, cloudMaps);
+      if (merged.length > 0) {
+        setMaps(merged);
+        if (!merged.some((m) => m.id === activeMapIdRef.current)) {
+          setActiveMapId(merged[0].id);
+        }
+      }
+      setSaveState('synced');
+    } catch {
+      setSaveState('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    syncMapsFromCloud();
+  }, [syncMapsFromCloud]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && !isEditingLocallyRef.current) {
+        syncMapsFromCloud();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [syncMapsFromCloud]);
+
+  // Hàm cập nhật sơ đồ đang mở + kích hoạt lưu Cloud
+  const mutateActiveMap = useCallback(
+    (updater, { skipCloud = false } = {}) => {
+      isEditingLocallyRef.current = true;
+      let savedSnapshot = null;
+
+      setMaps((prev) =>
+        prev.map((m) => {
+          if (m.id !== activeMapIdRef.current) return m;
+          const next = updater(m);
+          if (!next) return m;
+          savedSnapshot = { ...next, updatedAt: Date.now() };
+          return savedSnapshot;
+        }),
+      );
+
+      if (!skipCloud && savedSnapshot) {
+        scheduleCloudSave(savedSnapshot);
+      } else {
+        isEditingLocallyRef.current = false;
+      }
+    },
+    [scheduleCloudSave],
+  );
+
+  // Ghi tọa độ mô phỏng cuối cùng về state chính khi lực vật lý đứng yên hoặc vừa thả chuột
+  const commitSimPositions = useCallback(
+    (pinnedOverrideId = '') => {
+      const posById = new Map(
+        simNodesRef.current.map((n) => [
+          n.id,
+          { x: Math.round(n.x * 10) / 10, y: Math.round(n.y * 10) / 10, pinned: n.pinned },
+        ]),
+      );
+      if (posById.size === 0) return;
+
+      mutateActiveMap((m) => {
+        let changed = false;
+        const nextNodes = m.nodes.map((node) => {
+          const p = posById.get(node.id);
+          if (!p) return node;
+          const nextPinned = node.id === pinnedOverrideId ? true : p.pinned;
+          if (
+            Math.abs(node.x - p.x) >= 0.5 ||
+            Math.abs(node.y - p.y) >= 0.5 ||
+            node.pinned !== nextPinned
+          ) {
+            changed = true;
+            return { ...node, x: p.x, y: p.y, pinned: nextPinned };
+          }
+          return node;
+        });
+        return changed ? { ...m, nodes: nextNodes } : null;
+      });
+    },
+    [mutateActiveMap],
+  );
+
+  // Khởi động vòng lặp lực vật lý (tự dừng khi nguội để 0% CPU lúc đứng yên)
+  const wakeSimulation = useCallback(
+    (energy = 0.65) => {
+      simAlphaRef.current = Math.max(simAlphaRef.current, energy);
+
+      if (prefersReducedMotion()) {
+        for (let i = 0; i < 65; i += 1) {
+          stepForceSimulation(simNodesRef.current, simEdgesRef.current, {
+            alpha: simAlphaRef.current,
+            draggingId: draggingNodeIdRef.current,
+          });
+          simAlphaRef.current *= 0.94;
+        }
+        simAlphaRef.current = 0;
+        setSimTick((t) => t + 1);
+        if (!draggingNodeIdRef.current) {
+          commitSimPositions();
+        }
+        return;
+      }
+
+      if (rafIdRef.current) return;
+
+      const tick = () => {
+        stepForceSimulation(simNodesRef.current, simEdgesRef.current, {
+          alpha: simAlphaRef.current,
+          draggingId: draggingNodeIdRef.current,
+        });
+
+        // Khi đang giữ kéo nút -> giữ mức năng lượng nhẹ để nút xung quanh nhún theo mượt mà
+        if (draggingNodeIdRef.current) {
+          simAlphaRef.current = Math.max(0.28, simAlphaRef.current * 0.97);
+        } else {
+          simAlphaRef.current *= 0.955;
+        }
+
+        setSimTick((t) => (t + 1) % 100_000);
+
+        if (simAlphaRef.current > 0.015 || draggingNodeIdRef.current) {
+          rafIdRef.current = window.requestAnimationFrame(tick);
+        } else {
+          rafIdRef.current = 0;
+          simAlphaRef.current = 0;
+          commitSimPositions();
+        }
+      };
+
+      rafIdRef.current = window.requestAnimationFrame(tick);
+    },
+    [commitSimPositions],
+  );
+
+  // Đồng bộ danh sách nút/cạnh của sơ đồ đang mở vào bộ mô phỏng lực
+  useEffect(() => {
+    if (!activeMap) return;
+
+    const switchedMap = simMapIdRef.current !== activeMap.id;
+    simMapIdRef.current = activeMap.id;
+
+    if (switchedMap) {
+      // Chuyển sơ đồ -> dừng lực cũ, nạp đúng tọa độ đã lưu để không làm xô lệch bố cục của người dùng
+      if (rafIdRef.current) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = 0;
+      }
+      simAlphaRef.current = 0;
+      draggingNodeIdRef.current = '';
+      simNodesRef.current = activeMap.nodes.map((node) => ({
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        vx: 0,
+        vy: 0,
+        pinned: node.pinned,
+      }));
+      simEdgesRef.current = activeMap.edges;
+      setSimTick((t) => (t + 1) % 100_000);
+      return;
+    }
+
+    const prevMap = new Map(simNodesRef.current.map((n) => [n.id, n]));
+    let topologyChanged = simNodesRef.current.length !== activeMap.nodes.length;
+
+    const nextSimNodes = activeMap.nodes.map((node) => {
+      const existing = prevMap.get(node.id);
+      if (existing) {
+        existing.pinned = node.pinned;
+        if (!rafIdRef.current && draggingNodeIdRef.current !== node.id) {
+          existing.x = node.x;
+          existing.y = node.y;
+        }
+        return existing;
+      }
+      topologyChanged = true;
+      return {
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        vx: 0,
+        vy: 0,
+        pinned: node.pinned,
+      };
+    });
+
+    if (simEdgesRef.current.length !== activeMap.edges.length) {
+      topologyChanged = true;
+    }
+
+    simNodesRef.current = nextSimNodes;
+    simEdgesRef.current = activeMap.edges;
+    setSimTick((t) => (t + 1) % 100_000);
+
+    if (topologyChanged && nextSimNodes.length > 1) {
+      wakeSimulation(0.6);
+    }
+  }, [activeMap?.id, activeMap?.nodes, activeMap?.edges, wakeSimulation]);
+
+  // Căn giữa toàn bộ đồ thị vừa khít khung nhìn (Fit to view)
+  const fitGraphToView = useCallback((targetNodes) => {
+    const list = targetNodes ?? simNodesRef.current;
+    if (!list || list.length === 0) {
+      setViewport({ x: 0, y: 0, scale: 1 });
+      return;
+    }
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const n of list) {
+      if (n.x < minX) minX = n.x;
+      if (n.x > maxX) maxX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.y > maxY) maxY = n.y;
+    }
+
+    const padding = NODE_RADIUS * 2 + 56;
+    const graphW = Math.max(120, maxX - minX + padding * 2);
+    const graphH = Math.max(120, maxY - minY + padding * 2);
+    const { width, height } = svgSizeRef.current;
+
+    const scale = clamp(Math.min(width / graphW, height / graphH), 0.45, 1.25);
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    setViewport({
+      x: -centerX * scale,
+      y: -centerY * scale,
+      scale,
+    });
+  }, []);
+
+  // Tự căn giữa khi chuyển sang sơ đồ khác
+  useEffect(() => {
+    if (!activeMap) return;
+    fitGraphToView(activeMap.nodes);
+    setConfirmDeleteMapId('');
+    setConnectFromId('');
+    setActiveLabelFilter('');
+    setSearchQuery('');
+    setSelection(null);
+  }, [activeMap?.id, fitGraphToView]);
+
+  // Đổi tọa độ màn hình (clientX, clientY) -> tọa độ thế giới SVG (worldX, worldY)
+  const clientToWorld = useCallback((clientX, clientY) => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return { x: 0, y: 0 };
+    const rect = svgEl.getBoundingClientRect();
+    const { x: vx, y: vy, scale } = viewportRef.current;
+    const cx = clientX - rect.left - rect.width / 2;
+    const cy = clientY - rect.top - rect.height / 2;
+    return {
+      x: (cx - vx) / scale,
+      y: (cy - vy) / scale,
+    };
+  }, []);
+
+  // Cuộn chuột phóng to / thu nhỏ đúng vị trí con trỏ (non-passive để chặn cuộn trang khi trỏ trên canvas)
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return undefined;
+
+    const onWheel = (e) => {
+      e.preventDefault();
+      const rect = svgEl.getBoundingClientRect();
+      const pointerX = e.clientX - rect.left - rect.width / 2;
+      const pointerY = e.clientY - rect.top - rect.height / 2;
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+
+      setViewport((prev) => {
+        const nextScale = clamp(prev.scale * factor, MIN_ZOOM, MAX_ZOOM);
+        const ratio = nextScale / prev.scale;
+        return {
+          scale: nextScale,
+          x: pointerX - (pointerX - prev.x) * ratio,
+          y: pointerY - (pointerY - prev.y) * ratio,
+        };
+      });
+    };
+
+    svgEl.addEventListener('wheel', onWheel, { passive: false });
+    return () => svgEl.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Tọa độ render hiện thời (ưu tiên tọa độ đang chạy lực ở simNodesRef)
+  const positionMap = useMemo(() => {
+    const map = new Map();
+    if (activeMap) {
+      for (const n of activeMap.nodes) {
+        map.set(n.id, { x: n.x, y: n.y, pinned: n.pinned });
+      }
+    }
+    for (const s of simNodesRef.current) {
+      if (map.has(s.id)) {
+        map.set(s.id, { x: s.x, y: s.y, pinned: s.pinned });
+      }
+    }
+    return map;
+  }, [activeMap, simTick]);
+
+  const edgeGeometries = useMemo(
+    () => (activeMap ? computeEdgeGeometries(activeMap.edges, positionMap) : new Map()),
+    [activeMap, positionMap],
+  );
+
+  // Tập nhãn & màu nhãn tự sinh từ dữ liệu người dùng (không đoán mò hay gán cứng)
+  const labelStats = useMemo(() => {
+    if (!activeMap) return [];
+    const byLabel = new Map();
+    for (const n of activeMap.nodes) {
+      const cleanLabel = String(n.label || '').trim();
+      if (!cleanLabel) continue;
+      const entry = byLabel.get(cleanLabel);
+      if (entry) {
+        entry.count += 1;
+      } else {
+        byLabel.set(cleanLabel, { label: cleanLabel, color: n.color, count: 1 });
+      }
+    }
+    return Array.from(byLabel.values()).sort((a, b) => b.count - a.count);
+  }, [activeMap]);
+
+  // Tập tên quan hệ đã dùng trong sơ đồ để gợi ý lại khi tạo quan hệ mới
+  const existingEdgeTypes = useMemo(() => {
+    if (!activeMap) return [];
+    const set = new Set();
+    for (const e of activeMap.edges) {
+      if (e.type) set.add(e.type);
+    }
+    return Array.from(set);
+  }, [activeMap]);
+
+  const selectedNode = useMemo(() => {
+    if (!activeMap || selection?.kind !== 'node') return null;
+    return activeMap.nodes.find((n) => n.id === selection.id) || null;
+  }, [activeMap, selection]);
+
+  const selectedEdge = useMemo(() => {
+    if (!activeMap || selection?.kind !== 'edge') return null;
+    return activeMap.edges.find((e) => e.id === selection.id) || null;
+  }, [activeMap, selection]);
+
+  const nodesById = useMemo(() => {
+    const map = new Map();
+    if (activeMap) {
+      for (const n of activeMap.nodes) map.set(n.id, n);
+    }
+    return map;
+  }, [activeMap]);
+
+  // Đánh dấu các nút mờ đi chỉ khi đang lọc Nhãn hoặc Tìm kiếm (giữ toàn mạng rõ ràng khi chọn nút bình thường)
+  const highlightedNodeIds = useMemo(() => {
+    if (!activeMap) return null;
+    const q = normalizeText(searchQuery);
+    if (!activeLabelFilter && !q) return null;
+
+    const matched = new Set();
+    for (const n of activeMap.nodes) {
+      const matchLabel = !activeLabelFilter || String(n.label || '').trim() === activeLabelFilter;
+      const matchSearch =
+        !q ||
+        normalizeText(n.title).includes(q) ||
+        normalizeText(n.label).includes(q) ||
+        normalizeText(n.note).includes(q);
+      if (matchLabel && matchSearch) matched.add(n.id);
+    }
+    return matched;
+  }, [activeMap, activeLabelFilter, searchQuery]);
+
+  // --- Các hành động CRUD sơ đồ, nút, cạnh ---
 
   function handleSelectMap(mapId) {
-    const target = maps.find((m) => m.id === mapId);
-    if (!target) return;
+    if (!maps.some((m) => m.id === mapId)) return;
     setActiveMapId(mapId);
-    setSelectedNodeId(target.root.id);
   }
 
   function handleCreateMap(e) {
@@ -206,202 +611,1208 @@ export default function MindmapView({ initialMapId = '' }) {
     const trimmed = newMapName.trim();
     if (!trimmed) return;
 
-    const newRootId = createId();
-    const newMap = {
-      id: createId(),
-      name: trimmed,
-      root: {
-        id: newRootId,
-        title: trimmed,
-        note: '',
-        collapsed: false,
-        children: [],
-      },
-    };
-
+    const newMap = createGraphMap(trimmed, { withInitialNode: true });
     setMaps((prev) => [newMap, ...prev]);
     setActiveMapId(newMap.id);
-    setSelectedNodeId(newRootId);
     setNewMapName('');
-  }
+    setSelection({ kind: 'node', id: newMap.nodes[0].id });
 
-  function handleDeleteMap() {
-    if (maps.length <= 1) return;
-    const remaining = maps.filter((m) => m.id !== activeMap.id);
-    setMaps(remaining);
-    setActiveMapId(remaining[0].id);
-    setSelectedNodeId(remaining[0].root.id);
-  }
-
-  function handleAddChild(parentId) {
-    const childId = createId();
-    updateActiveRoot((root) =>
-      updateNodeInTree(root, parentId, (node) => ({
-        ...node,
-        collapsed: false,
-        children: [
-          ...node.children,
-          {
-            id: childId,
-            title: 'Nhánh mới',
-            note: '',
-            collapsed: false,
-            children: [],
-          },
-        ],
-      }))
-    );
-    setSelectedNodeId(childId);
-  }
-
-  function handleToggleCollapse(nodeId) {
-    updateActiveRoot((root) =>
-      updateNodeInTree(root, nodeId, (node) => ({
-        ...node,
-        collapsed: !node.collapsed,
-      }))
-    );
-  }
-
-  function handleUpdateSelected(field, value) {
-    if (!selectedNode) return;
-    updateActiveRoot((root) =>
-      updateNodeInTree(root, selectedNode.id, (node) => ({
-        ...node,
-        [field]: value,
-      }))
-    );
-    // Nếu đang sửa tiêu đề nút gốc thì đồng bộ luôn tên sơ đồ
-    if (field === 'title' && selectedNode.id === activeMap.root.id && value.trim()) {
-      setMaps((prev) =>
-        prev.map((m) => (m.id === activeMap.id ? { ...m, name: value.trim() } : m))
-      );
+    const pin = loadSavedPin();
+    if (pin) {
+      setSaveState('saving');
+      saveCloudMindmap(pin, newMap)
+        .then(() => setSaveState('synced'))
+        .catch(() => setSaveState('error'));
     }
   }
 
-  function handleDeleteSelectedNode() {
-    if (!selectedNode || selectedNode.id === activeMap.root.id) return;
-    updateActiveRoot((root) => removeNodeInTree(root, selectedNode.id));
-    setSelectedNodeId(activeMap.root.id);
+  function handleRequestDeleteMap() {
+    if (!activeMap) return;
+    const isEmpty = activeMap.nodes.length === 0;
+    if (isEmpty) {
+      executeDeleteMap(activeMap.id);
+    } else {
+      setConfirmDeleteMapId(activeMap.id);
+    }
   }
+
+  function executeDeleteMap(targetId) {
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+
+    const remaining = maps.filter((m) => m.id !== targetId);
+    const nextList =
+      remaining.length > 0
+        ? remaining
+        : [createGraphMap('Sơ đồ mới', { withInitialNode: false })];
+
+    setMaps(nextList);
+    setActiveMapId(nextList[0].id);
+    setSelection(null);
+    setConfirmDeleteMapId('');
+
+    const pin = loadSavedPin();
+    if (pin) {
+      deleteCloudMindmap(pin, targetId).catch(() => {});
+    }
+  }
+
+  const handleAddNode = useCallback(
+    ({ atWorld = null, connectFrom = '' } = {}) => {
+      if (!activeMap) return;
+      const newId = createGraphId('node');
+
+      // Tính vị trí hợp lý: ngay điểm chỉ định, hoặc quanh nút nguồn, hoặc giữa khung nhìn
+      let x = 0;
+      let y = 0;
+      if (atWorld) {
+        x = Math.round(atWorld.x);
+        y = Math.round(atWorld.y);
+      } else if (connectFrom && positionMap.has(connectFrom)) {
+        const origin = positionMap.get(connectFrom);
+        const angle = (activeMap.nodes.length * 1.15) % (Math.PI * 2);
+        x = Math.round(origin.x + Math.cos(angle) * 165);
+        y = Math.round(origin.y + Math.sin(angle) * 165);
+      } else {
+        const { x: vx, y: vy, scale } = viewportRef.current;
+        const jitter = ((activeMap.nodes.length % 5) - 2) * 28;
+        x = Math.round(-vx / scale + jitter);
+        y = Math.round(-vy / scale + jitter);
+      }
+
+      // Nếu đang lọc 1 nhãn -> tự gán nhãn & màu đó cho nút mới cho tiện
+      const filterMatch = activeLabelFilter
+        ? labelStats.find((item) => item.label === activeLabelFilter)
+        : null;
+
+      const newNode = {
+        id: newId,
+        title: 'Nút mới',
+        label: filterMatch ? filterMatch.label : '',
+        color: filterMatch ? filterMatch.color : DEFAULT_NODE_COLOR,
+        note: '',
+        x,
+        y,
+        pinned: Boolean(atWorld),
+      };
+
+      const newEdge = connectFrom
+        ? {
+            id: createGraphId('edge'),
+            source: connectFrom,
+            target: newId,
+            type: '',
+          }
+        : null;
+
+      mutateActiveMap((m) => ({
+        ...m,
+        nodes: [...m.nodes, newNode],
+        edges: newEdge ? [...m.edges, newEdge] : m.edges,
+      }));
+
+      setConnectFromId('');
+      setSelection({ kind: 'node', id: newId });
+
+      window.setTimeout(() => {
+        nodeTitleInputRef.current?.focus();
+        nodeTitleInputRef.current?.select();
+      }, 40);
+    },
+    [activeMap, activeLabelFilter, labelStats, mutateActiveMap, positionMap],
+  );
+
+  const handleCreateEdge = useCallback(
+    (sourceId, targetId) => {
+      if (!sourceId || !targetId) return;
+      const newEdge = {
+        id: createGraphId('edge'),
+        source: sourceId,
+        target: targetId,
+        type: '',
+      };
+
+      mutateActiveMap((m) => ({
+        ...m,
+        edges: [...m.edges, newEdge],
+      }));
+
+      setConnectFromId('');
+      setConnectCursor(null);
+      setSelection({ kind: 'edge', id: newEdge.id });
+
+      window.setTimeout(() => {
+        edgeTypeInputRef.current?.focus();
+      }, 40);
+    },
+    [mutateActiveMap],
+  );
+
+  function handleUpdateNode(nodeId, patch) {
+    mutateActiveMap((m) => ({
+      ...m,
+      nodes: m.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
+    }));
+  }
+
+  function handleApplyColorToLabel(label, color) {
+    if (!label) return;
+    mutateActiveMap((m) => ({
+      ...m,
+      nodes: m.nodes.map((n) => (n.label === label ? { ...n, color } : n)),
+    }));
+  }
+
+  const handleDeleteNode = useCallback(
+    (nodeId) => {
+      mutateActiveMap((m) => ({
+        ...m,
+        nodes: m.nodes.filter((n) => n.id !== nodeId),
+        edges: m.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+      }));
+      setSelection(null);
+      if (connectFromId === nodeId) setConnectFromId('');
+    },
+    [connectFromId, mutateActiveMap],
+  );
+
+  function handleUpdateEdge(edgeId, patch) {
+    mutateActiveMap((m) => ({
+      ...m,
+      edges: m.edges.map((e) => (e.id === edgeId ? { ...e, ...patch } : e)),
+    }));
+  }
+
+  function handleReverseEdge(edgeId) {
+    mutateActiveMap((m) => ({
+      ...m,
+      edges: m.edges.map((e) =>
+        e.id === edgeId ? { ...e, source: e.target, target: e.source } : e,
+      ),
+    }));
+  }
+
+  const handleDeleteEdge = useCallback(
+    (edgeId) => {
+      mutateActiveMap((m) => ({
+        ...m,
+        edges: m.edges.filter((e) => e.id !== edgeId),
+      }));
+      setSelection(null);
+    },
+    [mutateActiveMap],
+  );
+
+  function handleRenameActiveMap(value) {
+    mutateActiveMap((m) => ({ ...m, name: value }));
+  }
+
+  // Nút "Tự sắp xếp": mở ghim tất cả nút và cho lực vật lý giãn đều đẹp
+  function handleAutoArrange() {
+    for (const s of simNodesRef.current) {
+      s.pinned = false;
+    }
+    mutateActiveMap(
+      (m) => ({
+        ...m,
+        nodes: m.nodes.map((n) => ({ ...n, pinned: false })),
+      }),
+      { skipCloud: true },
+    );
+    wakeSimulation(0.95);
+  }
+
+  function handleToggleNodePin(node) {
+    const nextPinned = !node.pinned;
+    const simNode = simNodesRef.current.find((s) => s.id === node.id);
+    if (simNode) simNode.pinned = nextPinned;
+    handleUpdateNode(node.id, { pinned: nextPinned });
+    if (!nextPinned) wakeSimulation(0.45);
+  }
+
+  // Phím tắt tiện trên Windows: Esc hủy nối / bỏ chọn; Delete xóa phần tử đang chọn
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = document.activeElement?.tagName;
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.key === 'Escape') {
+        if (connectFromId) {
+          setConnectFromId('');
+          setConnectCursor(null);
+        } else if (!inInput) {
+          setSelection(null);
+        }
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !inInput && selection) {
+        e.preventDefault();
+        if (selection.kind === 'node') handleDeleteNode(selection.id);
+        else if (selection.kind === 'edge') handleDeleteEdge(selection.id);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [connectFromId, selection, handleDeleteNode, handleDeleteEdge]);
+
+  // --- Sự kiện chuột & cảm ứng trên SVG Canvas ---
+
+  function handleSvgPointerDown(e) {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Nếu chạm 2 ngón tay cùng lúc trên iPhone -> chuyển sang chế độ chụm phóng to / thu nhỏ (Pinch)
+    if (activePointersRef.current.size === 2) {
+      const [p1, p2] = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      draggingNodeIdRef.current = '';
+
+      interactionRef.current = {
+        ...interactionRef.current,
+        mode: 'pinch',
+        pinchStartDist: dist,
+        pinchStartScale: viewportRef.current.scale,
+        pinchStartViewX: viewportRef.current.x,
+        pinchStartViewY: viewportRef.current.y,
+        pinchMidClientX: midX,
+        pinchMidClientY: midY,
+      };
+      return;
+    }
+
+    // Kéo nền trống để di chuyển khung nhìn (Pan)
+    if (e.target === svgRef.current || e.target.dataset?.canvasBg === '1') {
+      svgRef.current?.setPointerCapture?.(e.pointerId);
+      interactionRef.current = {
+        ...interactionRef.current,
+        mode: 'pan',
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startViewX: viewportRef.current.x,
+        startViewY: viewportRef.current.y,
+        moved: false,
+      };
+    }
+  }
+
+  function handleNodePointerDown(e, nodeId) {
+    e.stopPropagation();
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointersRef.current.size >= 2) return;
+
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    interactionRef.current = {
+      ...interactionRef.current,
+      mode: 'dragNode',
+      pointerId: e.pointerId,
+      nodeId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+    };
+  }
+
+  function handleSvgPointerMove(e) {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Vẽ đường nối tạm theo con trỏ chuột khi đang chọn đích nối
+    if (connectFromId && e.pointerType === 'mouse') {
+      setConnectCursor(clientToWorld(e.clientX, e.clientY));
+    }
+
+    const inter = interactionRef.current;
+
+    if (inter.mode === 'pinch' && activePointersRef.current.size === 2) {
+      const [p1, p2] = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const rect = svgRef.current?.getBoundingClientRect();
+      if (!rect) return;
+
+      const nextScale = clamp(
+        inter.pinchStartScale * (dist / inter.pinchStartDist),
+        MIN_ZOOM,
+        MAX_ZOOM,
+      );
+      const ratio = nextScale / inter.pinchStartScale;
+      const startRelX = inter.pinchMidClientX - rect.left - rect.width / 2;
+      const startRelY = inter.pinchMidClientY - rect.top - rect.height / 2;
+      const curRelX = midX - rect.left - rect.width / 2;
+      const curRelY = midY - rect.top - rect.height / 2;
+
+      setViewport({
+        scale: nextScale,
+        x: curRelX - (startRelX - inter.pinchStartViewX) * ratio,
+        y: curRelY - (startRelY - inter.pinchStartViewY) * ratio,
+      });
+      return;
+    }
+
+    if (inter.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - inter.startClientX;
+    const dy = e.clientY - inter.startClientY;
+    if (!inter.moved && Math.hypot(dx, dy) > 5) {
+      inter.moved = true;
+      if (inter.mode === 'dragNode') {
+        draggingNodeIdRef.current = inter.nodeId;
+        wakeSimulation(0.35);
+      }
+    }
+
+    if (!inter.moved) return;
+
+    if (inter.mode === 'pan') {
+      setViewport((prev) => ({
+        ...prev,
+        x: inter.startViewX + dx,
+        y: inter.startViewY + dy,
+      }));
+    } else if (inter.mode === 'dragNode') {
+      const world = clientToWorld(e.clientX, e.clientY);
+      const simNode = simNodesRef.current.find((n) => n.id === inter.nodeId);
+      if (simNode) {
+        simNode.x = world.x;
+        simNode.y = world.y;
+        simNode.vx = 0;
+        simNode.vy = 0;
+        setSimTick((t) => (t + 1) % 100_000);
+      }
+    }
+  }
+
+  function handleSvgPointerUp(e) {
+    activePointersRef.current.delete(e.pointerId);
+    if (svgRef.current?.hasPointerCapture?.(e.pointerId)) {
+      svgRef.current.releasePointerCapture(e.pointerId);
+    }
+    const inter = interactionRef.current;
+
+    if (inter.mode === 'pinch') {
+      if (activePointersRef.current.size < 2) {
+        inter.mode = 'idle';
+      }
+      return;
+    }
+
+    if (inter.pointerId !== e.pointerId) return;
+
+    if (inter.mode === 'dragNode') {
+      const nodeId = inter.nodeId;
+      if (inter.moved) {
+        // Kéo thả xong -> ghim nút tại đúng vị trí vừa đặt (giống Neo4j Browser)
+        const simNode = simNodesRef.current.find((n) => n.id === nodeId);
+        if (simNode) simNode.pinned = true;
+        draggingNodeIdRef.current = '';
+        commitSimPositions(nodeId);
+      } else {
+        // Bấm chọn 1 chạm (không kéo)
+        if (connectFromId) {
+          handleCreateEdge(connectFromId, nodeId);
+        } else {
+          setSelection({ kind: 'node', id: nodeId });
+        }
+      }
+    } else if (inter.mode === 'pan' && !inter.moved) {
+      if (connectFromId) {
+        setConnectFromId('');
+        setConnectCursor(null);
+      } else {
+        setSelection(null);
+      }
+    }
+
+    inter.mode = 'idle';
+    inter.pointerId = null;
+    inter.nodeId = '';
+  }
+
+  function handleSvgDoubleClick(e) {
+    if (e.target !== svgRef.current && e.target.dataset?.canvasBg !== '1') return;
+    const world = clientToWorld(e.clientX, e.clientY);
+    handleAddNode({ atWorld: world });
+  }
+
+  function handleEdgeClick(e, edgeId) {
+    e.stopPropagation();
+    setConnectFromId('');
+    setConnectCursor(null);
+    setSelection({ kind: 'edge', id: edgeId });
+  }
+
+  function handleZoomButton(factor) {
+    setViewport((prev) => ({
+      ...prev,
+      scale: clamp(prev.scale * factor, MIN_ZOOM, MAX_ZOOM),
+    }));
+  }
+
+  // Các cạnh liên kết với nút đang chọn để hiện nhanh trong bảng Chi tiết
+  const selectedNodeEdges = useMemo(() => {
+    if (!activeMap || !selectedNode) return [];
+    return activeMap.edges.filter(
+      (e) => e.source === selectedNode.id || e.target === selectedNode.id,
+    );
+  }, [activeMap, selectedNode]);
+
+  const connectSourcePos = connectFromId ? positionMap.get(connectFromId) : null;
+  const connectSourceNode = connectFromId ? nodesById.get(connectFromId) : null;
+
+  const saveLabel =
+    saveState === 'saving'
+      ? 'Đang lưu...'
+      : saveState === 'synced'
+        ? 'Đã lưu Cloud'
+        : saveState === 'error'
+          ? 'Lỗi đồng bộ'
+          : 'Chỉ trên máy';
 
   return (
     <div className="mindmap-view">
-      {/* Thanh chọn và tạo chủ đề mindmap */}
+      {/* Thanh trên: Chọn sơ đồ, trạng thái đồng bộ, tạo sơ đồ mới */}
       <div className="panel mm-toolbar">
         <div className="mm-topic-picker">
-          <label htmlFor="mm-select" className="visually-hidden">
-            Chọn sơ đồ mindmap
+          <label htmlFor={selectMapId} className="visually-hidden">
+            Chọn sơ đồ
           </label>
           <select
-            id="mm-select"
-            value={activeMap.id}
+            id={selectMapId}
+            value={activeMap?.id || ''}
             onChange={(e) => handleSelectMap(e.target.value)}
           >
             {maps.map((m) => (
               <option key={m.id} value={m.id}>
-                {m.name}
+                {m.name} ({m.nodes.length})
               </option>
             ))}
           </select>
 
-          <button
-            type="button"
-            className="btn-delete"
-            onClick={handleDeleteMap}
-            disabled={maps.length <= 1}
-            title={maps.length <= 1 ? 'Cần giữ lại ít nhất 1 sơ đồ' : 'Xóa sơ đồ này'}
+          <span
+            className={`mm-sync-pill is-${saveState}`}
+            title={saveLabel}
           >
-            Xóa sơ đồ
-          </button>
+            <span className="mm-sync-dot" aria-hidden="true" />
+            <span className="mm-sync-text">{saveLabel}</span>
+          </span>
+
+          {confirmDeleteMapId === activeMap?.id ? (
+            <div className="mm-delete-confirm" role="group" aria-label="Xác nhận xóa sơ đồ">
+              <button
+                type="button"
+                className="btn-danger-sm mm-confirm-btn"
+                onClick={() => executeDeleteMap(activeMap.id)}
+              >
+                Xóa
+              </button>
+              <button
+                type="button"
+                className="btn-secondary-sm mm-confirm-btn"
+                onClick={() => setConfirmDeleteMapId('')}
+              >
+                Hủy
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="mm-icon-trash"
+              onClick={handleRequestDeleteMap}
+              aria-label={`Xóa sơ đồ ${activeMap?.name || ''}`}
+              title="Xóa sơ đồ này"
+            >
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+              </svg>
+            </button>
+          )}
         </div>
 
         <form className="mm-create-form" onSubmit={handleCreateMap}>
-          <label htmlFor="new-map-name" className="visually-hidden">
+          <label htmlFor={newMapInputId} className="visually-hidden">
             Tên sơ đồ mới
           </label>
           <input
-            id="new-map-name"
+            id={newMapInputId}
             type="text"
-            placeholder="Tên chủ đề mới (VD: React, Docker)..."
+            placeholder="Tạo sơ đồ mới..."
             value={newMapName}
             onChange={(e) => setNewMapName(e.target.value)}
           />
-          <button type="submit" className="btn-primary mm-create-btn">
+          <button
+            type="submit"
+            className="btn-primary mm-create-btn"
+            disabled={!newMapName.trim()}
+          >
             + Tạo mới
           </button>
         </form>
       </div>
 
-      {/* Bố cục chính: Cây mindmap + Khung ghi chú/chỉnh sửa nút */}
+      {/* Bố cục chính: Đồ thị mạng (trái) + Bảng Chi tiết (phải) */}
       <div className="mm-layout">
-        <section className="panel mm-canvas" aria-label="Sơ đồ mindmap">
-          <div className="mm-canvas-head">
-            <h2 className="panel-title">Sơ đồ kiến thức</h2>
-            <span className="mm-hint">Bấm nút để xem/sửa · Bấm <strong>+</strong> để thêm nhánh con</span>
-          </div>
-
-          <ul className="mm-tree">
-            <TreeBranch
-              node={activeMap.root}
-              isRoot={true}
-              selectedId={selectedNode?.id}
-              onSelect={setSelectedNodeId}
-              onToggleCollapse={handleToggleCollapse}
-              onAddChild={handleAddChild}
-            />
-          </ul>
-        </section>
-
-        {selectedNode && (
-          <section className="panel mm-editor" aria-labelledby="node-editor-heading">
-            <h2 id="node-editor-heading" className="panel-title">
-              Chi tiết nút đang chọn
-            </h2>
-
-            <div className="field">
-              <label htmlFor="node-title">Tên ý tưởng / khái niệm</label>
-              <input
-                id="node-title"
-                type="text"
-                value={selectedNode.title}
-                onChange={(e) => handleUpdateSelected('title', e.target.value)}
-                placeholder="Nhập tên nút..."
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="node-note">Ghi chú học tập</label>
-              <textarea
-                id="node-note"
-                rows={5}
-                value={selectedNode.note}
-                onChange={(e) => handleUpdateSelected('note', e.target.value)}
-                placeholder="Tóm tắt ngắn gọn bản chất, ví dụ, hoặc câu hỏi cần tìm hiểu..."
-              />
-            </div>
-
-            <div className="mm-editor-actions">
+        <section className="panel mm-stage-panel" aria-label="Đồ thị kiến thức">
+          {/* Thanh lọc Nhãn kiểu Neo4j + Tìm kiếm nhanh */}
+          <div className="mm-stage-bar">
+            <div className="mm-label-chips" role="group" aria-label="Lọc theo nhãn">
               <button
                 type="button"
-                className="btn-primary"
-                onClick={() => handleAddChild(selectedNode.id)}
+                className={`mm-chip ${activeLabelFilter === '' ? 'is-active' : ''}`}
+                onClick={() => setActiveLabelFilter('')}
+                aria-pressed={activeLabelFilter === ''}
               >
-                + Thêm nhánh con
+                Tất cả <span className="mm-chip-count">{activeMap?.nodes.length || 0}</span>
               </button>
+              {labelStats.map((item) => {
+                const isActive = activeLabelFilter === item.label;
+                return (
+                  <button
+                    key={item.label}
+                    type="button"
+                    className={`mm-chip mm-chip-colored ${isActive ? 'is-active' : ''}`}
+                    style={{
+                      '--chip-bg': item.color,
+                      '--chip-fg-fallback': getContrastTextHex(item.color),
+                    }}
+                    onClick={() => setActiveLabelFilter(isActive ? '' : item.label)}
+                    aria-pressed={isActive}
+                  >
+                    :{item.label} <span className="mm-chip-count">{item.count}</span>
+                  </button>
+                );
+              })}
+            </div>
 
-              {selectedNode.id !== activeMap.root.id && (
+            <div className="mm-search-wrap">
+              <label htmlFor={searchInputId} className="visually-hidden">
+                Tìm nút trong sơ đồ
+              </label>
+              <input
+                id={searchInputId}
+                type="search"
+                className="mm-search-input"
+                placeholder="Tìm nút..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {/* Vùng vẽ đồ thị SVG */}
+          <div className={`mm-svg-wrap ${connectFromId ? 'is-connecting' : ''}`}>
+            {/* Nút thao tác nhanh góc trên trái */}
+            <div className="mm-canvas-actions">
+              <button
+                type="button"
+                className="mm-fab-btn is-primary"
+                onClick={() => handleAddNode()}
+              >
+                + Nút
+              </button>
+              {selectedNode && !connectFromId && (
                 <button
                   type="button"
-                  className="btn-delete mm-delete-node-btn"
-                  onClick={handleDeleteSelectedNode}
+                  className="mm-fab-btn"
+                  onClick={() => setConnectFromId(selectedNode.id)}
                 >
-                  Xóa nhánh này
+                  Nối →
                 </button>
               )}
+              {connectFromId && (
+                <div className="mm-connect-banner" role="status">
+                  <span>
+                    Nối từ <strong>{connectSourceNode?.title || 'Nút'}</strong> → chạm nút đích
+                  </span>
+                  <button
+                    type="button"
+                    className="mm-banner-cancel"
+                    onClick={() => {
+                      setConnectFromId('');
+                      setConnectCursor(null);
+                    }}
+                  >
+                    Hủy
+                  </button>
+                </div>
+              )}
             </div>
-          </section>
-        )}
+
+            {/* Điều khiển khung nhìn góc dưới phải */}
+            <div className="mm-zoom-controls" role="group" aria-label="Điều khiển góc nhìn">
+              <button
+                type="button"
+                className="mm-zoom-btn"
+                onClick={() => handleZoomButton(1.22)}
+                aria-label="Phóng to"
+                title="Phóng to"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                className="mm-zoom-btn"
+                onClick={() => handleZoomButton(1 / 1.22)}
+                aria-label="Thu nhỏ"
+                title="Thu nhỏ"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="mm-zoom-btn"
+                onClick={() => fitGraphToView()}
+                aria-label="Căn vừa khung"
+                title="Căn vừa khung"
+              >
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="15 3 21 3 21 9" />
+                  <polyline points="9 21 3 21 3 15" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="mm-zoom-btn"
+                onClick={handleAutoArrange}
+                aria-label="Tự sắp xếp lực vật lý"
+                title="Tự sắp xếp lại"
+              >
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="3" />
+                  <circle cx="5" cy="6" r="2" />
+                  <circle cx="19" cy="6" r="2" />
+                  <circle cx="5" cy="18" r="2" />
+                  <circle cx="19" cy="18" r="2" />
+                  <line x1="9.7" y1="10.2" x2="6.6" y2="7.4" />
+                  <line x1="14.3" y1="10.2" x2="17.4" y2="7.4" />
+                  <line x1="9.7" y1="13.8" x2="6.6" y2="16.6" />
+                  <line x1="14.3" y1="13.8" x2="17.4" y2="16.6" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Trạng thái trống khi chưa có nút nào */}
+            {activeMap && activeMap.nodes.length === 0 && (
+              <div className="mm-empty-overlay">
+                <button
+                  type="button"
+                  className="btn-primary mm-empty-cta"
+                  onClick={() => handleAddNode({ atWorld: { x: 0, y: 0 } })}
+                >
+                  + Thêm nút đầu tiên
+                </button>
+              </div>
+            )}
+
+            <svg
+              ref={svgRef}
+              className="mm-svg"
+              role="img"
+              aria-label={`Đồ thị ${activeMap?.name || ''} gồm ${activeMap?.nodes.length || 0} nút và ${activeMap?.edges.length || 0} quan hệ`}
+              onPointerDown={handleSvgPointerDown}
+              onPointerMove={handleSvgPointerMove}
+              onPointerUp={handleSvgPointerUp}
+              onPointerCancel={handleSvgPointerUp}
+              onDoubleClick={handleSvgDoubleClick}
+            >
+              <defs>
+                <marker
+                  id="mm-arrow"
+                  viewBox="0 0 10 10"
+                  refX="8.5"
+                  refY="5"
+                  markerWidth="6.5"
+                  markerHeight="6.5"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#94a3b8" />
+                </marker>
+                <marker
+                  id="mm-arrow-active"
+                  viewBox="0 0 10 10"
+                  refX="8.5"
+                  refY="5"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#2563eb" />
+                </marker>
+              </defs>
+
+              {/* Lớp nền bắt sự kiện kéo khung nhìn */}
+              <rect
+                data-canvas-bg="1"
+                x="0"
+                y="0"
+                width="100%"
+                height="100%"
+                fill="transparent"
+              />
+
+              <g
+                transform={`translate(${svgSize.width / 2 + viewport.x}, ${svgSize.height / 2 + viewport.y}) scale(${viewport.scale})`}
+              >
+                {/* Đường dây nét đứt khi đang chọn đích nối trên máy tính */}
+                {connectSourcePos && connectCursor && (
+                  <line
+                    className="mm-connect-preview"
+                    x1={connectSourcePos.x}
+                    y1={connectSourcePos.y}
+                    x2={connectCursor.x}
+                    y2={connectCursor.y}
+                  />
+                )}
+
+                {/* Lớp 1: Các mũi tên quan hệ (Edges) */}
+                {activeMap?.edges.map((edge) => {
+                  const geom = edgeGeometries.get(edge.id);
+                  if (!geom) return null;
+
+                  const isSelected = selection?.kind === 'edge' && selection.id === edge.id;
+                  const touchesSelectedNode =
+                    selectedNode &&
+                    (edge.source === selectedNode.id || edge.target === selectedNode.id);
+                  const isActive = isSelected || touchesSelectedNode;
+                  const isDimmed =
+                    highlightedNodeIds &&
+                    (!highlightedNodeIds.has(edge.source) || !highlightedNodeIds.has(edge.target));
+
+                  return (
+                    <g
+                      key={edge.id}
+                      className={`mm-edge-group ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                      onClick={(e) => handleEdgeClick(e, edge.id)}
+                    >
+                      {/* Vùng chạm rộng 18px ẩn để bấm chọn cạnh dễ dàng trên iPhone */}
+                      <path d={geom.path} className="mm-edge-hit" />
+                      <path
+                        d={geom.path}
+                        className="mm-edge-line"
+                        markerEnd={isActive ? 'url(#mm-arrow-active)' : 'url(#mm-arrow)'}
+                      />
+                      {edge.type && (
+                        <g
+                          transform={`translate(${geom.labelX}, ${geom.labelY}) rotate(${geom.labelAngle})`}
+                          className="mm-edge-label-wrap"
+                        >
+                          <text
+                            className="mm-edge-label-halo"
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            y="-1"
+                          >
+                            {edge.type}
+                          </text>
+                          <text
+                            className="mm-edge-label"
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            y="-1"
+                          >
+                            {edge.type}
+                          </text>
+                        </g>
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* Lớp 2: Các vòng tròn nút (Nodes) */}
+                {activeMap?.nodes.map((node) => {
+                  const pos = positionMap.get(node.id) || { x: node.x, y: node.y, pinned: node.pinned };
+                  const isSelected = selection?.kind === 'node' && selection.id === node.id;
+                  const isConnectSource = connectFromId === node.id;
+                  const isDimmed = Boolean(highlightedNodeIds && !highlightedNodeIds.has(node.id));
+                  const lines = wrapNodeTitle(node.title);
+                  const textFallback = getContrastTextHex(node.color);
+
+                  return (
+                    <g
+                      key={node.id}
+                      className={`mm-node-group ${isSelected ? 'is-selected' : ''} ${isConnectSource ? 'is-connect-src' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                      style={{
+                        '--node-bg': node.color,
+                        '--node-fg-fallback': textFallback,
+                      }}
+                      transform={`translate(${pos.x}, ${pos.y})`}
+                      onPointerDown={(e) => handleNodePointerDown(e, node.id)}
+                    >
+                      {(isSelected || isConnectSource) && (
+                        <circle
+                          className="mm-node-halo"
+                          r={NODE_RADIUS + 6}
+                        />
+                      )}
+
+                      <circle
+                        className="mm-node-circle"
+                        r={NODE_RADIUS}
+                        fill={node.color}
+                      />
+
+                      <text
+                        className="mm-node-text"
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                      >
+                        {lines.length === 1 ? (
+                          <tspan x="0" dy="0">
+                            {lines[0]}
+                          </tspan>
+                        ) : (
+                          <>
+                            <tspan x="0" dy="-0.55em">
+                              {lines[0]}
+                            </tspan>
+                            <tspan x="0" dy="1.2em">
+                              {lines[1]}
+                            </tspan>
+                          </>
+                        )}
+                      </text>
+
+                      {/* Chấm chỉ báo nhỏ khi nút có ghi chú */}
+                      {node.note && (
+                        <circle
+                          className="mm-node-note-dot"
+                          cx={NODE_RADIUS * 0.72}
+                          cy={-NODE_RADIUS * 0.72}
+                          r="4.5"
+                        />
+                      )}
+
+                      {/* Nhãn phụ nhỏ phía dưới vòng tròn */}
+                      {node.label && (
+                        <text
+                          className="mm-node-sublabel"
+                          textAnchor="middle"
+                          y={NODE_RADIUS + 13}
+                        >
+                          :{node.label}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            </svg>
+          </div>
+        </section>
+
+        {/* Bảng Chi tiết bên phải (tự thích ứng theo Node / Edge / Tổng quan) */}
+        <aside className="panel mm-inspector" aria-label="Chi tiết đối tượng">
+          {selectedNode ? (
+            <div className="mm-inspector-body">
+              <div className="mm-inspector-head">
+                <div className="mm-inspector-title-row">
+                  <span
+                    className="mm-color-dot"
+                    style={{ background: selectedNode.color }}
+                    aria-hidden="true"
+                  />
+                  <h2 className="panel-title">Nút</h2>
+                </div>
+                <button
+                  type="button"
+                  className={`mm-pin-btn ${selectedNode.pinned ? 'is-pinned' : ''}`}
+                  onClick={() => handleToggleNodePin(selectedNode)}
+                  aria-pressed={selectedNode.pinned}
+                  title={selectedNode.pinned ? 'Đang ghim vị trí — bấm để thả tự do' : 'Ghim cố định vị trí'}
+                >
+                  {selectedNode.pinned ? 'Đã ghim' : 'Tự do'}
+                </button>
+              </div>
+
+              <div className="mm-quick-row">
+                <button
+                  type="button"
+                  className="btn-primary mm-quick-btn"
+                  onClick={() => handleAddNode({ connectFrom: selectedNode.id })}
+                >
+                  + Tạo &amp; nối
+                </button>
+                <button
+                  type="button"
+                  className={`btn-secondary-sm mm-quick-btn ${connectFromId === selectedNode.id ? 'is-active' : ''}`}
+                  onClick={() =>
+                    setConnectFromId((prev) => (prev === selectedNode.id ? '' : selectedNode.id))
+                  }
+                >
+                  {connectFromId === selectedNode.id ? 'Đang chọn đích...' : 'Nối tới...'}
+                </button>
+              </div>
+
+              <div className="field">
+                <label htmlFor={nodeTitleId}>Tên</label>
+                <input
+                  ref={nodeTitleInputRef}
+                  id={nodeTitleId}
+                  type="text"
+                  value={selectedNode.title}
+                  onChange={(e) => handleUpdateNode(selectedNode.id, { title: e.target.value })}
+                  placeholder="Tên khái niệm..."
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor={nodeLabelId}>Nhãn (Label)</label>
+                <input
+                  id={nodeLabelId}
+                  type="text"
+                  list={labelDatalistId}
+                  value={selectedNode.label}
+                  onChange={(e) => {
+                    const nextLabel = e.target.value;
+                    const existing = labelStats.find(
+                      (item) => item.label.toLowerCase() === nextLabel.trim().toLowerCase(),
+                    );
+                    handleUpdateNode(selectedNode.id, {
+                      label: nextLabel,
+                      ...(existing && selectedNode.color === DEFAULT_NODE_COLOR
+                        ? { color: existing.color }
+                        : {}),
+                    });
+                  }}
+                  onBlur={(e) => {
+                    const trimmed = e.target.value.trim();
+                    if (trimmed !== selectedNode.label) {
+                      handleUpdateNode(selectedNode.id, { label: trimmed });
+                    }
+                  }}
+                  placeholder="VD: Công cụ, Khái niệm..."
+                />
+                <datalist id={labelDatalistId}>
+                  {labelStats.map((item) => (
+                    <option key={item.label} value={item.label} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div className="field">
+                <div className="mm-color-head">
+                  <span>Màu</span>
+                  {selectedNode.label && (
+                    <button
+                      type="button"
+                      className="btn-link-reset mm-sync-color-btn"
+                      onClick={() =>
+                        handleApplyColorToLabel(selectedNode.label, selectedNode.color)
+                      }
+                    >
+                      Đổi cả :{selectedNode.label}
+                    </button>
+                  )}
+                </div>
+                <div className="mm-color-swatches" role="group" aria-label="Chọn màu nút">
+                  {GRAPH_PALETTE.map((swatch) => {
+                    const isPicked = selectedNode.color.toLowerCase() === swatch.hex.toLowerCase();
+                    return (
+                      <button
+                        key={swatch.hex}
+                        type="button"
+                        className={`mm-swatch ${isPicked ? 'is-picked' : ''}`}
+                        style={{ background: swatch.hex }}
+                        onClick={() => handleUpdateNode(selectedNode.id, { color: swatch.hex })}
+                        aria-label={swatch.name}
+                        aria-pressed={isPicked}
+                        title={swatch.name}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor={nodeNoteId}>Ghi chú</label>
+                <textarea
+                  id={nodeNoteId}
+                  rows={4}
+                  value={selectedNode.note}
+                  onChange={(e) => handleUpdateNode(selectedNode.id, { note: e.target.value })}
+                  placeholder="Chi tiết, ví dụ, liên kết..."
+                />
+              </div>
+
+              {selectedNodeEdges.length > 0 && (
+                <div className="mm-rel-section">
+                  <span className="mm-rel-heading">Quan hệ ({selectedNodeEdges.length})</span>
+                  <ul className="mm-rel-list" role="list">
+                    {selectedNodeEdges.map((edge) => {
+                      const isOutgoing = edge.source === selectedNode.id;
+                      const otherNode = nodesById.get(isOutgoing ? edge.target : edge.source);
+                      return (
+                        <li key={edge.id}>
+                          <button
+                            type="button"
+                            className="mm-rel-item"
+                            onClick={() => setSelection({ kind: 'edge', id: edge.id })}
+                          >
+                            <span className="mm-rel-dir" aria-hidden="true">
+                              {isOutgoing ? '→' : '←'}
+                            </span>
+                            {edge.type && <span className="mm-rel-type">{edge.type}</span>}
+                            <span className="mm-rel-target">
+                              {otherNode?.title || 'Chưa đặt tên'}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="btn-delete mm-delete-node-btn"
+                onClick={() => handleDeleteNode(selectedNode.id)}
+              >
+                Xóa nút này
+              </button>
+            </div>
+          ) : selectedEdge ? (
+            <div className="mm-inspector-body">
+              <div className="mm-inspector-head">
+                <h2 className="panel-title">Quan hệ</h2>
+              </div>
+
+              <div className="mm-edge-endpoints">
+                <button
+                  type="button"
+                  className="mm-endpoint-pill"
+                  onClick={() => setSelection({ kind: 'node', id: selectedEdge.source })}
+                >
+                  <span
+                    className="mm-color-dot"
+                    style={{ background: nodesById.get(selectedEdge.source)?.color || DEFAULT_NODE_COLOR }}
+                    aria-hidden="true"
+                  />
+                  <span>{nodesById.get(selectedEdge.source)?.title || 'Nguồn'}</span>
+                </button>
+                <span className="mm-endpoint-arrow" aria-hidden="true">→</span>
+                <button
+                  type="button"
+                  className="mm-endpoint-pill"
+                  onClick={() => setSelection({ kind: 'node', id: selectedEdge.target })}
+                >
+                  <span
+                    className="mm-color-dot"
+                    style={{ background: nodesById.get(selectedEdge.target)?.color || DEFAULT_NODE_COLOR }}
+                    aria-hidden="true"
+                  />
+                  <span>{nodesById.get(selectedEdge.target)?.title || 'Đích'}</span>
+                </button>
+              </div>
+
+              <div className="field">
+                <label htmlFor={edgeTypeId}>Tên quan hệ</label>
+                <input
+                  ref={edgeTypeInputRef}
+                  id={edgeTypeId}
+                  type="text"
+                  list={edgeDatalistId}
+                  value={selectedEdge.type}
+                  onChange={(e) => handleUpdateEdge(selectedEdge.id, { type: e.target.value })}
+                  placeholder="VD: DÙNG, THUỘC, LIÊN QUAN..."
+                />
+                <datalist id={edgeDatalistId}>
+                  {existingEdgeTypes.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div className="mm-quick-row">
+                <button
+                  type="button"
+                  className="btn-secondary-sm mm-quick-btn"
+                  onClick={() => handleReverseEdge(selectedEdge.id)}
+                >
+                  ⇄ Đảo chiều
+                </button>
+                <button
+                  type="button"
+                  className="btn-delete mm-quick-btn"
+                  onClick={() => handleDeleteEdge(selectedEdge.id)}
+                >
+                  Xóa quan hệ
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mm-inspector-body">
+              <div className="mm-inspector-head">
+                <h2 className="panel-title">Tổng quan</h2>
+              </div>
+
+              <div className="field">
+                <label htmlFor={mapRenameId}>Tên sơ đồ</label>
+                <input
+                  id={mapRenameId}
+                  type="text"
+                  value={activeMap?.name || ''}
+                  onChange={(e) => handleRenameActiveMap(e.target.value)}
+                  placeholder="Tên sơ đồ..."
+                />
+              </div>
+
+              <div className="mm-stats-row">
+                <div className="mm-stat-box">
+                  <strong>{activeMap?.nodes.length || 0}</strong>
+                  <span>Nút</span>
+                </div>
+                <div className="mm-stat-box">
+                  <strong>{activeMap?.edges.length || 0}</strong>
+                  <span>Quan hệ</span>
+                </div>
+                <div className="mm-stat-box">
+                  <strong>{labelStats.length}</strong>
+                  <span>Nhãn</span>
+                </div>
+              </div>
+
+              {activeMap && activeMap.nodes.length > 0 && (
+                <div className="mm-rel-section">
+                  <span className="mm-rel-heading">Danh sách nút</span>
+                  <ul className="mm-rel-list" role="list">
+                    {activeMap.nodes.map((node) => (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          className="mm-rel-item"
+                          onClick={() => setSelection({ kind: 'node', id: node.id })}
+                        >
+                          <span
+                            className="mm-color-dot"
+                            style={{ background: node.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="mm-rel-target">{node.title || 'Chưa đặt tên'}</span>
+                          {node.label && <span className="mm-rel-type">:{node.label}</span>}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </aside>
       </div>
     </div>
   );

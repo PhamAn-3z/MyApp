@@ -121,6 +121,19 @@ async function ensureSchema(db) {
       CREATE INDEX IF NOT EXISTS idx_documents_updated
       ON documents(updated_at DESC)
     `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS mindmaps (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL DEFAULT '',
+        data TEXT NOT NULL DEFAULT '{}',
+        updated_at INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_mindmaps_updated
+      ON mindmaps(updated_at DESC)
+    `),
   ]);
   schemaInitialized = true;
 }
@@ -155,6 +168,91 @@ function sanitizeDoc(raw) {
     : now;
 
   return { id, title, content, excerpt, createdAt, updatedAt };
+}
+
+function sanitizeMindmap(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').trim().slice(0, 80) || crypto.randomUUID();
+  const name = String(raw.name || '').trim().slice(0, 160) || 'Sơ đồ chưa đặt tên';
+
+  const rawNodes = Array.isArray(raw.nodes) ? raw.nodes.slice(0, 500) : [];
+  const nodeIds = new Set();
+  const nodes = [];
+  for (const n of rawNodes) {
+    if (!n || typeof n !== 'object') continue;
+    const nodeId = String(n.id || '').trim().slice(0, 80);
+    if (!nodeId || nodeIds.has(nodeId)) continue;
+    nodeIds.add(nodeId);
+
+    const rawColor = String(n.color || '').trim();
+    const color = /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor : '#3b82f6';
+    const x = Number.isFinite(Number(n.x)) ? Math.round(Number(n.x) * 10) / 10 : 0;
+    const y = Number.isFinite(Number(n.y)) ? Math.round(Number(n.y) * 10) / 10 : 0;
+
+    nodes.push({
+      id: nodeId,
+      title: String(n.title || '').slice(0, 160),
+      label: String(n.label || '').trim().slice(0, 48),
+      color,
+      note: String(n.note || '').slice(0, 10_000),
+      x,
+      y,
+      pinned: Boolean(n.pinned),
+    });
+  }
+
+  const rawEdges = Array.isArray(raw.edges) ? raw.edges.slice(0, 1500) : [];
+  const edgeIds = new Set();
+  const edges = [];
+  for (const e of rawEdges) {
+    if (!e || typeof e !== 'object') continue;
+    const source = String(e.source || '').trim().slice(0, 80);
+    const target = String(e.target || '').trim().slice(0, 80);
+    if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) continue;
+    const edgeId = String(e.id || '').trim().slice(0, 80) || crypto.randomUUID();
+    if (edgeIds.has(edgeId)) continue;
+    edgeIds.add(edgeId);
+
+    edges.push({
+      id: edgeId,
+      source,
+      target,
+      type: String(e.type || '').trim().slice(0, 64),
+    });
+  }
+
+  const now = Date.now();
+  const createdAt = Number.isFinite(Number(raw.createdAt))
+    ? Math.round(Number(raw.createdAt))
+    : now;
+  const updatedAt = Number.isFinite(Number(raw.updatedAt))
+    ? Math.round(Number(raw.updatedAt))
+    : now;
+
+  return { id, name, nodes, edges, createdAt, updatedAt };
+}
+
+function parseMindmapRow(row) {
+  let payload = { nodes: [], edges: [] };
+  try {
+    const parsed = JSON.parse(row.data || '{}');
+    if (parsed && typeof parsed === 'object') {
+      payload = {
+        nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
+        edges: Array.isArray(parsed.edges) ? parsed.edges : [],
+      };
+    }
+  } catch {
+    // Bỏ qua JSON lỗi, trả đồ thị rỗng
+  }
+  return {
+    id: row.id,
+    name: row.name || 'Sơ đồ chưa đặt tên',
+    nodes: payload.nodes,
+    edges: payload.edges,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
 }
 
 const SYSTEM_CATEGORY_NAMES = new Set(['Khác']);
@@ -780,6 +878,74 @@ async function handleApiRequest(request, env, url) {
 
     if (method === 'DELETE') {
       await env.DB.prepare('DELETE FROM documents WHERE id = ?1').bind(id).run();
+      return jsonResponse({ ok: true, id });
+    }
+  }
+
+  // 7. GET / POST / PUT / DELETE /api/mindmaps -> Mindmap dạng đồ thị (Nodes + Edges) đồng bộ D1
+  if (path === '/api/mindmaps' && method === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps ORDER BY updated_at DESC',
+    ).all();
+    return jsonResponse({
+      ok: true,
+      mindmaps: (results || []).map(parseMindmapRow),
+    });
+  }
+
+  if (path === '/api/mindmaps' && method === 'POST') {
+    const body = await request.json().catch(() => null);
+    const rawList = Array.isArray(body?.mindmaps) ? body.mindmaps : body ? [body] : [];
+    const validMaps = rawList.map(sanitizeMindmap).filter(Boolean);
+    if (validMaps.length === 0) {
+      return jsonResponse({ ok: false, error: 'Dữ liệu sơ đồ không hợp lệ.' }, 400);
+    }
+
+    const stmt = env.DB.prepare(`
+      INSERT OR REPLACE INTO mindmaps (id, name, data, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?5)
+    `);
+    await env.DB.batch(
+      validMaps.map((m) =>
+        stmt.bind(
+          m.id,
+          m.name,
+          JSON.stringify({ nodes: m.nodes, edges: m.edges }),
+          m.createdAt,
+          m.updatedAt,
+        ),
+      ),
+    );
+    return jsonResponse({ ok: true, mindmaps: validMaps }, 201);
+  }
+
+  const mapIdMatch = path.match(/^\/api\/mindmaps\/([^/]+)$/);
+  if (mapIdMatch) {
+    const id = decodeURIComponent(mapIdMatch[1]);
+
+    if (method === 'PUT') {
+      const body = await request.json().catch(() => null);
+      const map = sanitizeMindmap({ ...body, id });
+      if (!map) {
+        return jsonResponse({ ok: false, error: 'Dữ liệu sơ đồ không hợp lệ.' }, 400);
+      }
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO mindmaps (id, name, data, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5)
+      `)
+        .bind(
+          map.id,
+          map.name,
+          JSON.stringify({ nodes: map.nodes, edges: map.edges }),
+          map.createdAt,
+          map.updatedAt,
+        )
+        .run();
+      return jsonResponse({ ok: true, mindmap: map });
+    }
+
+    if (method === 'DELETE') {
+      await env.DB.prepare('DELETE FROM mindmaps WHERE id = ?1').bind(id).run();
       return jsonResponse({ ok: true, id });
     }
   }

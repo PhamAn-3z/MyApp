@@ -28,8 +28,10 @@
 - Soạn thảo trực quan WYSIWYG: H1/H2, in đậm/nghiêng/gạch chân/gạch ngang, highlight, danh sách, **checklist tương tác**, trích dẫn, khối code, phím tắt markdown (`# `, `- `, `[] `, `> `).
 - Chống XSS (`setHTML` / `DOMPurify` + lọc tầng server), tự động lưu & đồng bộ Cloudflare D1, tự hỏi xác nhận trước khi xóa tài liệu có nội dung (trang trống xóa ngay 1 chạm).
 
-### 4. Mindmap học tập
-- Tạo/xóa nhiều sơ đồ theo chủ đề, thêm/xóa nhánh con, thu gọn/mở rộng, ghi chú cho từng nút.
+### 4. Mindmap dạng đồ thị kiểu Neo4j
+- **Đồ thị mạng (Nodes & Relationships):** Mỗi **Nút** có Tên, Nhãn (`:Label`) & Màu tự chọn, Ghi chú; các **Quan hệ** là mũi tên có hướng kèm tên quan hệ (VD `DÙNG`, `THUỘC`, `LIÊN QUAN`), hỗ trợ nối nhiều-nhiều, tự uốn cong khi có nhiều quan hệ giữa cùng 2 nút hoặc nút tự nối chính mình.
+- **Lực vật lý (Force-directed) bằng SVG thuần (0 thư viện nặng):** Kéo thả nút thì các nút liên kết nhún giãn tự nhiên rồi tự ghim tại vị trí đặt (có thể bỏ ghim hoặc bấm **Tự sắp xếp**); hỗ trợ kéo nền (pan), cuộn chuột/chụm 2 ngón (zoom trên iPhone), căn vừa khung, lọc theo chip Nhãn và tìm kiếm nhanh.
+- **Đồng bộ Cloudflare D1:** Tự động lưu & đồng bộ giữa Windows và iPhone qua `/api/mindmaps`, tự chuyển đổi an toàn các sơ đồ cây cũ sang dạng đồ thị mà không mất dữ liệu.
 
 ### 5. App Windows độc lập (`desktop/`) & Chrome Extension (`extension/`)
 - **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** mã nguồn độc lập 100% (không phụ thuộc `extension/`, không giả lập `chrome.*`), tự do phát triển riêng cho Windows:
@@ -44,7 +46,7 @@
 ## Công nghệ sử dụng
 
 - **Frontend (PWA):** React 19 + Vite 6 + CSS thuần (không phụ thuộc thư viện biểu đồ nặng).
-- **Backend & Database:** Cloudflare Workers (`worker/index.js`) + Cloudflare D1 (`transactions`, `account_rules`, `categories`, `documents`).
+- **Backend & Database:** Cloudflare Workers (`worker/index.js`) + Cloudflare D1 (`transactions`, `account_rules`, `categories`, `documents`, `mindmaps`).
 - **Windows Desktop App:** Python 3.12 + `pywebview` (dùng nhân Edge WebView2 có sẵn của Windows) + `Pillow`.
 - **AI (tùy chọn):** Gemini API (chuỗi dự phòng Flash Lite / Flash) dùng qua biến bí mật trên Worker.
 
@@ -82,6 +84,7 @@ MyApp/
     ├── api.js                  # Giao tiếp API đồng bộ Cloudflare D1
     ├── constants.js            # Các khóa lưu trữ cục bộ
     ├── htmlSanitizer.js        # Làm sạch HTML an toàn cho trình soạn thảo Tài liệu
+    ├── mindmapGraph.js         # Logic đồ thị Neo4j: migrate cây cũ, lực vật lý, hình học mũi tên cong
     ├── statementParser.js      # Đọc sao kê Excel VietinBank (mẫu 5 cột iPay & 10 cột cũ, chỉ lấy khoản chi)
     ├── xlsxReader.js           # Đọc file .xlsx thuần JS trên trình duyệt
     ├── utils.js                # Định dạng tiền VNĐ, ngày giờ và tìm kiếm không dấu
@@ -94,7 +97,7 @@ MyApp/
         ├── ImportStatementDialog.jsx   # Xem trước & nhập khoản chi từ Excel
         ├── SyncDialog.jsx              # Kết nối Cloud (PIN) & đồng bộ D1
         ├── DocsView.jsx                # Trình soạn thảo Tài liệu WYSIWYG
-        ├── MindmapView.jsx             # Sơ đồ tư duy học tập
+        ├── MindmapView.jsx             # Đồ thị Mindmap kiểu Neo4j (SVG + lực vật lý + đồng bộ D1)
         └── HarborLogo.jsx              # Logo SVG động Aoi Minato
 ```
 

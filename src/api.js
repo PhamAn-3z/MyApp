@@ -107,6 +107,33 @@ export function deleteCloudDoc(pin, id) {
   });
 }
 
+export function fetchCloudMindmaps(pin) {
+  return apiRequest('/api/mindmaps', { pin });
+}
+
+export function saveCloudMindmap(pin, mindmap) {
+  return apiRequest(`/api/mindmaps/${encodeURIComponent(mindmap.id)}`, {
+    method: 'PUT',
+    pin,
+    body: mindmap,
+  });
+}
+
+export function saveCloudMindmapsBatch(pin, mindmaps) {
+  return apiRequest('/api/mindmaps', {
+    method: 'POST',
+    pin,
+    body: { mindmaps },
+  });
+}
+
+export function deleteCloudMindmap(pin, id) {
+  return apiRequest(`/api/mindmaps/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    pin,
+  });
+}
+
 export function submitQuickCloud(pin, payload) {
   return apiRequest('/api/quick', {
     method: 'POST',

@@ -1,0 +1,484 @@
+import { MINDMAP_STORAGE_KEY } from './constants.js';
+
+export const NODE_RADIUS = 30;
+
+// Bảng màu lấy cảm hứng từ Neo4j Browser (tươi rõ, phân biệt nhãn trực quan)
+export const GRAPH_PALETTE = [
+  { hex: '#2563eb', name: 'Xanh dương' },
+  { hex: '#0d9488', name: 'Xanh ngọc' },
+  { hex: '#7c3aed', name: 'Tím' },
+  { hex: '#db2777', name: 'Hồng' },
+  { hex: '#ea580c', name: 'Cam' },
+  { hex: '#ca8a04', name: 'Vàng đậm' },
+  { hex: '#16a34a', name: 'Xanh lá' },
+  { hex: '#475569', name: 'Xám đá' },
+];
+
+export const DEFAULT_NODE_COLOR = GRAPH_PALETTE[0].hex;
+
+export function createGraphId(prefix = 'id') {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+}
+
+export function isValidHexColor(value) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value.trim());
+}
+
+// Tính màu chữ đen/trắng có độ tương phản WCAG cao nhất (dùng làm fallback bên cạnh CSS contrast-color)
+export function getContrastTextHex(hex) {
+  if (!isValidHexColor(hex)) return '#ffffff';
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const toLinear = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return luminance > 0.32 ? '#0f172a' : '#ffffff';
+}
+
+// Tạo sơ đồ mới ở dạng đồ thị (nodes + edges)
+export function createGraphMap(name, { withInitialNode = true } = {}) {
+  const now = Date.now();
+  const cleanName = String(name || '').trim() || 'Sơ đồ mới';
+  const nodes = withInitialNode
+    ? [
+        {
+          id: createGraphId('node'),
+          title: cleanName,
+          label: '',
+          color: DEFAULT_NODE_COLOR,
+          note: '',
+          x: 0,
+          y: 0,
+          pinned: false,
+        },
+      ]
+    : [];
+
+  return {
+    id: createGraphId('map'),
+    name: cleanName,
+    nodes,
+    edges: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+// Chuyển đổi sơ đồ cây cũ ({ id, name, root }) sang dạng đồ thị ({ id, name, nodes, edges })
+function migrateTreeToGraph(rawMap) {
+  const nodes = [];
+  const edges = [];
+  const now = Date.now();
+
+  function visit(treeNode, depth, angleStart, angleSpan, parentId) {
+    if (!treeNode || typeof treeNode !== 'object') return;
+    const nodeId = String(treeNode.id || createGraphId('node'));
+    const midAngle = angleStart + angleSpan / 2;
+    const radius = depth === 0 ? 0 : depth * 170;
+
+    nodes.push({
+      id: nodeId,
+      title: String(treeNode.title || 'Chưa đặt tên'),
+      label: '',
+      color: GRAPH_PALETTE[depth % GRAPH_PALETTE.length].hex,
+      note: String(treeNode.note || ''),
+      x: Math.round(Math.cos(midAngle) * radius),
+      y: Math.round(Math.sin(midAngle) * radius),
+      pinned: false,
+    });
+
+    if (parentId) {
+      edges.push({
+        id: createGraphId('edge'),
+        source: parentId,
+        target: nodeId,
+        type: '',
+      });
+    }
+
+    const children = Array.isArray(treeNode.children) ? treeNode.children : [];
+    if (children.length > 0) {
+      const slice = angleSpan / children.length;
+      children.forEach((child, idx) => {
+        visit(child, depth + 1, angleStart + idx * slice, slice, nodeId);
+      });
+    }
+  }
+
+  visit(rawMap.root, 0, -Math.PI, Math.PI * 2, null);
+
+  return {
+    id: String(rawMap.id || createGraphId('map')),
+    name: String(rawMap.name || rawMap.root?.title || 'Sơ đồ').trim(),
+    nodes,
+    edges,
+    createdAt: Number(rawMap.createdAt) || now,
+    updatedAt: Number(rawMap.updatedAt) || now,
+  };
+}
+
+// Chuẩn hóa mọi bản ghi sơ đồ (cả dạng cây cũ lẫn đồ thị mới) về 1 cấu trúc thống nhất
+export function normalizeMindmap(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+
+  if (!Array.isArray(raw.nodes) && raw.root && typeof raw.root === 'object') {
+    return migrateTreeToGraph(raw);
+  }
+
+  const now = Date.now();
+  const nodeIds = new Set();
+  const nodes = [];
+  const rawNodes = Array.isArray(raw.nodes) ? raw.nodes : [];
+
+  rawNodes.forEach((n, idx) => {
+    if (!n || typeof n !== 'object') return;
+    const id = String(n.id || createGraphId('node')).trim();
+    if (!id || nodeIds.has(id)) return;
+    nodeIds.add(id);
+
+    // Nếu thiếu tọa độ -> rải nhẹ quanh vòng tròn để không chồng khít nhau
+    const angle = (idx / Math.max(1, rawNodes.length)) * Math.PI * 2;
+    const fallbackDist = idx === 0 ? 0 : 140;
+
+    nodes.push({
+      id,
+      title: String(n.title ?? ''),
+      label: String(n.label ?? '').trim(),
+      color: isValidHexColor(n.color) ? n.color : DEFAULT_NODE_COLOR,
+      note: String(n.note ?? ''),
+      x: Number.isFinite(Number(n.x)) ? Number(n.x) : Math.round(Math.cos(angle) * fallbackDist),
+      y: Number.isFinite(Number(n.y)) ? Number(n.y) : Math.round(Math.sin(angle) * fallbackDist),
+      pinned: Boolean(n.pinned),
+    });
+  });
+
+  const edgeIds = new Set();
+  const edges = [];
+  const rawEdges = Array.isArray(raw.edges) ? raw.edges : [];
+
+  rawEdges.forEach((e) => {
+    if (!e || typeof e !== 'object') return;
+    const source = String(e.source || '').trim();
+    const target = String(e.target || '').trim();
+    if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) return;
+    const id = String(e.id || createGraphId('edge')).trim();
+    if (!id || edgeIds.has(id)) return;
+    edgeIds.add(id);
+
+    edges.push({
+      id,
+      source,
+      target,
+      type: String(e.type ?? '').trim(),
+    });
+  });
+
+  return {
+    id: String(raw.id || createGraphId('map')).trim(),
+    name: String(raw.name || 'Sơ đồ chưa đặt tên').trim(),
+    nodes,
+    edges,
+    createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : now,
+    updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : now,
+  };
+}
+
+export function countMindmapNodes(map) {
+  if (!map || typeof map !== 'object') return 0;
+  if (Array.isArray(map.nodes)) return map.nodes.length;
+  // Tương thích tạm thời với sơ đồ cây cũ chưa kịp chuẩn hóa
+  function countTree(node) {
+    if (!node) return 0;
+    let total = 1;
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) total += countTree(child);
+    }
+    return total;
+  }
+  return countTree(map.root);
+}
+
+export function loadStoredMindmaps() {
+  try {
+    const raw = localStorage.getItem(MINDMAP_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map(normalizeMindmap)
+      .filter(Boolean)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredMindmaps(maps) {
+  try {
+    localStorage.setItem(MINDMAP_STORAGE_KEY, JSON.stringify(maps));
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn lưu trữ
+  }
+}
+
+export function mergeMindmapsByTimestamp(localMaps, cloudMaps) {
+  const byId = new Map();
+  for (const m of localMaps) {
+    const norm = normalizeMindmap(m);
+    if (norm?.id) byId.set(norm.id, norm);
+  }
+  for (const m of cloudMaps) {
+    const norm = normalizeMindmap(m);
+    if (!norm?.id) continue;
+    const prev = byId.get(norm.id);
+    if (!prev || (norm.updatedAt || 0) >= (prev.updatedAt || 0)) {
+      byId.set(norm.id, norm);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+// Chạy 1 bước lực vật lý kiểu Neo4j (đẩy giữa mọi nút + lò xo theo cạnh + kéo nhẹ về tâm)
+// Nhận mảng simNodes mutable [{ id, x, y, vx, vy, pinned }] để chạy mượt 60fps không tạo rác bộ nhớ
+export function stepForceSimulation(simNodes, edges, { alpha = 0.5, draggingId = '' } = {}) {
+  const n = simNodes.length;
+  if (n <= 1) return;
+
+  const REPULSION = 10500;
+  const MIN_SEPARATION = NODE_RADIUS * 2 + 26;
+  const REST_LENGTH = 170;
+  const SPRING_K = 0.048;
+  const GRAVITY = 0.015;
+  const DAMPING = 0.8;
+  const MAX_SPEED = 24;
+
+  const byId = new Map();
+  for (let i = 0; i < n; i += 1) {
+    byId.set(simNodes[i].id, simNodes[i]);
+  }
+
+  // 1. Lực đẩy Coulomb giữa từng cặp nút để mạng thoáng và không chồng lên nhau
+  for (let i = 0; i < n; i += 1) {
+    const a = simNodes[i];
+    for (let j = i + 1; j < n; j += 1) {
+      const b = simNodes[j];
+      let dx = b.x - a.x;
+      let dy = b.y - a.y;
+      let distSq = dx * dx + dy * dy;
+
+      if (distSq < 1) {
+        // Hai nút trùng tọa độ -> tách nhẹ theo hướng ngẫu nhiên ổn định
+        const angle = ((i * 7 + j * 13) % 360) * (Math.PI / 180);
+        dx = Math.cos(angle);
+        dy = Math.sin(angle);
+        distSq = 1;
+      }
+
+      const dist = Math.sqrt(distSq);
+      let force = (REPULSION / Math.max(distSq, 900)) * alpha;
+
+      // Đẩy phụ mạnh hơn nếu 2 vòng tròn sắp chạm nhau
+      if (dist < MIN_SEPARATION) {
+        force += ((MIN_SEPARATION - dist) * 0.35) * alpha;
+      }
+
+      const fx = (dx / dist) * force;
+      const fy = (dy / dist) * force;
+
+      if (!a.pinned && a.id !== draggingId) {
+        a.vx -= fx;
+        a.vy -= fy;
+      }
+      if (!b.pinned && b.id !== draggingId) {
+        b.vx += fx;
+        b.vy += fy;
+      }
+    }
+  }
+
+  // 2. Lực lò xo dọc theo mỗi cạnh kéo các nút liên kết lại gần khoảng cách lý tưởng
+  for (let i = 0; i < edges.length; i += 1) {
+    const e = edges[i];
+    if (e.source === e.target) continue;
+    const s = byId.get(e.source);
+    const t = byId.get(e.target);
+    if (!s || !t) continue;
+
+    const dx = t.x - s.x;
+    const dy = t.y - s.y;
+    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+    const displacement = dist - REST_LENGTH;
+    const force = displacement * SPRING_K * alpha;
+    const fx = (dx / dist) * force;
+    const fy = (dy / dist) * force;
+
+    if (!s.pinned && s.id !== draggingId) {
+      s.vx += fx;
+      s.vy += fy;
+    }
+    if (!t.pinned && t.id !== draggingId) {
+      t.vx -= fx;
+      t.vy -= fy;
+    }
+  }
+
+  // 3. Lực hút nhẹ về tâm (0, 0) + giảm chấn vận tốc
+  for (let i = 0; i < n; i += 1) {
+    const node = simNodes[i];
+    if (node.pinned || node.id === draggingId) {
+      node.vx = 0;
+      node.vy = 0;
+      continue;
+    }
+
+    node.vx -= node.x * GRAVITY * alpha;
+    node.vy -= node.y * GRAVITY * alpha;
+
+    node.vx *= DAMPING;
+    node.vy *= DAMPING;
+
+    const speed = Math.sqrt(node.vx * node.vx + node.vy * node.vy);
+    if (speed > MAX_SPEED) {
+      node.vx = (node.vx / speed) * MAX_SPEED;
+      node.vy = (node.vy / speed) * MAX_SPEED;
+    }
+
+    node.x += node.vx;
+    node.y += node.vy;
+  }
+}
+
+// Tính hình học đường vẽ + vị trí chữ nhãn cho từng cạnh (tự uốn cong khi có nhiều cạnh song song)
+export function computeEdgeGeometries(edges, nodePositions) {
+  const pairGroups = new Map();
+
+  for (const edge of edges) {
+    const key =
+      edge.source <= edge.target
+        ? `${edge.source}::${edge.target}`
+        : `${edge.target}::${edge.source}`;
+    if (!pairGroups.has(key)) pairGroups.set(key, []);
+    pairGroups.get(key).push(edge);
+  }
+
+  const geometries = new Map();
+
+  for (const group of pairGroups.values()) {
+    const count = group.length;
+
+    group.forEach((edge, idx) => {
+      const s = nodePositions.get(edge.source);
+      const t = nodePositions.get(edge.target);
+      if (!s || !t) return;
+
+      // Trường hợp đặc biệt: nút tự nối tới chính mình (self-loop)
+      if (edge.source === edge.target) {
+        const loopR = NODE_RADIUS + 18 + idx * 14;
+        const startX = s.x + NODE_RADIUS * 0.65;
+        const startY = s.y - NODE_RADIUS * 0.75;
+        const endX = s.x + NODE_RADIUS * 0.98;
+        const endY = s.y + NODE_RADIUS * 0.22;
+        const c1x = s.x + loopR * 1.1;
+        const c1y = s.y - loopR * 1.65;
+        const c2x = s.x + loopR * 1.85;
+        const c2y = s.y - loopR * 0.35;
+
+        geometries.set(edge.id, {
+          path: `M ${startX} ${startY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${endX} ${endY}`,
+          labelX: s.x + loopR * 1.35,
+          labelY: s.y - loopR * 0.85,
+          labelAngle: 0,
+        });
+        return;
+      }
+
+      const dx = t.x - s.x;
+      const dy = t.y - s.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+      const ux = dx / dist;
+      const uy = dy / dist;
+
+      // Tính độ lệch cong ổn định theo hướng cặp chuẩn (a <= b) để 2 cạnh ngược chiều luôn cong sang 2 phía khác nhau
+      const canonicalSign = edge.source <= edge.target ? 1 : -1;
+      const centeredIndex = idx - (count - 1) / 2;
+      const curveOffset = count === 1 ? 0 : centeredIndex * 46 * canonicalSign;
+
+      // Pháp tuyến vuông góc với đoạn nối s -> t
+      const nx = -uy;
+      const ny = ux;
+
+      const midX = (s.x + t.x) / 2 + nx * curveOffset;
+      const midY = (s.y + t.y) / 2 + ny * curveOffset;
+
+      // Hướng tiếp tuyến tại điểm xuất phát và điểm đích để cắt đúng viền vòng tròn
+      const startDx = midX - s.x;
+      const startDy = midY - s.y;
+      const startLen = Math.sqrt(startDx * startDx + startDy * startDy) || 1;
+      const startX = s.x + (startDx / startLen) * (NODE_RADIUS + 3);
+      const startY = s.y + (startDy / startLen) * (NODE_RADIUS + 3);
+
+      const endDx = t.x - midX;
+      const endDy = t.y - midY;
+      const endLen = Math.sqrt(endDx * endDx + endDy * endDy) || 1;
+      const endX = t.x - (endDx / endLen) * (NODE_RADIUS + 8);
+      const endY = t.y - (endDy / endLen) * (NODE_RADIUS + 8);
+
+      const path =
+        curveOffset === 0
+          ? `M ${startX} ${startY} L ${endX} ${endY}`
+          : `M ${startX} ${startY} Q ${midX} ${midY} ${endX} ${endY}`;
+
+      // Điểm giữa thật sự trên đường cong Bézier bậc 2 (t = 0.5)
+      const labelX = 0.25 * startX + 0.5 * midX + 0.25 * endX;
+      const labelY = 0.25 * startY + 0.5 * midY + 0.25 * endY;
+
+      let angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (angleDeg > 90) angleDeg -= 180;
+      if (angleDeg < -90) angleDeg += 180;
+
+      geometries.set(edge.id, {
+        path,
+        labelX,
+        labelY,
+        labelAngle: angleDeg,
+      });
+    });
+  }
+
+  return geometries;
+}
+
+// Chia tiêu đề nút thành tối đa 2 dòng gọn vừa trong vòng tròn
+export function wrapNodeTitle(rawTitle) {
+  const clean = String(rawTitle || '').trim() || 'Chưa đặt tên';
+  const MAX_LINE = 10;
+  if (clean.length <= MAX_LINE) return [clean];
+
+  const words = clean.split(/\s+/);
+  if (words.length === 1) {
+    const first = clean.slice(0, MAX_LINE);
+    const rest = clean.slice(MAX_LINE);
+    return [first, rest.length > MAX_LINE ? `${rest.slice(0, MAX_LINE - 1)}…` : rest];
+  }
+
+  let line1 = '';
+  let line2 = '';
+  for (const w of words) {
+    if (!line1) {
+      line1 = w.length > MAX_LINE ? `${w.slice(0, MAX_LINE - 1)}…` : w;
+    } else if (line1.length + 1 + w.length <= MAX_LINE && !line2) {
+      line1 += ` ${w}`;
+    } else {
+      line2 = line2 ? `${line2} ${w}` : w;
+    }
+  }
+
+  if (!line2) return [line1];
+  if (line2.length > MAX_LINE) {
+    line2 = `${line2.slice(0, MAX_LINE - 1)}…`;
+  }
+  return [line1, line2];
+}

@@ -3,12 +3,21 @@ import { parseQuickInput } from '../../shared/quickParser.js';
 import {
   createCloudTransactions,
   fetchCloudDocs,
+  fetchCloudMindmaps,
   fetchCloudTransactions,
   loadSavedPin,
   saveCloudDoc,
+  saveCloudMindmap,
   submitQuickCloud,
 } from '../api.js';
-import { DOCS_STORAGE_KEY, MINDMAP_STORAGE_KEY, STORAGE_KEY } from '../constants.js';
+import { DOCS_STORAGE_KEY, STORAGE_KEY } from '../constants.js';
+import {
+  countMindmapNodes,
+  createGraphMap,
+  loadStoredMindmaps,
+  mergeMindmapsByTimestamp,
+  saveStoredMindmaps,
+} from '../mindmapGraph.js';
 import {
   formatDateVN,
   formatDayGroupLabel,
@@ -26,17 +35,6 @@ function loadStoredList(key) {
   } catch {
     return [];
   }
-}
-
-function countTreeNodes(node) {
-  if (!node) return 0;
-  let total = 1;
-  if (Array.isArray(node.children)) {
-    for (const child of node.children) {
-      total += countTreeNodes(child);
-    }
-  }
-  return total;
 }
 
 function getGreetingByHour() {
@@ -67,7 +65,7 @@ function formatShortTime(ts) {
 export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
   const [transactions, setTransactions] = useState(() => loadStoredList(STORAGE_KEY));
   const [docs, setDocs] = useState(() => loadStoredList(DOCS_STORAGE_KEY));
-  const [maps, setMaps] = useState(() => loadStoredList(MINDMAP_STORAGE_KEY));
+  const [maps, setMaps] = useState(() => loadStoredMindmaps());
   const [cloudReady, setCloudReady] = useState(() => Boolean(loadSavedPin()));
 
   const [quickText, setQuickText] = useState('');
@@ -87,7 +85,8 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
     Promise.all([
       fetchCloudTransactions(pin).catch(() => null),
       fetchCloudDocs(pin).catch(() => null),
-    ]).then(([txRes, docRes]) => {
+      fetchCloudMindmaps(pin).catch(() => null),
+    ]).then(([txRes, docRes, mapRes]) => {
       if (cancelled) return;
 
       if (txRes && Array.isArray(txRes.transactions) && txRes.transactions.length > 0) {
@@ -108,7 +107,13 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
         }
       }
 
-      setCloudReady(Boolean(txRes || docRes));
+      if (mapRes && Array.isArray(mapRes.mindmaps) && mapRes.mindmaps.length > 0) {
+        const mergedMaps = mergeMindmapsByTimestamp(loadStoredMindmaps(), mapRes.mindmaps);
+        setMaps(mergedMaps);
+        saveStoredMindmaps(mergedMaps);
+      }
+
+      setCloudReady(Boolean(txRes || docRes || mapRes));
     });
 
     return () => {
@@ -252,29 +257,18 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
     const trimmed = newMapTitle.trim();
     if (!trimmed) return;
 
-    const mapId = crypto.randomUUID ? crypto.randomUUID() : `map-${Date.now()}`;
-    const rootId = crypto.randomUUID ? crypto.randomUUID() : `root-${Date.now()}`;
-    const newMap = {
-      id: mapId,
-      name: trimmed,
-      root: {
-        id: rootId,
-        title: trimmed,
-        note: '',
-        collapsed: false,
-        children: [],
-      },
-    };
-
+    const newMap = createGraphMap(trimmed, { withInitialNode: true });
     const nextMaps = [newMap, ...maps];
     setMaps(nextMaps);
-    try {
-      localStorage.setItem(MINDMAP_STORAGE_KEY, JSON.stringify(nextMaps));
-    } catch {
-      // ignore
+    saveStoredMindmaps(nextMaps);
+
+    const pin = loadSavedPin();
+    if (pin) {
+      saveCloudMindmap(pin, newMap).catch(() => {});
     }
+
     setNewMapTitle('');
-    onOpenMindmap(mapId);
+    onOpenMindmap(newMap.id);
   }
 
   return (
@@ -466,7 +460,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
             {maps.length > 0 ? (
               <ul className="home-mm-list">
                 {maps.slice(0, 4).map((m) => {
-                  const nodeCount = countTreeNodes(m.root);
+                  const nodeCount = countMindmapNodes(m);
                   return (
                     <li key={m.id}>
                       <button
@@ -476,7 +470,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
                       >
                         <span className="home-mm-dot" aria-hidden="true" />
                         <span className="home-mm-name">{m.name}</span>
-                        <span className="home-mm-count">{nodeCount} mục</span>
+                        <span className="home-mm-count">{nodeCount} nút</span>
                         <span className="home-mm-arrow" aria-hidden="true">→</span>
                       </button>
                     </li>
