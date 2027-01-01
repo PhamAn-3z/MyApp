@@ -32,6 +32,7 @@ import {
   stepForceSimulation,
   wrapNodeTitle,
 } from '../mindmapGraph.js';
+import { computeReadableGraphLayout } from '../../shared/mindmapLayout.js';
 import { loadLastRoute, normalizeText, saveLastRoute } from '../utils.js';
 import MindmapLibrary from './MindmapLibrary.jsx';
 import MindmapQuestionDialog from './MindmapQuestionDialog.jsx';
@@ -1353,20 +1354,35 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     mutateActiveMap((m) => ({ ...m, name: value }));
   }
 
-  // Nút "Tự sắp xếp": mở ghim tất cả nút và cho lực vật lý giãn đều rồi tự căn vừa khung
+  // Nút "Tự sắp xếp": xếp lại tọa độ phân tầng / chữ S gọn gàng chống cắt chéo và căn vừa khung
   function handleAutoArrange() {
-    for (const s of simNodesRef.current) {
-      s.pinned = false;
+    if (!activeMap || activeMap.nodes.length === 0) return;
+    if (rafIdRef.current) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = 0;
     }
-    mutateActiveMap(
-      (m) => ({
-        ...m,
-        nodes: m.nodes.map((n) => ({ ...n, pinned: false })),
-      }),
-      { skipCloud: true },
-    );
-    autoFitAfterSimRef.current = true;
-    wakeSimulation(0.95);
+    simAlphaRef.current = 0;
+
+    const layoutPositions = computeReadableGraphLayout(activeMap.nodes, activeMap.edges);
+    const nextNodes = activeMap.nodes.map((n) => {
+      const pos = layoutPositions.get(n.id);
+      return pos ? { ...n, x: pos.x, y: pos.y, pinned: false } : { ...n, pinned: false };
+    });
+
+    simNodesRef.current = nextNodes.map((n) => ({
+      id: n.id,
+      x: n.x,
+      y: n.y,
+      vx: 0,
+      vy: 0,
+      pinned: false,
+    }));
+    setSimTick((t) => (t + 1) % 100_000);
+    mutateActiveMap((m) => ({
+      ...m,
+      nodes: nextNodes,
+    }));
+    fitGraphToView(nextNodes);
   }
 
   function handleToggleNodePin(node) {

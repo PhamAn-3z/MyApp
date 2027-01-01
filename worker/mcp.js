@@ -1,3 +1,4 @@
+import { computeReadableGraphLayout } from '../shared/mindmapLayout.js';
 import { parseQuickInput } from '../shared/quickParser.js';
 
 const SUPPORTED_PROTOCOL_VERSIONS = new Set([
@@ -994,6 +995,18 @@ async function executeMcpTool(name, args, env, deps) {
         },
         sanitizeMindmap,
       );
+
+      // Tự xếp tọa độ phân tầng / chữ S chống cắt chéo cho sơ đồ mới tạo (trừ khi AI tự truyền x, y)
+      const hasExplicitCoords = initialNodes.some(
+        (n) => n && Number.isFinite(Number(n.x)) && Number.isFinite(Number(n.y)),
+      );
+      if (!hasExplicitCoords && created.nodes.length > 1) {
+        const layoutPositions = computeReadableGraphLayout(created.nodes, created.edges);
+        created.nodes = created.nodes.map((n) => {
+          const pos = layoutPositions.get(n.id);
+          return pos ? { ...n, x: pos.x, y: pos.y } : n;
+        });
+      }
 
       await env.DB.prepare(`
         INSERT OR REPLACE INTO mindmaps (id, name, data, created_at, updated_at)
