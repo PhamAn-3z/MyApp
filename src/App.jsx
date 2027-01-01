@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { loadSavedPin } from './api.js';
+import { loadLastRoute, saveLastRoute } from './utils.js';
 import HomeView from './components/HomeView.jsx';
 import DocsView from './components/DocsView.jsx';
 import MindmapView from './components/MindmapView.jsx';
@@ -7,22 +8,23 @@ import ExpenseView from './components/ExpenseView.jsx';
 import HarborLogo from './components/HarborLogo.jsx';
 import SettingsDialog from './components/SettingsDialog.jsx';
 
+const VALID_TABS = new Set(['home', 'docs', 'mindmap', 'expense']);
+
 function getInitialRouteState() {
   if (typeof window === 'undefined') {
     return { tab: 'home', focusQuick: false };
   }
   const params = new URLSearchParams(window.location.search);
   const tabParam = params.get('tab');
-  const tab =
-    tabParam === 'expense'
-      ? 'expense'
-      : tabParam === 'mindmap'
-        ? 'mindmap'
-        : tabParam === 'docs'
-          ? 'docs'
-          : 'home';
   const focusQuick = params.get('quick') === '1';
-  return { tab, focusQuick };
+
+  // Ưu tiên URL tường minh (?tab=...), nếu không có mới khôi phục trang mở gần nhất trên máy này
+  if (tabParam && VALID_TABS.has(tabParam)) {
+    return { tab: tabParam, focusQuick };
+  }
+  const saved = loadLastRoute();
+  const savedTab = typeof saved.tab === 'string' && VALID_TABS.has(saved.tab) ? saved.tab : 'home';
+  return { tab: savedTab, focusQuick };
 }
 
 export default function App() {
@@ -36,6 +38,10 @@ export default function App() {
   const [cloudConnected, setCloudConnected] = useState(() => Boolean(loadSavedPin()));
   const [syncRevision, setSyncRevision] = useState(0);
 
+  useEffect(() => {
+    saveLastRoute({ tab: activeTab });
+  }, [activeTab]);
+
   function handleSyncChanged(connected) {
     setCloudConnected(Boolean(connected));
     setSyncRevision((n) => n + 1);
@@ -46,9 +52,12 @@ export default function App() {
     setActiveTab('expense');
   }
 
-  function handleOpenMindmap(mapId = '') {
+  function handleOpenMindmap(mapId = '', { resetToLibrary = false } = {}) {
     setTargetMapId(mapId);
-    if (!mapId) setMindmapResetTick((n) => n + 1);
+    if (!mapId && resetToLibrary) {
+      saveLastRoute({ mindmapId: '' });
+      setMindmapResetTick((n) => n + 1);
+    }
     setActiveTab('mindmap');
   }
 
@@ -120,7 +129,7 @@ export default function App() {
           <button
             type="button"
             className={`tab-btn ${activeTab === 'mindmap' ? 'is-active' : ''}`}
-            onClick={() => handleOpenMindmap()}
+            onClick={() => handleOpenMindmap('', { resetToLibrary: activeTab === 'mindmap' })}
             aria-current={activeTab === 'mindmap' ? 'page' : undefined}
           >
             Mindmap

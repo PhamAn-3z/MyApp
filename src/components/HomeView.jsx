@@ -467,7 +467,7 @@ export default function HomeView({ onOpenExpense, onOpenMindmap, onOpenDocs }) {
               <button
                 type="button"
                 className="btn-link-reset"
-                onClick={() => onOpenMindmap()}
+                onClick={() => onOpenMindmap('', { resetToLibrary: true })}
               >
                 Mở tất cả →
               </button>

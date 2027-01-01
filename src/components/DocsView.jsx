@@ -8,7 +8,13 @@ import {
 } from '../api.js';
 import { DOCS_STORAGE_KEY } from '../constants.js';
 import { extractDocExcerpt, safeSetDocHTML } from '../htmlSanitizer.js';
-import { formatDateVN, getTodayISO, normalizeText } from '../utils.js';
+import {
+  formatDateVN,
+  getTodayISO,
+  loadLastRoute,
+  normalizeText,
+  saveLastRoute,
+} from '../utils.js';
 
 const AUTOSAVE_DELAY_MS = 900;
 
@@ -81,6 +87,8 @@ export default function DocsView({ initialDocId = '' }) {
   const [activeDocId, setActiveDocId] = useState(() => {
     const loaded = loadStoredDocs();
     if (initialDocId && loaded.some((d) => d.id === initialDocId)) return initialDocId;
+    const savedDocId = loadLastRoute().docId;
+    if (savedDocId && loaded.some((d) => d.id === savedDocId)) return savedDocId;
     return loaded[0]?.id || '';
   });
   const [searchQuery, setSearchQuery] = useState('');
@@ -124,6 +132,9 @@ export default function DocsView({ initialDocId = '' }) {
 
   useEffect(() => {
     activeDocIdRef.current = activeDocId;
+    if (activeDocId) {
+      saveLastRoute({ docId: activeDocId });
+    }
   }, [activeDocId]);
 
   useEffect(() => {

@@ -1,3 +1,5 @@
+import { LAST_ROUTE_STORAGE_KEY } from './constants.js';
+
 // Định dạng số sang tiền Việt Nam (VD: 150000 -> "150.000 ₫")
 export function formatVND(amount) {
   return new Intl.NumberFormat('vi-VN', {
@@ -123,4 +125,26 @@ export function getExpenseTier(amount) {
     if (num <= tier.max) return tier;
   }
   return EXPENSE_TIERS[EXPENSE_TIERS.length - 1];
+}
+
+// Ghi nhớ vị trí trang mở gần nhất riêng trên từng thiết bị (tab, tài liệu, thư mục & sơ đồ mindmap)
+export function loadLastRoute() {
+  try {
+    const raw = localStorage.getItem(LAST_ROUTE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLastRoute(patch) {
+  if (!patch || typeof patch !== 'object') return;
+  try {
+    const prev = loadLastRoute();
+    localStorage.setItem(LAST_ROUTE_STORAGE_KEY, JSON.stringify({ ...prev, ...patch }));
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn lưu trữ
+  }
 }

@@ -9,6 +9,7 @@
 ### 1. Tổng quan & Cài đặt chung (`⚙`)
 - Màn hình mặc định tóm tắt nhanh **Hôm nay · TB/ngày · Tháng này** cùng các ngày chi tiêu gần nhất, ghi nhanh 1 dòng ngay tại màn hình chính, truy cập nhanh Tài liệu gần đây và Mindmap học tập.
 - **Nút Cài đặt chung (`⚙`) ở góc phải thanh đầu trang** (kèm chấm trạng thái xanh/xám): mở hộp thoại `<dialog>` tập trung quản lý **Đồng bộ Cloud (Mã PIN `APP_SECRET`, trạng thái `D1 / PIN / AI`, nút `Đồng bộ tất cả ngay` cho cả Chi tiêu · Tài liệu · Mindmap)** thay vì ẩn riêng trong tab Chi tiêu.
+- **Tự nhớ trang mở gần nhất trên từng thiết bị:** lưu cục bộ (0ms) đúng Tab, Tài liệu, Thư mục hoặc Sơ đồ Mindmap bạn đang mở dở để tải lại trang hay mở lại app trên iPhone/Windows quay về đúng chỗ cũ (vẫn ưu tiên tham số URL `?tab=...` nếu mở từ lối tắt).
 
 ### 2. Chi tiêu theo ngày
 - **Tổng quan gọn tập trung theo ngày:** 3 thẻ **Hôm nay** (hoặc **Ngày cao nhất** khi xem tháng cũ) · **TB / ngày** · **Tổng chi tháng** — bỏ toàn bộ phần Thu tiền, Danh mục & Quy tắc kiểm toán rườm rà.

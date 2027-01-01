@@ -32,7 +32,7 @@ import {
   stepForceSimulation,
   wrapNodeTitle,
 } from '../mindmapGraph.js';
-import { normalizeText } from '../utils.js';
+import { loadLastRoute, normalizeText, saveLastRoute } from '../utils.js';
 import MindmapLibrary from './MindmapLibrary.jsx';
 import MindmapQuestionDialog from './MindmapQuestionDialog.jsx';
 
@@ -76,12 +76,28 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
   const [folders, setFolders] = useState(loadStoredMindmapFolders);
   const [activeMapId, setActiveMapId] = useState(() => {
     const stored = loadStoredMindmaps();
-    return initialMapId && stored.some((m) => m.id === initialMapId) ? initialMapId : '';
+    if (initialMapId && stored.some((m) => m.id === initialMapId)) return initialMapId;
+    const savedMapId = loadLastRoute().mindmapId;
+    if (savedMapId && stored.some((m) => m.id === savedMapId)) return savedMapId;
+    return '';
   });
   const [activeFolderId, setActiveFolderId] = useState(() => {
-    if (!initialMapId) return '';
-    const found = loadStoredMindmaps().find((m) => m.id === initialMapId);
-    return found?.folderId || '';
+    const storedMaps = loadStoredMindmaps();
+    const storedFolders = loadStoredMindmapFolders();
+    const hasFolder = (fid) => Boolean(fid && storedFolders.some((f) => f.id === fid));
+    const saved = loadLastRoute();
+
+    const targetMapId =
+      initialMapId && storedMaps.some((m) => m.id === initialMapId)
+        ? initialMapId
+        : saved.mindmapId && storedMaps.some((m) => m.id === saved.mindmapId)
+          ? saved.mindmapId
+          : '';
+    if (targetMapId) {
+      const found = storedMaps.find((m) => m.id === targetMapId);
+      return hasFolder(found?.folderId) ? found.folderId : '';
+    }
+    return hasFolder(saved.mindmapFolderId) ? saved.mindmapFolderId : '';
   });
 
   // Lựa chọn hiện tại trên đồ thị: { kind: 'node' | 'edge', id } | null
@@ -179,7 +195,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
 
   useEffect(() => {
     activeMapIdRef.current = activeMapId;
-  }, [activeMapId]);
+    saveLastRoute({ mindmapId: activeMapId, mindmapFolderId: activeFolderId });
+  }, [activeMapId, activeFolderId]);
 
   useEffect(() => {
     viewportRef.current = viewport;
@@ -202,8 +219,10 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     }
   }, [initialMapId]);
 
+  const prevResetSignalRef = useRef(resetSignal);
   useEffect(() => {
-    if (resetSignal > 0) {
+    if (resetSignal !== prevResetSignalRef.current) {
+      prevResetSignalRef.current = resetSignal;
       setActiveMapId('');
       setSelection(null);
       setConfirmDeleteMapId('');
