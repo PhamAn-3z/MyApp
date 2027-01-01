@@ -774,9 +774,6 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     return computeQuestionNodePosition(activeQuestion, positionMap);
   }, [activeQuestion, draggingQuestionPos, positionMap]);
 
-  // Chế độ F0 -> F1: khi đang chọn thẻ Question (hoặc đang chọn nút cho câu hỏi) thì chỉ hiện các mũi tên vàng từ Question -> F1
-  const showQuestionF1Arrows = Boolean(selectedQuestion || pickQuestion);
-
   useEffect(() => {
     activeQuestionPosRef.current = activeQuestionPos;
   }, [activeQuestionPos]);
@@ -792,6 +789,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     () => (pickQuestionId ? mapQuestions.find((q) => q.id === pickQuestionId) || null : null),
     [mapQuestions, pickQuestionId],
   );
+
+  // Chế độ F0 -> F1: khi đang chọn thẻ Question (hoặc đang chọn nút cho câu hỏi) thì chỉ hiện các mũi tên vàng từ Question -> F1
+  const showQuestionF1Arrows = Boolean(selectedQuestion || pickQuestion);
 
   const activeQuestionNodeSet = useMemo(
     () => (activeQuestion ? new Set(activeQuestion.nodeIds || []) : null),
