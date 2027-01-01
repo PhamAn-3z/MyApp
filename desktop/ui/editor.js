@@ -1,8 +1,8 @@
-// Màn hình 4: Chỉnh sửa nhanh Video / GIF (Trim, Crop, Speed, MP4 <-> GIF)
+// Màn hình 4: Chỉnh sửa nhanh Video / GIF (Trim từng khung, Vòng lặp mượt, Crop, Speed, MP4 <-> GIF)
 (() => {
   const BOOT = window.__AOI_BOOT__ || {};
   const TOKEN = BOOT.token || '';
-  const MIN_CLIP_SEC = 0.1;
+  const MIN_CLIP_SEC = 0.05;
   const MIN_CROP_PX = 32;
 
   const backBtn = document.getElementById('editor-back-btn');
@@ -20,6 +20,8 @@
   const playIconEl = document.getElementById('editor-play-icon');
   const playLabelEl = document.getElementById('editor-play-label');
   const timeReadoutEl = document.getElementById('editor-time-readout');
+  const loopBtn = document.getElementById('editor-loop-btn');
+  const loopHintEl = document.getElementById('editor-loop-hint');
   const cropToggleBtn = document.getElementById('editor-crop-toggle');
   const cropBarEl = document.getElementById('editor-crop-bar');
   const cropRatioBtns = [...document.querySelectorAll('[data-crop-ratio]')];
@@ -29,6 +31,10 @@
   const trimWindowEl = document.getElementById('editor-trim-window');
   const startRangeEl = document.getElementById('editor-start-range');
   const endRangeEl = document.getElementById('editor-end-range');
+  const startPrevBtn = document.getElementById('editor-start-prev');
+  const startNextBtn = document.getElementById('editor-start-next');
+  const endPrevBtn = document.getElementById('editor-end-prev');
+  const endNextBtn = document.getElementById('editor-end-next');
   const startValEl = document.getElementById('editor-start-val');
   const endValEl = document.getElementById('editor-end-val');
 
@@ -40,9 +46,11 @@
 
   const state = {
     file: null,
-    info: null, // { width, height, duration, fps, fmt }
+    info: null, // { width, height, duration, fps, fmt, frameCount, frameTimes?, frameDurations? }
     start: 0,
     end: 1,
+    startFrame: 0,
+    endFrame: 0,
     speed: 1,
     outFmt: 'mp4',
     cropEnabled: false,
@@ -51,6 +59,9 @@
     playing: false,
     gifPlaying: true,
     saving: false,
+    findingLoop: false,
+    loopCandidates: [],
+    loopIndex: -1,
     gifFrameTimer: null,
   };
 
@@ -80,16 +91,75 @@
     statusEl.classList.toggle('is-error', isError);
   }
 
+  function setLoopHint(text, isWarn = false) {
+    if (!text) {
+      loopHintEl.textContent = '';
+      loopHintEl.classList.add('hidden');
+      loopHintEl.classList.remove('is-warn');
+      return;
+    }
+    loopHintEl.textContent = text;
+    loopHintEl.classList.remove('hidden');
+    loopHintEl.classList.toggle('is-warn', isWarn);
+  }
+
+  function resetLoopCandidates() {
+    state.loopCandidates = [];
+    state.loopIndex = -1;
+    setLoopHint('');
+  }
+
   function fmtSec(sec) {
-    return `${Math.max(0, Number(sec) || 0).toFixed(1)}s`;
+    return `${Math.max(0, Number(sec) || 0).toFixed(2).replace(/0$/, '')}s`;
+  }
+
+  function isGifExactMode() {
+    return Boolean(state.info?.fmt === 'gif' && Array.isArray(state.info.frameTimes) && state.info.frameTimes.length > 0);
+  }
+
+  function frameStepSec() {
+    const fps = state.info?.fps || 15;
+    return 1 / Math.max(1, fps);
+  }
+
+  function secToGifStartFrame(sec) {
+    const times = state.info?.frameTimes || [0];
+    let idx = 0;
+    for (let i = 0; i < times.length; i++) {
+      if (times[i] <= sec + 0.001) idx = i;
+      else break;
+    }
+    return idx;
+  }
+
+  function secToGifEndFrame(sec, minIdx) {
+    const times = state.info?.frameTimes || [0];
+    const durs = state.info?.frameDurations || [0.067];
+    let idx = minIdx;
+    for (let i = minIdx; i < times.length; i++) {
+      if (times[i] + durs[i] <= sec + 0.015) idx = i;
+      else break;
+    }
+    return idx;
+  }
+
+  function gifFrameEndSec(idx) {
+    const times = state.info?.frameTimes || [0];
+    const durs = state.info?.frameDurations || [0.067];
+    const clamped = Math.max(0, Math.min(times.length - 1, idx));
+    return Number((times[clamped] + durs[clamped]).toFixed(3));
   }
 
   function mediaUrl(file) {
     return `/_aoi/record/media/${encodeURIComponent(file.name)}?token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(file.mtime || 0)}`;
   }
 
-  function gifFrameUrl(file, tSec) {
-    return `/_aoi/record/frame/${encodeURIComponent(file.name)}?t=${encodeURIComponent(tSec.toFixed(2))}&token=${encodeURIComponent(TOKEN)}`;
+  function gifFrameUrl(file, { tSec = 0, frameIndex = null } = {}) {
+    const q =
+      frameIndex !== null
+        ? `frame=${encodeURIComponent(String(frameIndex))}`
+        : `t=${encodeURIComponent(tSec.toFixed(3))}`;
+    return `/_aoi/record/frame/${encodeURIComponent(file.name)}?${q}&token=${encodeURIComponent(TOKEN)}`;
   }
 
   function syncRangeCSS(input) {
@@ -97,6 +167,13 @@
     input.style.setProperty('--attr-max', input.max || '1');
     input.style.setProperty('--control-value', input.value);
     input.setAttribute('aria-valuetext', fmtSec(input.value));
+  }
+
+  function getActiveCropPayload() {
+    if (!state.cropEnabled) return null;
+    const isCropped =
+      state.crop.x > 0.002 || state.crop.y > 0.002 || state.crop.w < 0.996 || state.crop.h < 0.996;
+    return isCropped ? state.crop : null;
   }
 
   function getOutputDimensions() {
@@ -112,10 +189,13 @@
   }
 
   function renderSummary() {
-    const outDur = Math.max(0.1, (state.end - state.start) / state.speed);
+    const outDur = Math.max(0.05, (state.end - state.start) / state.speed);
     const dims = getOutputDimensions();
     const dimText = dims.w && dims.h ? ` · ${dims.w}×${dims.h}` : '';
-    summaryBadgeEl.textContent = `${outDur.toFixed(1)}s${dimText}`;
+    const frameText = isGifExactMode()
+      ? ` · ${Math.max(1, state.endFrame - state.startFrame + 1)}f`
+      : '';
+    summaryBadgeEl.textContent = `${outDur.toFixed(1)}s${frameText}${dimText}`;
     if (dims.w && dims.h) {
       cropDimsEl.textContent = `${dims.w} × ${dims.h}`;
     }
@@ -123,13 +203,16 @@
 
   function renderTrimUI() {
     const dur = Math.max(MIN_CLIP_SEC, state.info?.duration || 1);
+    const step = isGifExactMode() ? 0.01 : Number(Math.min(0.05, frameStepSec()).toFixed(3));
     startRangeEl.min = '0';
-    startRangeEl.max = dur.toFixed(2);
+    startRangeEl.max = dur.toFixed(3);
+    startRangeEl.step = String(step);
     endRangeEl.min = '0';
-    endRangeEl.max = dur.toFixed(2);
+    endRangeEl.max = dur.toFixed(3);
+    endRangeEl.step = String(step);
 
-    startRangeEl.value = state.start.toFixed(2);
-    endRangeEl.value = state.end.toFixed(2);
+    startRangeEl.value = state.start.toFixed(3);
+    endRangeEl.value = state.end.toFixed(3);
     startValEl.textContent = fmtSec(state.start);
     endValEl.textContent = fmtSec(state.end);
     syncRangeCSS(startRangeEl);
@@ -140,11 +223,20 @@
     trimWindowEl.style.left = `${leftPct}%`;
     trimWindowEl.style.width = `${Math.min(100 - leftPct, widthPct)}%`;
 
-    if (state.info?.fmt === 'gif') {
-      timeReadoutEl.textContent = `${fmtSec(state.start)} – ${fmtSec(state.end)}`;
+    if (isGifExactMode()) {
+      const totalF = state.info.frameTimes.length;
+      timeReadoutEl.textContent = `#${state.startFrame + 1}–#${state.endFrame + 1} / ${totalF}`;
+      startPrevBtn.disabled = state.saving || state.startFrame <= 0;
+      startNextBtn.disabled = state.saving || state.startFrame >= state.endFrame;
+      endPrevBtn.disabled = state.saving || state.endFrame <= state.startFrame;
+      endNextBtn.disabled = state.saving || state.endFrame >= totalF - 1;
     } else {
       const cur = Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : state.start;
-      timeReadoutEl.textContent = `${fmtSec(cur)} / ${fmtSec(dur)}`;
+      timeReadoutEl.textContent = `${cur.toFixed(1)}s / ${dur.toFixed(1)}s`;
+      startPrevBtn.disabled = state.saving || state.start <= 0.001;
+      startNextBtn.disabled = state.saving || state.start + frameStepSec() >= state.end - 0.01;
+      endPrevBtn.disabled = state.saving || state.end - frameStepSec() <= state.start + 0.01;
+      endNextBtn.disabled = state.saving || state.end >= dur - 0.001;
     }
     renderSummary();
   }
@@ -166,16 +258,18 @@
   }
 
   function renderOptionsUI() {
+    const busy = state.saving || state.findingLoop;
     for (const btn of speedBtns) {
       btn.setAttribute('aria-checked', String(Number(btn.dataset.speed) === state.speed));
-      btn.disabled = state.saving;
+      btn.disabled = busy;
     }
     for (const btn of outFmtBtns) {
       btn.setAttribute('aria-checked', String(btn.dataset.outFmt === state.outFmt));
-      btn.disabled = state.saving;
+      btn.disabled = busy;
     }
-    saveNewBtn.disabled = state.saving;
-    saveOverwriteBtn.disabled = state.saving;
+    loopBtn.disabled = busy || !state.info;
+    saveNewBtn.disabled = busy || !state.info;
+    saveOverwriteBtn.disabled = busy || !state.info;
   }
 
   function renderPlayButton() {
@@ -198,7 +292,7 @@
     renderPlayButton();
   }
 
-  function previewAtTime(tSec) {
+  function previewAtTime(tSec, { gifFrameIndex = null, immediate = false } = {}) {
     if (!state.file || !state.info) return;
     if (state.info.fmt === 'mp4') {
       if (!videoEl.paused) {
@@ -211,15 +305,17 @@
       } catch {
         // ignore if metadata not ready yet
       }
-      timeReadoutEl.textContent = `${fmtSec(tSec)} / ${fmtSec(state.info.duration)}`;
+      timeReadoutEl.textContent = `${tSec.toFixed(1)}s / ${state.info.duration.toFixed(1)}s`;
     } else {
       state.gifPlaying = false;
       renderPlayButton();
       if (state.gifFrameTimer) clearTimeout(state.gifFrameTimer);
-      state.gifFrameTimer = setTimeout(() => {
+      const loadFrame = () => {
         if (!state.file) return;
-        gifImgEl.src = gifFrameUrl(state.file, tSec);
-      }, 60);
+        gifImgEl.src = gifFrameUrl(state.file, { tSec, frameIndex: gifFrameIndex });
+      };
+      if (immediate) loadFrame();
+      else state.gifFrameTimer = setTimeout(loadFrame, 55);
     }
   }
 
@@ -239,6 +335,7 @@
       w: side / srcW,
       h: side / srcH,
     };
+    resetLoopCandidates();
     renderCropUI();
   }
 
@@ -255,6 +352,7 @@
       const nx = Math.max(0, Math.min(1 - startCrop.w, startCrop.x + dxNorm));
       const ny = Math.max(0, Math.min(1 - startCrop.h, startCrop.y + dyNorm));
       state.crop = { x: nx, y: ny, w: startCrop.w, h: startCrop.h };
+      resetLoopCandidates();
       renderCropUI();
       return;
     }
@@ -292,6 +390,7 @@
       w: Math.max(minW, (right - left) / srcW),
       h: Math.max(minH, (bottom - top) / srcH),
     };
+    resetLoopCandidates();
     renderCropUI();
   }
 
@@ -325,7 +424,6 @@
       dragCtx = null;
     });
 
-    // Hỗ trợ di chuyển khung cắt bằng phím mũi tên (chuẩn Accessibility)
     el.addEventListener('keydown', (e) => {
       if (!state.cropEnabled) return;
       const stepPx = e.shiftKey ? 2 : 12;
@@ -339,20 +437,151 @@
     });
   }
 
-  // Điều khiển Trim
+  // Điều khiển Trim bằng thanh kéo
   startRangeEl.addEventListener('input', () => {
     const val = parseFloat(startRangeEl.value);
-    state.start = Math.max(0, Math.min(val, state.end - MIN_CLIP_SEC));
-    renderTrimUI();
-    previewAtTime(state.start);
+    resetLoopCandidates();
+    if (isGifExactMode()) {
+      const idx = Math.min(state.endFrame, secToGifStartFrame(val));
+      state.startFrame = idx;
+      state.start = state.info.frameTimes[idx];
+      renderTrimUI();
+      previewAtTime(state.start, { gifFrameIndex: idx });
+    } else {
+      state.start = Math.max(0, Math.min(val, state.end - MIN_CLIP_SEC));
+      renderTrimUI();
+      previewAtTime(state.start);
+    }
   });
 
   endRangeEl.addEventListener('input', () => {
     const val = parseFloat(endRangeEl.value);
     const dur = state.info?.duration || 1;
-    state.end = Math.min(dur, Math.max(val, state.start + MIN_CLIP_SEC));
-    renderTrimUI();
-    previewAtTime(state.end);
+    resetLoopCandidates();
+    if (isGifExactMode()) {
+      const idx = Math.max(state.startFrame, secToGifEndFrame(val, state.startFrame));
+      state.endFrame = idx;
+      state.end = gifFrameEndSec(idx);
+      renderTrimUI();
+      previewAtTime(state.info.frameTimes[idx], { gifFrameIndex: idx });
+    } else {
+      state.end = Math.min(dur, Math.max(val, state.start + MIN_CLIP_SEC));
+      renderTrimUI();
+      previewAtTime(state.end);
+    }
+  });
+
+  // Nhích chính xác từng khung hình (-1 / +1 frame) cho cả Đầu và Cuối
+  function stepBoundary(which, delta) {
+    if (!state.info || state.saving) return;
+    resetLoopCandidates();
+
+    if (isGifExactMode()) {
+      const totalF = state.info.frameTimes.length;
+      if (which === 'start') {
+        const nextIdx = Math.max(0, Math.min(state.endFrame, state.startFrame + delta));
+        state.startFrame = nextIdx;
+        state.start = state.info.frameTimes[nextIdx];
+        renderTrimUI();
+        previewAtTime(state.start, { gifFrameIndex: nextIdx, immediate: true });
+      } else {
+        const nextIdx = Math.max(state.startFrame, Math.min(totalF - 1, state.endFrame + delta));
+        state.endFrame = nextIdx;
+        state.end = gifFrameEndSec(nextIdx);
+        renderTrimUI();
+        previewAtTime(state.info.frameTimes[nextIdx], { gifFrameIndex: nextIdx, immediate: true });
+      }
+      return;
+    }
+
+    const step = frameStepSec();
+    const dur = state.info.duration;
+    if (which === 'start') {
+      state.start = Math.max(0, Math.min(state.end - step, Number((state.start + delta * step).toFixed(3))));
+      renderTrimUI();
+      previewAtTime(state.start, { immediate: true });
+    } else {
+      state.end = Math.min(dur, Math.max(state.start + step, Number((state.end + delta * step).toFixed(3))));
+      renderTrimUI();
+      previewAtTime(state.end, { immediate: true });
+    }
+  }
+
+  startPrevBtn.addEventListener('click', () => stepBoundary('start', -1));
+  startNextBtn.addEventListener('click', () => stepBoundary('start', 1));
+  endPrevBtn.addEventListener('click', () => stepBoundary('end', -1));
+  endNextBtn.addEventListener('click', () => stepBoundary('end', 1));
+
+  // Tự tìm vòng lặp mượt (Seamless Loop) — cắt dừng đúng ở khung B - 1 ngay trước khung trùng
+  function applyLoopCandidate(index) {
+    const cand = state.loopCandidates[index];
+    if (!cand) return;
+    state.loopIndex = index;
+
+    if (isGifExactMode()) {
+      const totalF = state.info.frameTimes.length;
+      state.startFrame = Math.max(0, Math.min(totalF - 1, cand.startFrame));
+      state.endFrame = Math.max(state.startFrame, Math.min(totalF - 1, cand.endFrame));
+      state.start = state.info.frameTimes[state.startFrame];
+      state.end = gifFrameEndSec(state.endFrame);
+      renderTrimUI();
+      previewAtTime(state.info.frameTimes[state.endFrame], {
+        gifFrameIndex: state.endFrame,
+        immediate: true,
+      });
+    } else {
+      state.start = Math.max(0, cand.startSec);
+      state.end = Math.min(state.info.duration, Math.max(state.start + MIN_CLIP_SEC, cand.endSec));
+      renderTrimUI();
+      previewAtTime(Math.max(state.start, state.end - frameStepSec()), { immediate: true });
+    }
+
+    const cycleNote =
+      state.loopCandidates.length > 1
+        ? ` · ${index + 1}/${state.loopCandidates.length} (bấm nữa đổi điểm)`
+        : '';
+    const isLow = cand.similarity < 85;
+    setLoopHint(`Khớp ${cand.similarity}% · ${cand.frameCount} khung${cycleNote}`, isLow);
+  }
+
+  loopBtn.addEventListener('click', async () => {
+    if (!state.file || !state.info || state.findingLoop || state.saving) return;
+
+    // Nếu đã có danh sách ứng viên từ vị trí Đầu hiện tại -> bấm tiếp để xoay vòng qua ứng viên kế
+    if (state.loopCandidates.length > 1 && state.loopIndex >= 0) {
+      const nextIndex = (state.loopIndex + 1) % state.loopCandidates.length;
+      applyLoopCandidate(nextIndex);
+      return;
+    }
+
+    state.findingLoop = true;
+    renderOptionsUI();
+    setStatus('Đang dò điểm vòng lặp mượt...');
+    setLoopHint('');
+
+    try {
+      const res = await apiPost('/_aoi/record/find-loop', {
+        name: state.file.name,
+        start: Number(state.start.toFixed(3)),
+        startFrame: isGifExactMode() ? state.startFrame : null,
+        crop: getActiveCropPayload(),
+      });
+      const result = res?.result || {};
+      const candidates = Array.isArray(result.candidates) ? result.candidates : [];
+      setStatus('');
+
+      if (candidates.length === 0) {
+        setLoopHint(result.message || 'Chưa thấy điểm lặp khớp rõ ràng trong đoạn còn lại.', true);
+      } else {
+        state.loopCandidates = candidates;
+        applyLoopCandidate(0);
+      }
+    } catch (err) {
+      setStatus(err?.message || 'Không dò được vòng lặp.', true);
+    } finally {
+      state.findingLoop = false;
+      renderOptionsUI();
+    }
   });
 
   // Phát thử đoạn đã cắt theo đúng tốc độ
@@ -360,7 +589,10 @@
     if (!state.file || !state.info) return;
     if (state.info.fmt === 'gif') {
       if (state.gifPlaying) {
-        previewAtTime(state.start);
+        previewAtTime(state.start, {
+          gifFrameIndex: isGifExactMode() ? state.startFrame : null,
+          immediate: true,
+        });
       } else {
         state.gifPlaying = true;
         gifImgEl.src = mediaUrl(state.file);
@@ -394,7 +626,7 @@
     if (state.playing && videoEl.currentTime >= state.end) {
       videoEl.currentTime = state.start;
     }
-    timeReadoutEl.textContent = `${fmtSec(videoEl.currentTime)} / ${fmtSec(state.info.duration)}`;
+    timeReadoutEl.textContent = `${videoEl.currentTime.toFixed(1)}s / ${state.info.duration.toFixed(1)}s`;
   });
 
   videoEl.addEventListener('ended', () => {
@@ -408,13 +640,13 @@
   cropToggleBtn.addEventListener('click', () => {
     state.cropEnabled = !state.cropEnabled;
     if (state.cropEnabled && state.crop.w >= 0.999 && state.crop.h >= 0.999) {
-      // Thu nhẹ 6% mỗi cạnh khi bật lần đầu để người dùng nhìn rõ khung kéo ngay lập tức
       state.crop = { x: 0.06, y: 0.06, w: 0.88, h: 0.88 };
       if (state.cropRatio === '1:1') {
         applySquareRatioNow();
         return;
       }
     }
+    resetLoopCandidates();
     renderCropUI();
   });
 
@@ -432,6 +664,7 @@
   cropResetBtn.addEventListener('click', () => {
     state.cropRatio = 'free';
     state.crop = { x: 0, y: 0, w: 1, h: 1 };
+    resetLoopCandidates();
     renderCropUI();
   });
 
@@ -464,17 +697,15 @@
     renderOptionsUI();
     setStatus(state.outFmt === 'gif' ? 'Đang xuất GIF...' : 'Đang xuất MP4...');
 
-    const isCropped =
-      state.cropEnabled &&
-      (state.crop.x > 0.002 || state.crop.y > 0.002 || state.crop.w < 0.996 || state.crop.h < 0.996);
-
     try {
       const res = await apiPost('/_aoi/record/edit', {
         name: state.file.name,
-        start: Number(state.start.toFixed(3)),
-        end: Number(state.end.toFixed(3)),
+        start: Number(state.start.toFixed(4)),
+        end: Number(state.end.toFixed(4)),
+        startFrame: isGifExactMode() ? state.startFrame : null,
+        endFrame: isGifExactMode() ? state.endFrame : null,
         speed: state.speed,
-        crop: isCropped ? state.crop : null,
+        crop: getActiveCropPayload(),
         outputFmt: state.outFmt,
         overwrite: Boolean(overwrite),
       });
@@ -510,9 +741,12 @@
     state.cropRatio = 'free';
     state.crop = { x: 0, y: 0, w: 1, h: 1 };
     state.saving = false;
+    state.findingLoop = false;
+    resetLoopCandidates();
 
-    titleEl.textContent = file.name.replace(/^AoiMinato_/, '');
-    titleEl.title = file.name;
+    const displayName = file.displayName || file.name;
+    titleEl.textContent = displayName.replace(/^AoiMinato_/, '');
+    titleEl.title = file.path || displayName;
     summaryBadgeEl.textContent = '...';
     setStatus('Đang đọc thông tin file...');
     renderCropUI();
@@ -543,8 +777,17 @@
         throw new Error(data?.error || 'Không đọc được file.');
       }
       state.info = data.info;
-      state.start = 0;
-      state.end = data.info.duration;
+      if (isGifExactMode()) {
+        state.startFrame = 0;
+        state.endFrame = data.info.frameTimes.length - 1;
+        state.start = data.info.frameTimes[0];
+        state.end = gifFrameEndSec(state.endFrame);
+      } else {
+        state.startFrame = 0;
+        state.endFrame = Math.max(0, (data.info.frameCount || 1) - 1);
+        state.start = 0;
+        state.end = data.info.duration;
+      }
       setStatus('');
       renderTrimUI();
       renderCropUI();

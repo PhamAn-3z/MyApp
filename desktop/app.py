@@ -670,8 +670,12 @@ def make_handler(state: DesktopState):
                     return
                 qs = urllib.parse.parse_qs(parsed.query)
                 try:
-                    t_sec = float((qs.get('t') or ['0'])[0])
-                    jpeg = video_editor.extract_gif_frame_jpeg(target_media, t_sec)
+                    frame_param = (qs.get('frame') or [''])[0].strip()
+                    if frame_param != '':
+                        jpeg = video_editor.extract_gif_frame_jpeg(target_media, frame_index=int(frame_param))
+                    else:
+                        t_sec = float((qs.get('t') or ['0'])[0])
+                        jpeg = video_editor.extract_gif_frame_jpeg(target_media, t_sec)
                     self._send_bytes(jpeg, 'image/jpeg')
                 except Exception as err:
                     self._send_json({'ok': False, 'error': str(err)}, HTTPStatus.BAD_REQUEST)
@@ -878,6 +882,53 @@ def make_handler(state: DesktopState):
                     self._send_json({'ok': False, 'error': 'File không tồn tại.'}, HTTPStatus.NOT_FOUND)
                 return
 
+            if path == '/_aoi/record/import-file':
+                win = state.window
+                if win is None:
+                    self._send_json({'ok': False, 'error': 'Cửa sổ chưa sẵn sàng.'})
+                    return
+                try:
+                    cur_dir = state.recorder.output_dir
+                    cur_dir.mkdir(parents=True, exist_ok=True)
+                    dialog_type = getattr(getattr(webview, 'FileDialog', None), 'OPEN', webview.OPEN_DIALOG)
+                    selected = win.create_file_dialog(
+                        dialog_type,
+                        directory=str(cur_dir),
+                        file_types=('Video & GIF (*.mp4;*.gif)', 'All files (*.*)'),
+                    )
+                    if not selected or not isinstance(selected, (list, tuple)) or not selected[0]:
+                        self._send_json({'ok': True, 'cancelled': True})
+                        return
+                    file_meta = state.recorder.register_external_file(str(selected[0]))
+                    self._send_json({
+                        'ok': True,
+                        'file': file_meta,
+                        'files': state.recorder.list_recordings(),
+                    })
+                except ValueError as err:
+                    self._send_json({'ok': False, 'error': str(err)}, HTTPStatus.BAD_REQUEST)
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không mở được file: {err}'})
+                return
+
+            if path == '/_aoi/record/find-loop':
+                name = str(body.get('name', ''))
+                target_media = state.recorder.resolve_safe_file(name)
+                if target_media is None:
+                    self._send_json({'ok': False, 'error': 'File nguồn không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                    return
+                try:
+                    result = video_editor.find_seamless_loop(
+                        target_media,
+                        start_sec=float(body.get('start', 0.0)),
+                        start_frame=None if body.get('startFrame') is None else int(body['startFrame']),
+                        crop=body.get('crop'),
+                    )
+                    self._send_json({'ok': True, 'result': result})
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không dò được vòng lặp: {err}'}, HTTPStatus.BAD_REQUEST)
+                return
+
             if path == '/_aoi/record/edit':
                 name = str(body.get('name', ''))
                 target_media = state.recorder.resolve_safe_file(name)
@@ -889,12 +940,14 @@ def make_handler(state: DesktopState):
                         target_media,
                         start_sec=float(body.get('start', 0.0)),
                         end_sec=None if body.get('end') is None else float(body['end']),
+                        start_frame=None if body.get('startFrame') is None else int(body['startFrame']),
+                        end_frame=None if body.get('endFrame') is None else int(body['endFrame']),
                         speed=float(body.get('speed', 1.0)),
                         crop=body.get('crop'),
                         output_fmt=body.get('outputFmt'),
                         overwrite=bool(body.get('overwrite', False)),
                     )
-                    file_meta = state.recorder.build_file_meta(out_path)
+                    file_meta = state.recorder.register_or_build_meta(out_path)
                     self._send_json({
                         'ok': True,
                         'file': file_meta,

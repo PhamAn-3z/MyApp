@@ -1666,6 +1666,16 @@ a:focus-visible {
   color: var(--primary);
 }
 
+.pill-import-btn {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #0369a1;
+}
+
+.pill-import-btn:hover {
+  background: #e0f2fe;
+}
+
 .record-empty {
   margin: 0.35rem 0;
   font-size: 0.8rem;
@@ -1917,7 +1927,13 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.45rem;
+  gap: 0.35rem;
+}
+
+.editor-playback-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
 }
 
 .editor-play-btn {
@@ -2058,9 +2074,9 @@ a:focus-visible {
 
 .editor-slider-row {
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 44px;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.4rem;
 }
 
 .editor-slider-label {
@@ -2069,13 +2085,68 @@ a:focus-visible {
   color: var(--muted);
 }
 
+.editor-frame-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.editor-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #f8fafc;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.editor-step-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: #f0f9ff;
+}
+
+.editor-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .editor-slider-val {
-  text-align: right;
+  min-inline-size: 40px;
+  text-align: center;
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   font-weight: 650;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+}
+
+.editor-loop-hint {
+  margin: 0 0 0.1rem;
+  padding: 0.24rem 0.55rem;
+  border-radius: 8px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+  font-size: 0.73rem;
+  font-weight: 650;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-loop-hint.is-warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #b45309;
 }
 
 /* Native <input type="range"> theo chuẩn Modern Web Guidance */

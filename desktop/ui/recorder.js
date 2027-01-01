@@ -24,6 +24,7 @@
   const previewCloseBtn = document.getElementById('record-preview-close-btn');
 
   const folderLabelEl = document.getElementById('record-folder-label');
+  const importFileBtn = document.getElementById('record-import-file-btn');
   const pickFolderBtn = document.getElementById('record-pick-folder-btn');
   const openFolderBtn = document.getElementById('record-open-folder-btn');
   const emptyEl = document.getElementById('record-empty');
@@ -192,13 +193,18 @@
     renderFiles();
   }
 
+  function labelForFile(file) {
+    const raw = file?.displayName || file?.name || '';
+    return raw.replace(/^AoiMinato_/, '');
+  }
+
   function openPreview(file) {
     if (!file) {
       closePreview();
       return;
     }
     previewFile = file;
-    previewNameEl.textContent = `${file.name} · ${formatBytes(file.sizeBytes)}`;
+    previewNameEl.textContent = `${file.displayName || file.name} · ${formatBytes(file.sizeBytes)}`;
     previewNameEl.title = file.path || file.name;
     previewStage.textContent = '';
 
@@ -282,22 +288,24 @@
 
       const nameEl = document.createElement('span');
       nameEl.className = 'record-file-name';
-      nameEl.textContent = file.name.replace(/^AoiMinato_/, '');
+      nameEl.textContent = labelForFile(file);
 
       const metaEl = document.createElement('span');
       metaEl.className = 'record-file-meta';
-      metaEl.textContent = `${formatBytes(file.sizeBytes)} · ${formatShortTime(file.mtime)}`;
+      const extTag = file.isExternal ? ' · Ngoài' : '';
+      metaEl.textContent = `${formatBytes(file.sizeBytes)} · ${formatShortTime(file.mtime)}${extTag}`;
 
       info.append(nameEl, metaEl);
       mainBtn.append(badge, info);
 
       const actions = document.createElement('div');
       actions.className = 'record-file-actions';
+      const niceName = file.displayName || file.name;
 
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'icon-btn copy-btn';
-      editBtn.setAttribute('aria-label', `Sửa ${file.name}`);
+      editBtn.setAttribute('aria-label', `Sửa ${niceName}`);
       editBtn.title = 'Cắt / Crop / Tốc độ / MP4↔GIF';
       editBtn.appendChild(makeSvgIcon('M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z'));
       editBtn.addEventListener('click', () => {
@@ -307,7 +315,7 @@
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'icon-btn copy-btn';
-      openBtn.setAttribute('aria-label', `Mở ${file.name}`);
+      openBtn.setAttribute('aria-label', `Mở ${niceName}`);
       openBtn.title = 'Mở ngoài';
       openBtn.appendChild(makeSvgIcon('M8 5v14l11-7z', true));
       openBtn.addEventListener('click', () => {
@@ -319,7 +327,7 @@
       const revealBtn = document.createElement('button');
       revealBtn.type = 'button';
       revealBtn.className = 'icon-btn copy-btn';
-      revealBtn.setAttribute('aria-label', `Hiện ${file.name} trong thư mục`);
+      revealBtn.setAttribute('aria-label', `Hiện ${niceName} trong thư mục`);
       revealBtn.title = 'Hiện trong thư mục';
       revealBtn.appendChild(makeSvgIcon('M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'));
       revealBtn.addEventListener('click', () => {
@@ -332,7 +340,7 @@
       delBtn.type = 'button';
       const isConfirm = confirmDeleteName === file.name;
       delBtn.className = `icon-btn copy-btn record-del-btn ${isConfirm ? 'is-confirm' : ''}`.trim();
-      delBtn.setAttribute('aria-label', isConfirm ? `Xác nhận xóa ${file.name}` : `Xóa ${file.name}`);
+      delBtn.setAttribute('aria-label', isConfirm ? `Xác nhận xóa ${niceName}` : `Xóa ${niceName}`);
       delBtn.title = isConfirm ? 'Bấm lần nữa để xóa' : 'Xóa file';
       if (isConfirm) {
         delBtn.textContent = 'Xóa?';
@@ -438,6 +446,26 @@
     }
   });
 
+  importFileBtn?.addEventListener('click', async () => {
+    importFileBtn.disabled = true;
+    setRecordStatus('');
+    try {
+      const res = await apiPost('/_aoi/record/import-file');
+      if (res?.cancelled) return;
+      if (Array.isArray(res.files)) {
+        recFiles = res.files;
+        renderFiles();
+      }
+      if (res?.file) {
+        window.AoiEditor?.open?.(res.file);
+      }
+    } catch (err) {
+      setRecordStatus(err?.message || 'Không mở được file.', true);
+    } finally {
+      importFileBtn.disabled = false;
+    }
+  });
+
   pickFolderBtn.addEventListener('click', async () => {
     pickFolderBtn.disabled = true;
     try {
@@ -527,7 +555,7 @@
   function applyEditedResult(file, files, status) {
     if (status) recStatus = status;
     if (Array.isArray(files)) recFiles = files;
-    setRecordStatus(file ? `Đã lưu ${file.name} (${formatBytes(file.sizeBytes)})` : '');
+    setRecordStatus(file ? `Đã lưu ${file.displayName || file.name} (${formatBytes(file.sizeBytes)})` : '');
     renderStatus();
     if (file) {
       openPreview(file);

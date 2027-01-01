@@ -391,6 +391,14 @@
             <span id="record-folder-label" class="record-folder-label" title="">Videos\AoiMinato</span>
             <div class="record-folder-actions">
               <button
+                id="record-import-file-btn"
+                type="button"
+                class="pill-folder-btn pill-import-btn"
+                title="Mở file .mp4 hoặc .gif từ máy tính để chỉnh sửa"
+              >
+                + Mở file
+              </button>
+              <button
                 id="record-pick-folder-btn"
                 type="button"
                 class="pill-folder-btn"
@@ -582,19 +590,31 @@
 
             <span id="editor-time-readout" class="editor-time-readout">0.0s / 0.0s</span>
 
-            <button
-              id="editor-crop-toggle"
-              type="button"
-              class="editor-chip-btn"
-              aria-pressed="false"
-              title="Bật khung cắt viền trực tiếp trên hình"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M6 2v14a2 2 0 0 0 2 2h14" />
-                <path d="M18 22V8a2 2 0 0 0-2-2H2" />
-              </svg>
-              <span>Crop</span>
-            </button>
+            <div class="editor-playback-right">
+              <button
+                id="editor-loop-btn"
+                type="button"
+                class="editor-chip-btn"
+                title="Tự tìm vòng lặp mượt khớp đầu-cuối (không lặp khung hình)"
+              >
+                <span aria-hidden="true">∞</span>
+                <span>Vòng lặp</span>
+              </button>
+
+              <button
+                id="editor-crop-toggle"
+                type="button"
+                class="editor-chip-btn"
+                aria-pressed="false"
+                title="Bật khung cắt viền trực tiếp trên hình"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+                  <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+                </svg>
+                <span>Crop</span>
+              </button>
+            </div>
           </div>
 
           <!-- Thanh công cụ phụ khi bật Crop -->
@@ -616,16 +636,26 @@
               <div id="editor-trim-window" class="editor-trim-window"></div>
             </div>
 
+            <p id="editor-loop-hint" class="editor-loop-hint hidden" role="status" aria-live="polite"></p>
+
             <div class="editor-slider-row">
               <label for="editor-start-range" class="editor-slider-label">Đầu</label>
               <input id="editor-start-range" class="editor-range" type="range" min="0" max="1" step="0.05" value="0" />
-              <span id="editor-start-val" class="editor-slider-val">0.0s</span>
+              <div class="editor-frame-stepper">
+                <button id="editor-start-prev" type="button" class="editor-step-btn" aria-label="Lùi điểm đầu 1 khung hình" title="-1 khung">‹</button>
+                <span id="editor-start-val" class="editor-slider-val">0.0s</span>
+                <button id="editor-start-next" type="button" class="editor-step-btn" aria-label="Tăng điểm đầu 1 khung hình" title="+1 khung">›</button>
+              </div>
             </div>
 
             <div class="editor-slider-row">
               <label for="editor-end-range" class="editor-slider-label">Cuối</label>
               <input id="editor-end-range" class="editor-range" type="range" min="0" max="1" step="0.05" value="1" />
-              <span id="editor-end-val" class="editor-slider-val">0.0s</span>
+              <div class="editor-frame-stepper">
+                <button id="editor-end-prev" type="button" class="editor-step-btn" aria-label="Lùi điểm cuối 1 khung hình" title="-1 khung">‹</button>
+                <span id="editor-end-val" class="editor-slider-val">0.0s</span>
+                <button id="editor-end-next" type="button" class="editor-step-btn" aria-label="Tăng điểm cuối 1 khung hình" title="+1 khung">›</button>
+              </div>
             </div>
           </div>
 

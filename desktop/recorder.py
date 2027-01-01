@@ -11,6 +11,7 @@ Kiến trúc gọn, ít phụ thuộc (High Cohesion / Low Coupling):
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import json
 import os
 import subprocess
@@ -236,6 +237,7 @@ class ScreenRecorder:
         self._record_stop = threading.Event()
         self._record_thread: threading.Thread | None = None
         self._shutting_down = False
+        self._external_files: dict[str, Path] = {}
 
     def get_status(self) -> dict[str, Any]:
         with self._lock:
@@ -615,40 +617,107 @@ class ScreenRecorder:
         else:
             self._emit_state({'error': error_msg or 'Đã hủy quay.'})
 
-    def build_file_meta(self, file_path: Path) -> dict[str, Any]:
+    def build_file_meta(
+        self,
+        file_path: Path,
+        *,
+        key: str | None = None,
+        is_external: bool = False,
+    ) -> dict[str, Any]:
         stat = file_path.stat()
         return {
-            'name': file_path.name,
+            'name': key or file_path.name,
+            'displayName': file_path.name,
             'path': str(file_path),
             'fmt': file_path.suffix.lstrip('.').lower(),
             'sizeBytes': int(stat.st_size),
             'mtime': float(stat.st_mtime),
+            'isExternal': is_external,
         }
 
+    def register_external_file(self, path_str: str) -> dict[str, Any]:
+        """Đăng ký an toàn 1 file .mp4 / .gif người dùng chọn qua hộp thoại Windows (allowlist trong RAM)."""
+        target = Path(path_str).expanduser().resolve()
+        if not target.is_file() or target.suffix.lower() not in ('.mp4', '.gif'):
+            raise ValueError('Chỉ hỗ trợ file định dạng .mp4 hoặc .gif.')
+
+        base = self.output_dir.resolve()
+        if target.parent == base:
+            return self.build_file_meta(target)
+
+        digest = hashlib.sha1(str(target).lower().encode('utf-8')).hexdigest()[:8]
+        key = f'ext_{digest}_{target.name}'
+        with self._lock:
+            # Dọn key cũ không còn tồn tại trên ổ cứng
+            stale = [k for k, p in self._external_files.items() if not p.is_file()]
+            for k in stale:
+                del self._external_files[k]
+            self._external_files[key] = target
+        return self.build_file_meta(target, key=key, is_external=True)
+
+    def register_or_build_meta(self, target: Path) -> dict[str, Any]:
+        resolved = target.resolve()
+        base = self.output_dir.resolve()
+        with self._lock:
+            stale = [k for k, p in self._external_files.items() if not p.is_file()]
+            for k in stale:
+                del self._external_files[k]
+        if resolved.parent == base:
+            return self.build_file_meta(resolved)
+        return self.register_external_file(str(resolved))
+
     def list_recordings(self, limit: int = 12) -> list[dict[str, Any]]:
+        entries: list[tuple[float, dict[str, Any]]] = []
+        seen_paths: set[str] = set()
+
         out_dir = self.output_dir
-        if not out_dir.is_dir():
-            return []
-        entries: list[tuple[float, Path]] = []
-        try:
-            for p in out_dir.iterdir():
-                if not p.is_file() or p.name.startswith('.'):
-                    continue
-                if p.suffix.lower() not in ('.mp4', '.gif'):
-                    continue
-                try:
-                    entries.append((p.stat().st_mtime, p))
-                except OSError:
-                    continue
-        except OSError:
-            return []
+        if out_dir.is_dir():
+            try:
+                for p in out_dir.iterdir():
+                    if not p.is_file() or p.name.startswith('.'):
+                        continue
+                    if p.suffix.lower() not in ('.mp4', '.gif'):
+                        continue
+                    try:
+                        meta = self.build_file_meta(p)
+                        entries.append((meta['mtime'], meta))
+                        seen_paths.add(str(p.resolve()).lower())
+                    except OSError:
+                        continue
+            except OSError:
+                pass
+
+        with self._lock:
+            ext_items = list(self._external_files.items())
+        for key, p in ext_items:
+            if not p.is_file():
+                with self._lock:
+                    self._external_files.pop(key, None)
+                continue
+            low = str(p.resolve()).lower()
+            if low in seen_paths:
+                continue
+            try:
+                meta = self.build_file_meta(p, key=key, is_external=True)
+                entries.append((meta['mtime'], meta))
+                seen_paths.add(low)
+            except OSError:
+                continue
 
         entries.sort(key=lambda item: item[0], reverse=True)
-        return [self.build_file_meta(p) for _, p in entries[:limit]]
+        return [meta for _, meta in entries[:limit]]
 
     def resolve_safe_file(self, filename: str) -> Path | None:
         name = str(filename or '').strip()
         if not name or '/' in name or '\\' in name or '..' in name or name.startswith('.'):
+            return None
+        with self._lock:
+            ext_target = self._external_files.get(name)
+        if ext_target is not None:
+            if ext_target.is_file() and ext_target.suffix.lower() in ('.mp4', '.gif'):
+                return ext_target
+            with self._lock:
+                self._external_files.pop(name, None)
             return None
         base = self.output_dir.resolve()
         target = (base / name).resolve()
@@ -682,7 +751,8 @@ class ScreenRecorder:
             return False
         target.unlink()
         with self._lock:
-            if self.last_file and self.last_file.get('name') == target.name:
+            self._external_files.pop(filename, None)
+            if self.last_file and self.last_file.get('name') == filename:
                 self.last_file = None
         return True
 
