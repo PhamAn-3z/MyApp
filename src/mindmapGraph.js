@@ -603,33 +603,79 @@ export function computeEdgeGeometries(edges, nodePositions) {
 export const QUESTION_PILL_W = 104;
 export const QUESTION_PILL_H = 38;
 
-// Tìm các nút gốc / điểm bắt đầu của 1 câu hỏi (nút không có cạnh nào từ nút khác trong cùng câu hỏi trỏ vào)
-export function findQuestionEntryNodeIds(question, edges = []) {
+// Tìm 1 nút khởi đầu chính của câu hỏi (bậc vào = 0 trong cụm và dẫn tới nhiều nút nhất)
+export function findPrimaryQuestionEntryNodeId(question, edges = []) {
   const rawIds = Array.isArray(question?.nodeIds) ? question.nodeIds : [];
   const uniqueIds = Array.from(new Set(rawIds.map((id) => String(id || '').trim()).filter(Boolean)));
-  if (uniqueIds.length <= 1) return uniqueIds;
+  if (uniqueIds.length === 0) return '';
+  if (uniqueIds.length === 1) return uniqueIds[0];
 
   const memberSet = new Set(uniqueIds);
   const inDegree = new Map(uniqueIds.map((id) => [id, 0]));
+  const adj = new Map(uniqueIds.map((id) => [id, []]));
 
   for (const e of Array.isArray(edges) ? edges : []) {
     if (!e || e.source === e.target) continue;
     if (memberSet.has(e.source) && memberSet.has(e.target)) {
       inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
+      adj.get(e.source).push(e.target);
     }
   }
 
-  const entries = uniqueIds.filter((id) => (inDegree.get(id) || 0) === 0);
-  if (entries.length > 0) return entries;
-
-  // Trường hợp đặc biệt: toàn bộ nút trong câu hỏi tạo thành vòng khép kín -> lấy nút đầu tiên có bậc vào nhỏ nhất
-  let minDeg = Infinity;
+  let minIn = Infinity;
   for (const id of uniqueIds) {
     const d = inDegree.get(id) || 0;
-    if (d < minDeg) minDeg = d;
+    if (d < minIn) minIn = d;
   }
-  const fallback = uniqueIds.find((id) => (inDegree.get(id) || 0) === minDeg);
-  return fallback ? [fallback] : [uniqueIds[0]];
+  const candidates = uniqueIds.filter((id) => (inDegree.get(id) || 0) === minIn);
+  if (candidates.length === 1) return candidates[0];
+
+  const countReachable = (startId) => {
+    const visited = new Set([startId]);
+    const queue = [startId];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      for (const nxt of adj.get(cur) || []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+    return visited.size;
+  };
+
+  let bestId = candidates[0];
+  let bestReach = -1;
+  let bestOut = -1;
+  for (const id of candidates) {
+    const reach = countReachable(id);
+    const out = (adj.get(id) || []).length;
+    if (reach > bestReach || (reach === bestReach && out > bestOut)) {
+      bestReach = reach;
+      bestOut = out;
+      bestId = id;
+    }
+  }
+  return bestId;
+}
+
+// Tìm đúng 1 nút thuộc câu hỏi nằm gần thẻ Question nhất (để chỉ vẽ duy nhất 1 mũi tên gọn sạch)
+export function findNearestQuestionNodeId(question, questionPos, positionMap) {
+  if (!question || !questionPos) return '';
+  const ids = Array.isArray(question.nodeIds) ? question.nodeIds : [];
+  let nearestId = '';
+  let nearestDist = Infinity;
+  for (const nid of ids) {
+    const p = positionMap.get(nid);
+    if (!p) continue;
+    const d = Math.hypot(p.x - questionPos.x, p.y - questionPos.y);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearestId = nid;
+    }
+  }
+  return nearestId;
 }
 
 // Tính điểm giao chính xác từ tâm viên thuốc (stadium / pill) ra mép ngoài hướng về điểm đích (tx, ty)
@@ -681,7 +727,7 @@ function pointToSegmentDist(pt, a, b) {
   return Math.hypot(pt.x - (a.x + abx * t), pt.y - (a.y + aby * t));
 }
 
-// Tính vị trí tự động cho thẻ Question màu vàng: bám sát nút gốc, 0 đè nút, tránh cắt chéo cạnh
+// Tính vị trí tự động cho thẻ Question màu vàng: bám sát đúng 1 nút gốc chính, 0 đè nút, 0 cắt chéo
 export function computeQuestionNodePosition(question, positionMap, edges = []) {
   if (!question) return null;
   if (
@@ -699,64 +745,36 @@ export function computeQuestionNodePosition(question, positionMap, edges = []) {
   const allPositions = allEntries.map(([, p]) => p);
   const linkedIds = Array.isArray(question.nodeIds) ? question.nodeIds : [];
   const linkedSet = new Set(linkedIds);
-  const linked = linkedIds.map((id) => positionMap.get(id)).filter(Boolean);
-
-  if (linked.length === 0) {
-    if (allPositions.length === 0) return { x: 0, y: -120 };
-    const minY = Math.min(...allPositions.map((p) => p.y));
-    const avgX = allPositions.reduce((s, p) => s + p.x, 0) / allPositions.length;
-    return { x: Math.round(avgX), y: Math.round(minY - 125) };
-  }
-
-  const entryIds = findQuestionEntryNodeIds(question, edges);
-  const entryTargets = entryIds
+  const linkedEntries = linkedIds
     .map((id) => ({ id, pos: positionMap.get(id) }))
     .filter((item) => Boolean(item.pos));
-  const targets = entryTargets.length > 0 ? entryTargets : [{ id: linkedIds[0], pos: linked[0] }];
-  const targetIdSet = new Set(targets.map((t) => t.id));
 
-  const tAvgX = targets.reduce((s, t) => s + t.pos.x, 0) / targets.length;
-  const tAvgY = targets.reduce((s, t) => s + t.pos.y, 0) / targets.length;
-  const tMinX = Math.min(...targets.map((t) => t.pos.x));
-  const tMaxX = Math.max(...targets.map((t) => t.pos.x));
-  const tMinY = Math.min(...targets.map((t) => t.pos.y));
-  const tMaxY = Math.max(...targets.map((t) => t.pos.y));
+  if (linkedEntries.length === 0) {
+    if (allPositions.length === 0) return { x: 0, y: -115 };
+    const minY = Math.min(...allPositions.map((p) => p.y));
+    const avgX = allPositions.reduce((s, p) => s + p.x, 0) / allPositions.length;
+    return { x: Math.round(avgX), y: Math.round(minY - 115) };
+  }
 
-  const lMinX = Math.min(...linked.map((p) => p.x));
-  const lMaxX = Math.max(...linked.map((p) => p.x));
-  const lMinY = Math.min(...linked.map((p) => p.y));
-  const lMaxY = Math.max(...linked.map((p) => p.y));
-  const lAvgX = linked.reduce((s, p) => s + p.x, 0) / linked.length;
-  const lAvgY = linked.reduce((s, p) => s + p.y, 0) / linked.length;
+  const primaryId = findPrimaryQuestionEntryNodeId(question, edges);
+  const primary =
+    linkedEntries.find((item) => item.id === primaryId) || linkedEntries[0];
 
   const candidates = [];
   const addCandidate = (x, y) => candidates.push({ x, y });
 
-  // Quét 12 hướng quanh tâm nhóm nút gốc ở 2 bán kính gần & vừa
-  for (const dist of [128, 175]) {
+  // Quét 12 hướng gọn sát quanh đúng nút gốc chính (bán kính gần & vừa)
+  for (const dist of [112, 152]) {
     for (let i = 0; i < 12; i += 1) {
       const ang = (i * Math.PI) / 6 - Math.PI / 2;
-      addCandidate(tAvgX + Math.cos(ang) * dist, tAvgY + Math.sin(ang) * dist);
+      addCandidate(primary.pos.x + Math.cos(ang) * dist, primary.pos.y + Math.sin(ang) * dist);
     }
   }
-  // Các vị trí sát từng nút gốc và 4 biên ngoài cụm câu hỏi (đặc biệt hiệu quả khi có 2 nút gốc xa nhau)
-  for (const t of targets) {
-    addCandidate(t.pos.x, t.pos.y - 118);
-    addCandidate(t.pos.x + 135, t.pos.y - 68);
-    addCandidate(t.pos.x - 135, t.pos.y - 68);
-    addCandidate(t.pos.x + 145, t.pos.y);
-    addCandidate(t.pos.x - 145, t.pos.y);
-  }
-  addCandidate(lMaxX + 140, tAvgY);
-  addCandidate(lMinX - 140, tAvgY);
-  addCandidate(tAvgX, lMinY - 118);
-  addCandidate(tAvgX, lMaxY + 118);
-  addCandidate(lMaxX + 135, lAvgY);
-  addCandidate(lMinX - 135, lAvgY);
-  addCandidate(tMaxX + 145, tAvgY);
-  addCandidate(tMinX - 145, tAvgY);
-  addCandidate(tAvgX, tMinY - 130);
-  addCandidate(tAvgX, tMaxY + 130);
+  addCandidate(primary.pos.x, primary.pos.y - 102);
+  addCandidate(primary.pos.x + 128, primary.pos.y - 54);
+  addCandidate(primary.pos.x - 128, primary.pos.y - 54);
+  addCandidate(primary.pos.x + 136, primary.pos.y);
+  addCandidate(primary.pos.x - 136, primary.pos.y);
 
   const halfW = QUESTION_PILL_W / 2;
   const halfH = QUESTION_PILL_H / 2;
@@ -777,7 +795,7 @@ export function computeQuestionNodePosition(question, positionMap, edges = []) {
   for (const cand of candidates) {
     let score = 0;
 
-    // 1. Phạt cực nặng nếu đè lên bất kỳ nút nào trên sơ đồ (xét đúng hình chữ nhật bo góc của pill)
+    // 1. Phạt cực nặng nếu đè lên bất kỳ nút nào trên sơ đồ (xét đúng kích thước thẻ pill)
     for (const [, p] of allEntries) {
       const dx = Math.max(0, Math.abs(p.x - cand.x) - halfW);
       const dy = Math.max(0, Math.abs(p.y - cand.y) - halfH);
@@ -788,30 +806,35 @@ export function computeQuestionNodePosition(question, positionMap, edges = []) {
       }
     }
 
-    // 2. Phạt nặng nếu dây Question -> Entry cắt ngang cạnh đồ thị hoặc đi xuyên qua nút khác
-    for (const t of targets) {
-      const d = Math.hypot(t.pos.x - cand.x, t.pos.y - cand.y);
-      score += d;
+    // 2. Giữ dây Question -> nút gốc chính thật ngắn, 0 cắt cạnh và đảm bảo nút gốc chính là nút gần nhất
+    const distToPrimary = Math.hypot(primary.pos.x - cand.x, primary.pos.y - cand.y);
+    score += distToPrimary;
 
-      for (const edge of resolvedEdges) {
-        if (edge.source === t.id || edge.target === t.id) continue;
-        if (segmentsProperlyIntersect(cand, t.pos, edge.a, edge.b)) {
-          score += edge.isActive ? 9000 : 2200;
-        }
-      }
-
-      for (const [nid, p] of allEntries) {
-        if (targetIdSet.has(nid)) continue;
-        const distToRay = pointToSegmentDist(p, cand, t.pos);
-        const safeRayGap = NODE_RADIUS + 16;
-        if (distToRay < safeRayGap) {
-          score += 7000 + (safeRayGap - distToRay) * 80;
-        }
+    for (const other of linkedEntries) {
+      if (other.id === primary.id) continue;
+      if (Math.hypot(other.pos.x - cand.x, other.pos.y - cand.y) <= distToPrimary) {
+        score += 4000;
       }
     }
 
-    // 3. Ưu tiên nhẹ đặt phía trên / trên-phải nút gốc để thuận chiều đọc từ trên xuống
-    if (cand.y < tAvgY) score -= 24;
+    for (const edge of resolvedEdges) {
+      if (edge.source === primary.id || edge.target === primary.id) continue;
+      if (segmentsProperlyIntersect(cand, primary.pos, edge.a, edge.b)) {
+        score += edge.isActive ? 9000 : 2200;
+      }
+    }
+
+    for (const [nid, p] of allEntries) {
+      if (nid === primary.id) continue;
+      const distToRay = pointToSegmentDist(p, cand, primary.pos);
+      const safeRayGap = NODE_RADIUS + 16;
+      if (distToRay < safeRayGap) {
+        score += 7000 + (safeRayGap - distToRay) * 80;
+      }
+    }
+
+    // 3. Ưu tiên nhẹ đặt phía trên nút gốc để thuận chiều đọc từ trên xuống
+    if (cand.y < primary.pos.y) score -= 28;
 
     if (score < bestScore) {
       bestScore = score;
@@ -823,8 +846,8 @@ export function computeQuestionNodePosition(question, positionMap, edges = []) {
     return { x: Math.round(bestCand.x), y: Math.round(bestCand.y) };
   }
 
-  const globalMinY = allPositions.length > 0 ? Math.min(...allPositions.map((p) => p.y)) : lMinY;
-  return { x: Math.round(tAvgX), y: Math.round(globalMinY - 125) };
+  const globalMinY = allPositions.length > 0 ? Math.min(...allPositions.map((p) => p.y)) : primary.pos.y;
+  return { x: Math.round(primary.pos.x), y: Math.round(globalMinY - 115) };
 }
 
 // Ước lượng độ rộng thị giác của 1 ký tự (chữ in hoa/ký tự rộng chiếm chỗ nhiều hơn chữ thường)

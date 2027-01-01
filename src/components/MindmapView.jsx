@@ -17,7 +17,7 @@ import {
   createGraphMap,
   createMindmapFolder,
   DEFAULT_NODE_COLOR,
-  findQuestionEntryNodeIds,
+  findNearestQuestionNodeId,
   getContrastTextHex,
   getNodeTitleFontSize,
   getPillBoundaryPoint,
@@ -766,12 +766,6 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     return activeQuestion.id === selection.id ? activeQuestion : null;
   }, [activeQuestion, selection]);
 
-  // Các nút gốc / điểm bắt đầu của câu hỏi hiện tại (chỉ nối mũi tên vàng vào đây để tránh cắt chéo)
-  const activeQuestionEntryIds = useMemo(
-    () => (activeQuestion ? findQuestionEntryNodeIds(activeQuestion, activeMap?.edges || []) : []),
-    [activeQuestion, activeMap?.edges],
-  );
-
   // Tọa độ hiển thị của thẻ Question màu vàng (chỉ tính khi câu hỏi đang bật)
   const activeQuestionPos = useMemo(() => {
     if (!activeQuestion) return null;
@@ -780,6 +774,15 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     }
     return computeQuestionNodePosition(activeQuestion, positionMap, activeMap?.edges || []);
   }, [activeQuestion, draggingQuestionPos, positionMap, activeMap?.edges]);
+
+  // Chỉ nối đúng 1 mũi tên vàng từ thẻ Question tới nút gần nhất trong cụm câu hỏi
+  const activeQuestionTargetId = useMemo(
+    () =>
+      activeQuestion && activeQuestionPos
+        ? findNearestQuestionNodeId(activeQuestion, activeQuestionPos, positionMap)
+        : '',
+    [activeQuestion, activeQuestionPos, positionMap],
+  );
 
   useEffect(() => {
     activeQuestionPosRef.current = activeQuestionPos;
@@ -2439,42 +2442,39 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   );
                 })}
 
-                {/* Lớp 1b: Đường nối nét đứt vàng từ thẻ Question tới đúng các nút gốc / điểm bắt đầu (0 cắt chéo) */}
-                {activeQuestion && activeQuestionPos && (
-                  <g className="mm-q-edges-layer" aria-hidden="true">
-                    {activeQuestionEntryIds.map((nid) => {
-                      const targetPos = positionMap.get(nid);
-                      if (!targetPos) return null;
-                      const startPt = getPillBoundaryPoint(
-                        activeQuestionPos.x,
-                        activeQuestionPos.y,
-                        QUESTION_PILL_W / 2 + 2,
-                        QUESTION_PILL_H / 2 + 2,
-                        targetPos.x,
-                        targetPos.y,
-                      );
-                      const dx = targetPos.x - startPt.x;
-                      const dy = targetPos.y - startPt.y;
-                      const dist = Math.hypot(dx, dy);
-                      if (dist < NODE_RADIUS + 12) return null;
-                      const ux = dx / dist;
-                      const uy = dy / dist;
-                      const x2 = targetPos.x - ux * (NODE_RADIUS + 8);
-                      const y2 = targetPos.y - uy * (NODE_RADIUS + 8);
-                      return (
-                        <line
-                          key={`q-edge-${nid}`}
-                          className="mm-q-edge-line"
-                          x1={startPt.x}
-                          y1={startPt.y}
-                          x2={x2}
-                          y2={y2}
-                          markerEnd="url(#mm-arrow-question)"
-                        />
-                      );
-                    })}
-                  </g>
-                )}
+                {/* Lớp 1b: Đường nối nét đứt vàng duy nhất từ thẻ Question tới đúng nút gần nhất */}
+                {activeQuestion && activeQuestionPos && activeQuestionTargetId && (() => {
+                  const targetPos = positionMap.get(activeQuestionTargetId);
+                  if (!targetPos) return null;
+                  const startPt = getPillBoundaryPoint(
+                    activeQuestionPos.x,
+                    activeQuestionPos.y,
+                    QUESTION_PILL_W / 2 + 2,
+                    QUESTION_PILL_H / 2 + 2,
+                    targetPos.x,
+                    targetPos.y,
+                  );
+                  const dx = targetPos.x - startPt.x;
+                  const dy = targetPos.y - startPt.y;
+                  const dist = Math.hypot(dx, dy);
+                  if (dist < NODE_RADIUS + 12) return null;
+                  const ux = dx / dist;
+                  const uy = dy / dist;
+                  const x2 = targetPos.x - ux * (NODE_RADIUS + 8);
+                  const y2 = targetPos.y - uy * (NODE_RADIUS + 8);
+                  return (
+                    <g className="mm-q-edges-layer" aria-hidden="true">
+                      <line
+                        className="mm-q-edge-line"
+                        x1={startPt.x}
+                        y1={startPt.y}
+                        x2={x2}
+                        y2={y2}
+                        markerEnd="url(#mm-arrow-question)"
+                      />
+                    </g>
+                  );
+                })()}
 
                 {/* Lớp 2: Các vòng tròn nút (Nodes) */}
                 {activeMap?.nodes.map((node) => {
