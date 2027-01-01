@@ -207,8 +207,15 @@ function sanitizeDoc(raw) {
   return { id, title, content, excerpt, aiVisible, createdAt, updatedAt };
 }
 
-const ALLOWED_MEDIA_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png', 'image/gif']);
+const ALLOWED_MEDIA_MIMES = new Set([
+  'image/webp',
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/svg+xml',
+]);
 const MAX_MEDIA_BYTES = 650_000;
+const MAX_SVG_BYTES = 120_000;
 
 function sanitizeMediaId(raw) {
   const clean = String(raw || '').trim().slice(0, 80);
@@ -222,6 +229,132 @@ function base64ToBytes(b64) {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+// Lọc bỏ mọi nguy cơ XSS/XXE trong ảnh SVG minh họa trước khi lưu D1/R2
+function sanitizeSvgMarkup(rawSvg) {
+  let svg = String(rawSvg || '').trim();
+  if (!svg) return '';
+  svg = svg
+    .replace(/^\uFEFF/, '')
+    .replace(/<\?xml[\s\S]*?\?>/gi, '')
+    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+    .replace(/<!ENTITY[\s\S]*?>/gi, '')
+    .trim();
+
+  const startIdx = svg.search(/<svg\b/i);
+  const endIdx = svg.toLowerCase().lastIndexOf('</svg>');
+  if (startIdx < 0 || endIdx < 0 || endIdx < startIdx) return '';
+  svg = svg.slice(startIdx, endIdx + 6);
+
+  // Xóa thẻ có thể chạy kịch bản hoặc nhúng ngoài
+  svg = svg.replace(
+    /<(script|foreignObject|iframe|object|embed|audio|video|handler|meta|link)\b[^>]*>[\s\S]*?<\/\1>/gi,
+    '',
+  );
+  svg = svg.replace(/<(script|foreignObject|iframe|object|embed|meta|link)\b[^>]*\/?>/gi, '');
+
+  // Xóa toàn bộ thuộc tính sự kiện on* và liên kết ngoài/javascript:
+  svg = svg.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  svg = svg.replace(
+    /\s+(?:xlink:)?href\s*=\s*(?:"(?!#)[^"]*"|'(?!#)[^']*')/gi,
+    '',
+  );
+  svg = svg.replace(/javascript\s*:/gi, '');
+  svg = svg.replace(/vbscript\s*:/gi, '');
+
+  // Bắt buộc có xmlns để trình duyệt hiển thị được SVG qua <img src="blob:...">
+  if (!/<svg\b[^>]*\bxmlns\s*=/i.test(svg)) {
+    svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+
+  return svg.trim();
+}
+
+// Hàm lưu media dùng chung giữa REST POST /api/media và MCP upload_media
+async function saveMediaBlob(env, { id = '', mimeType = '', dataBase64 = '', svg = '' } = {}) {
+  let cleanMime = String(mimeType || '').toLowerCase().trim();
+  if (!cleanMime && typeof svg === 'string' && svg.trim()) {
+    cleanMime = 'image/svg+xml';
+  }
+  if (!ALLOWED_MEDIA_MIMES.has(cleanMime)) {
+    return { ok: false, status: 400, error: 'Định dạng ảnh không được hỗ trợ.' };
+  }
+
+  let bytes;
+  let normalizedBase64;
+
+  if (cleanMime === 'image/svg+xml') {
+    let rawSvg = String(svg || '').trim();
+    if (!rawSvg && dataBase64) {
+      const cleanB64 = String(dataBase64).includes(',')
+        ? String(dataBase64).split(',')[1]
+        : String(dataBase64);
+      const norm = cleanB64.replace(/\s+/g, '');
+      if (!norm || !/^[A-Za-z0-9+/=]+$/.test(norm)) {
+        return { ok: false, status: 400, error: 'Dữ liệu SVG base64 không hợp lệ.' };
+      }
+      try {
+        rawSvg = new TextDecoder().decode(base64ToBytes(norm));
+      } catch {
+        return { ok: false, status: 400, error: 'Không giải mã được dữ liệu SVG.' };
+      }
+    }
+    const cleanSvg = sanitizeSvgMarkup(rawSvg);
+    if (!cleanSvg) {
+      return { ok: false, status: 400, error: 'Mã SVG không hợp lệ (cần thẻ gốc <svg>...</svg>).' };
+    }
+    bytes = new TextEncoder().encode(cleanSvg);
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_SVG_BYTES) {
+      return { ok: false, status: 413, error: 'Ảnh SVG quá lớn (tối đa 120 KB).' };
+    }
+    normalizedBase64 = bytesToBase64(bytes);
+  } else {
+    const rawBase64 = String(dataBase64 || '').trim();
+    const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',')[1] : rawBase64;
+    if (!cleanBase64 || !/^[A-Za-z0-9+/=\s]+$/.test(cleanBase64)) {
+      return { ok: false, status: 400, error: 'Dữ liệu ảnh không hợp lệ.' };
+    }
+    normalizedBase64 = cleanBase64.replace(/\s+/g, '');
+    try {
+      bytes = base64ToBytes(normalizedBase64);
+    } catch {
+      return { ok: false, status: 400, error: 'Không giải mã được dữ liệu ảnh.' };
+    }
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_MEDIA_BYTES) {
+      return { ok: false, status: 413, error: 'Ảnh sau nén quá lớn (tối đa 650 KB).' };
+    }
+  }
+
+  const prefix = cleanMime === 'image/svg+xml' ? 'svg' : 'img';
+  const mediaId = sanitizeMediaId(id) || `${prefix}_${crypto.randomUUID().replace(/-/g, '')}`;
+  const now = Date.now();
+
+  if (env.MEDIA_BUCKET) {
+    await env.MEDIA_BUCKET.put(mediaId, bytes, {
+      httpMetadata: { contentType: cleanMime },
+    });
+    return { ok: true, id: mediaId, mimeType: cleanMime, sizeBytes: bytes.byteLength, storage: 'r2' };
+  }
+
+  await env.DB.prepare(`
+    INSERT OR REPLACE INTO media_blobs (id, mime_type, data, size_bytes, created_at)
+    VALUES (?1, ?2, ?3, ?4, ?5)
+  `)
+    .bind(mediaId, cleanMime, normalizedBase64, bytes.byteLength, now)
+    .run();
+
+  return { ok: true, id: mediaId, mimeType: cleanMime, sizeBytes: bytes.byteLength, storage: 'd1' };
 }
 
 function sanitizeMindmapFolder(raw) {
@@ -325,13 +458,24 @@ function sanitizeMindmap(raw) {
         )
       : [];
     const qNote = stripUnsafeHtmlServer(q.note).slice(0, 30_000);
+    const qNoteImages = Array.isArray(q.noteImages)
+      ? Array.from(new Set(q.noteImages.map(sanitizeMediaId).filter(Boolean))).slice(0, 12)
+      : [];
     const qx = q.x !== null && q.x !== undefined && Number.isFinite(Number(q.x))
       ? Math.round(Number(q.x) * 10) / 10
       : null;
     const qy = q.y !== null && q.y !== undefined && Number.isFinite(Number(q.y))
       ? Math.round(Number(q.y) * 10) / 10
       : null;
-    questions.push({ id: qId, text, nodeIds: linked, note: qNote, x: qx, y: qy });
+    questions.push({
+      id: qId,
+      text,
+      nodeIds: linked,
+      note: qNote,
+      noteImages: qNoteImages,
+      x: qx,
+      y: qy,
+    });
   }
 
   const now = Date.now();
@@ -1214,56 +1358,16 @@ async function handleApiRequest(request, env, url) {
   // 8. POST / GET / DELETE /api/media -> Kho ảnh riêng cho Mindmap (tự dùng R2 nếu gắn MEDIA_BUCKET, mặc định D1)
   if (path === '/api/media' && method === 'POST') {
     const body = await request.json().catch(() => null);
-    const mimeType = String(body?.mimeType || '').toLowerCase().trim();
-    if (!ALLOWED_MEDIA_MIMES.has(mimeType)) {
-      return jsonResponse({ ok: false, error: 'Định dạng ảnh không được hỗ trợ.' }, 400);
+    const saved = await saveMediaBlob(env, {
+      id: body?.id,
+      mimeType: body?.mimeType,
+      dataBase64: body?.dataBase64,
+      svg: body?.svg,
+    });
+    if (!saved.ok) {
+      return jsonResponse({ ok: false, error: saved.error }, saved.status || 400);
     }
-
-    const rawBase64 = String(body?.dataBase64 || '').trim();
-    const cleanBase64 = rawBase64.includes(',') ? rawBase64.split(',')[1] : rawBase64;
-    if (!cleanBase64 || !/^[A-Za-z0-9+/=\s]+$/.test(cleanBase64)) {
-      return jsonResponse({ ok: false, error: 'Dữ liệu ảnh không hợp lệ.' }, 400);
-    }
-
-    const normalizedBase64 = cleanBase64.replace(/\s+/g, '');
-    let bytes;
-    try {
-      bytes = base64ToBytes(normalizedBase64);
-    } catch {
-      return jsonResponse({ ok: false, error: 'Không giải mã được dữ liệu ảnh.' }, 400);
-    }
-
-    if (bytes.byteLength === 0 || bytes.byteLength > MAX_MEDIA_BYTES) {
-      return jsonResponse(
-        { ok: false, error: 'Ảnh sau nén quá lớn (tối đa 650 KB).' },
-        413,
-      );
-    }
-
-    const mediaId = sanitizeMediaId(body?.id) || `img_${crypto.randomUUID().replace(/-/g, '')}`;
-    const now = Date.now();
-
-    if (env.MEDIA_BUCKET) {
-      await env.MEDIA_BUCKET.put(mediaId, bytes, {
-        httpMetadata: { contentType: mimeType },
-      });
-      return jsonResponse(
-        { ok: true, id: mediaId, mimeType, sizeBytes: bytes.byteLength, storage: 'r2' },
-        201,
-      );
-    }
-
-    await env.DB.prepare(`
-      INSERT OR REPLACE INTO media_blobs (id, mime_type, data, size_bytes, created_at)
-      VALUES (?1, ?2, ?3, ?4, ?5)
-    `)
-      .bind(mediaId, mimeType, normalizedBase64, bytes.byteLength, now)
-      .run();
-
-    return jsonResponse(
-      { ok: true, id: mediaId, mimeType, sizeBytes: bytes.byteLength, storage: 'd1' },
-      201,
-    );
+    return jsonResponse(saved, 201);
   }
 
   const mediaIdMatch = path.match(/^\/api\/media\/([^/]+)$/);
@@ -1274,16 +1378,22 @@ async function handleApiRequest(request, env, url) {
     }
 
     if (method === 'GET') {
+      const buildMediaHeaders = (ct) => ({
+        'Content-Type': ct || 'image/webp',
+        'Cache-Control': 'private, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
+        ...(ct === 'image/svg+xml'
+          ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
+          : {}),
+      });
+
       // Nếu có R2 -> tìm ở R2 trước, sau đó mới fallback sang D1 để không mất ảnh cũ khi nâng cấp
       if (env.MEDIA_BUCKET) {
         const obj = await env.MEDIA_BUCKET.get(mediaId);
         if (obj) {
           return new Response(obj.body, {
             status: 200,
-            headers: {
-              'Content-Type': obj.httpMetadata?.contentType || 'image/webp',
-              'Cache-Control': 'private, max-age=31536000, immutable',
-            },
+            headers: buildMediaHeaders(obj.httpMetadata?.contentType || 'image/webp'),
           });
         }
       }
@@ -1300,10 +1410,7 @@ async function handleApiRequest(request, env, url) {
       const bytes = base64ToBytes(row.data);
       return new Response(bytes, {
         status: 200,
-        headers: {
-          'Content-Type': row.mimeType || 'image/webp',
-          'Cache-Control': 'private, max-age=31536000, immutable',
-        },
+        headers: buildMediaHeaders(row.mimeType || 'image/webp'),
       });
     }
 
@@ -1350,6 +1457,7 @@ export default {
           sanitizeTransaction,
           insertTransactions,
           getTodayVN,
+          saveMediaBlob,
         });
       } catch (err) {
         return jsonResponse({ ok: false, error: `Lỗi MCP server: ${err.message}` }, 500);

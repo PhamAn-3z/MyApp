@@ -57,12 +57,22 @@ function truncateCaption(text, maxLen = 18) {
 function collectUsedMediaIds(mapList) {
   const used = new Set();
   for (const m of mapList) {
-    if (!Array.isArray(m?.nodes)) continue;
-    for (const n of m.nodes) {
-      if (n?.imageId) used.add(n.imageId);
-      if (Array.isArray(n?.noteImages)) {
-        for (const id of n.noteImages) {
-          if (id) used.add(id);
+    if (Array.isArray(m?.nodes)) {
+      for (const n of m.nodes) {
+        if (n?.imageId) used.add(n.imageId);
+        if (Array.isArray(n?.noteImages)) {
+          for (const id of n.noteImages) {
+            if (id) used.add(id);
+          }
+        }
+      }
+    }
+    if (Array.isArray(m?.questions)) {
+      for (const q of m.questions) {
+        if (Array.isArray(q?.noteImages)) {
+          for (const id of q.noteImages) {
+            if (id) used.add(id);
+          }
         }
       }
     }
@@ -977,6 +987,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
               text: cleanText,
               nodeIds: cleanNodeIds,
               note: '',
+              noteImages: [],
               x: null,
               y: null,
             }),
@@ -1010,12 +1021,34 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
 
   function handleDeleteQuestion(questionId) {
     if (!questionId) return;
+    const victim = mapsRef.current
+      .find((m) => m.id === activeMapIdRef.current)
+      ?.questions?.find((q) => q.id === questionId);
+
     mutateActiveMap((m) => ({
       ...m,
       questions: (Array.isArray(m.questions) ? m.questions : []).filter(
         (q) => q.id !== questionId,
       ),
     }));
+
+    if (victim && Array.isArray(victim.noteImages) && victim.noteImages.length > 0) {
+      const otherMaps = mapsRef.current.map((m) =>
+        m.id === activeMapIdRef.current
+          ? {
+              ...m,
+              questions: (Array.isArray(m.questions) ? m.questions : []).filter(
+                (q) => q.id !== questionId,
+              ),
+            }
+          : m,
+      );
+      const stillUsed = collectUsedMediaIds(otherMaps);
+      for (const mediaId of victim.noteImages) {
+        if (!stillUsed.has(mediaId)) removeMedia(mediaId).catch(() => {});
+      }
+    }
+
     if (activeQuestionId === questionId) setActiveQuestionId('');
     if (pickQuestionId === questionId) setPickQuestionId('');
     if (draggingQuestionPos?.id === questionId) setDraggingQuestionPos(null);
@@ -1336,7 +1369,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     [connectFromId, mutateActiveMap],
   );
 
-  // Tải lười ảnh đại diện nút (của sơ đồ đang mở) và ảnh nội dung (của nút đang chọn)
+  // Tải lười ảnh đại diện nút (của sơ đồ đang mở) và ảnh nội dung (của nút hoặc Question đang chọn)
   const visibleMediaIdsKey = useMemo(() => {
     const ids = new Set();
     if (activeMap) {
@@ -1349,8 +1382,13 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         if (id) ids.add(id);
       }
     }
+    if (selectedQuestion && Array.isArray(selectedQuestion.noteImages)) {
+      for (const id of selectedQuestion.noteImages) {
+        if (id) ids.add(id);
+      }
+    }
     return Array.from(ids).sort().join('|');
-  }, [activeMap, selectedNode]);
+  }, [activeMap, selectedNode, selectedQuestion]);
 
   useEffect(() => {
     if (!visibleMediaIdsKey) return undefined;
@@ -1404,7 +1442,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
 
   useEffect(() => {
     setMediaError('');
-  }, [selectedNode?.id]);
+  }, [selectedNode?.id, selectedQuestion?.id]);
 
   // Tải ảnh đại diện cho 1 nút (nén vuông 192x192px)
   async function handlePickNodeAvatar(file) {
@@ -1436,14 +1474,17 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     removeMedia(oldId).catch(() => {});
   }
 
-  // Thêm 1 hoặc nhiều ảnh vào Nội dung ghi chú của nút (tối đa 12 ảnh / nút)
+  // Thêm 1 hoặc nhiều ảnh vào Nội dung ghi chú của Nút hoặc Node Question (tối đa 12 ảnh)
   async function handleAddNoteImages(fileList) {
-    if (!selectedNode || !fileList || fileList.length === 0) return;
-    const targetNodeId = selectedNode.id;
-    const existing = Array.isArray(selectedNode.noteImages) ? selectedNode.noteImages : [];
+    const targetKind = selectedQuestion ? 'question' : selectedNode ? 'node' : '';
+    const target = selectedQuestion || selectedNode;
+    if (!target || !targetKind || !fileList || fileList.length === 0) return;
+
+    const targetId = target.id;
+    const existing = Array.isArray(target.noteImages) ? target.noteImages : [];
     const remainingSlots = MAX_NOTE_IMAGES - existing.length;
     if (remainingSlots <= 0) {
-      setMediaError(`Mỗi nút tối đa ${MAX_NOTE_IMAGES} ảnh nội dung.`);
+      setMediaError(`Tối đa ${MAX_NOTE_IMAGES} ảnh nội dung.`);
       return;
     }
 
@@ -1466,20 +1507,37 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
 
       if (addedIds.length > 0) {
         setMediaUrls((prev) => ({ ...prev, ...addedUrls }));
-        mutateActiveMap((m) => ({
-          ...m,
-          nodes: m.nodes.map((n) =>
-            n.id === targetNodeId
-              ? {
-                  ...n,
-                  noteImages: [...(Array.isArray(n.noteImages) ? n.noteImages : []), ...addedIds].slice(
-                    0,
-                    MAX_NOTE_IMAGES,
-                  ),
-                }
-              : n,
-          ),
-        }));
+        mutateActiveMap((m) =>
+          targetKind === 'question'
+            ? {
+                ...m,
+                questions: (Array.isArray(m.questions) ? m.questions : []).map((q) =>
+                  q.id === targetId
+                    ? {
+                        ...q,
+                        noteImages: [
+                          ...(Array.isArray(q.noteImages) ? q.noteImages : []),
+                          ...addedIds,
+                        ].slice(0, MAX_NOTE_IMAGES),
+                      }
+                    : q,
+                ),
+              }
+            : {
+                ...m,
+                nodes: m.nodes.map((n) =>
+                  n.id === targetId
+                    ? {
+                        ...n,
+                        noteImages: [
+                          ...(Array.isArray(n.noteImages) ? n.noteImages : []),
+                          ...addedIds,
+                        ].slice(0, MAX_NOTE_IMAGES),
+                      }
+                    : n,
+                ),
+              },
+        );
       }
     } catch (err) {
       setMediaError(err.message || 'Không thêm được ảnh nội dung.');
@@ -1488,18 +1546,22 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     }
   }
 
-  function handleRemoveNoteImage(node, mediaId) {
-    if (!node || !mediaId) return;
-    const nextList = (Array.isArray(node.noteImages) ? node.noteImages : []).filter(
+  function handleRemoveNoteImage(target, mediaId, targetKind = 'node') {
+    if (!target || !mediaId) return;
+    const nextList = (Array.isArray(target.noteImages) ? target.noteImages : []).filter(
       (id) => id !== mediaId,
     );
-    handleUpdateNode(node.id, { noteImages: nextList });
+    if (targetKind === 'question') {
+      handleUpdateQuestion(target.id, { noteImages: nextList });
+    } else {
+      handleUpdateNode(target.id, { noteImages: nextList });
+    }
     removeMedia(mediaId).catch(() => {});
   }
 
-  // Hỗ trợ dán trực tiếp ảnh (Ctrl + V) vào phần nội dung khi đang chọn 1 nút
+  // Hỗ trợ dán trực tiếp ảnh (Ctrl + V) vào phần nội dung khi đang chọn Nút hoặc Question
   function handleInspectorPaste(e) {
-    if (!selectedNode) return;
+    if (!selectedNode && !selectedQuestion) return;
     const items = Array.from(e.clipboardData?.items || []);
     const pastedImages = items
       .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
@@ -2750,7 +2812,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         {/* Bảng Chi tiết bên phải (tự thích ứng theo Question / Node / Edge / Tổng quan) */}
         <aside ref={inspectorRef} className="panel mm-inspector" aria-label="Chi tiết đối tượng">
           {selectedQuestion ? (
-            <div className="mm-inspector-body">
+            <div className="mm-inspector-body" onPaste={handleInspectorPaste}>
               <div className="mm-inspector-head">
                 <div className="mm-inspector-title-row">
                   <span className="mm-q-inspector-badge" aria-hidden="true">?</span>
@@ -2796,12 +2858,107 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   value={selectedQuestion.note || ''}
                   syncKey={`inline-q:${selectedQuestion.id}:${noteModalCloseRev}`}
                   onChange={(html) => handleUpdateQuestion(selectedQuestion.id, { note: html })}
+                  onPasteImages={handleAddNoteImages}
                   showToolbar={false}
                   placeholder="Gom phần giải thích câu hỏi, nối các thuật ngữ theo trình tự (hoặc bấm ⤢ Mở rộng)..."
                   ariaLabel="Giải thích câu hỏi"
                   className="mm-note-inline-rte mm-q-note-rte"
                   editorClassName="mm-note-inline-editor"
                 />
+              </div>
+
+              {/* Ảnh minh họa / sơ đồ giải thích đính kèm của Node Question */}
+              <div className="field">
+                <div className="mm-media-head">
+                  <span>
+                    Ảnh nội dung (
+                    {Array.isArray(selectedQuestion.noteImages)
+                      ? selectedQuestion.noteImages.length
+                      : 0}
+                    )
+                  </span>
+                  {(!Array.isArray(selectedQuestion.noteImages) ||
+                    selectedQuestion.noteImages.length < MAX_NOTE_IMAGES) && (
+                    <button
+                      type="button"
+                      className="btn-link-reset mm-sync-color-btn"
+                      disabled={mediaBusy}
+                      onClick={() => noteImagesInputRef.current?.click()}
+                    >
+                      + Thêm ảnh
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  ref={noteImagesInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="visually-hidden"
+                  onChange={(e) => {
+                    const files = e.target.files ? Array.from(e.target.files) : [];
+                    e.target.value = '';
+                    if (files.length > 0) handleAddNoteImages(files);
+                  }}
+                />
+
+                {Array.isArray(selectedQuestion.noteImages) &&
+                  selectedQuestion.noteImages.length > 0 && (
+                    <ul className="mm-note-gallery" role="list">
+                      {selectedQuestion.noteImages.map((mediaId, idx) => {
+                        const imgUrl = mediaUrls[mediaId];
+                        return (
+                          <li key={mediaId} className="mm-gallery-item">
+                            <button
+                              type="button"
+                              className="mm-gallery-thumb-btn"
+                              onClick={() => {
+                                if (imgUrl) {
+                                  setLightboxImage({
+                                    url: imgUrl,
+                                    title: `${selectedQuestion.text || 'Question'} · Ảnh ${idx + 1}`,
+                                    kind: 'question-note',
+                                    questionId: selectedQuestion.id,
+                                    mediaId,
+                                  });
+                                }
+                              }}
+                              aria-label={`Xem phóng to ảnh ${idx + 1}`}
+                            >
+                              {imgUrl ? (
+                                <img
+                                  src={imgUrl}
+                                  alt={`Ảnh minh họa ${idx + 1} của câu hỏi`}
+                                  className="mm-gallery-thumb"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <span className="mm-img-loading">...</span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="mm-gallery-del"
+                              onClick={() =>
+                                handleRemoveNoteImage(selectedQuestion, mediaId, 'question')
+                              }
+                              aria-label={`Xóa ảnh ${idx + 1}`}
+                              title="Xóa ảnh"
+                            >
+                              ×
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                {mediaError && (
+                  <p className="mm-media-error" role="alert">
+                    {mediaError}
+                  </p>
+                )}
               </div>
 
               <div className="mm-rel-section">
@@ -3651,17 +3808,24 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
             <div className="mm-lightbox-bar">
               <span className="mm-lightbox-title">{lightboxImage.title}</span>
               <div className="mm-lightbox-actions">
-                {lightboxImage.nodeId && (
+                {(lightboxImage.nodeId || lightboxImage.questionId) && (
                   <button
                     type="button"
                     className="mm-lightbox-del"
                     onClick={() => {
-                      const targetNode = nodesById.get(lightboxImage.nodeId);
-                      if (targetNode) {
-                        if (lightboxImage.kind === 'avatar') {
-                          handleRemoveNodeAvatar(targetNode);
-                        } else if (lightboxImage.mediaId) {
-                          handleRemoveNoteImage(targetNode, lightboxImage.mediaId);
+                      if (lightboxImage.kind === 'question-note' && lightboxImage.questionId) {
+                        const targetQ = mapQuestions.find((q) => q.id === lightboxImage.questionId);
+                        if (targetQ && lightboxImage.mediaId) {
+                          handleRemoveNoteImage(targetQ, lightboxImage.mediaId, 'question');
+                        }
+                      } else if (lightboxImage.nodeId) {
+                        const targetNode = nodesById.get(lightboxImage.nodeId);
+                        if (targetNode) {
+                          if (lightboxImage.kind === 'avatar') {
+                            handleRemoveNodeAvatar(targetNode);
+                          } else if (lightboxImage.mediaId) {
+                            handleRemoveNoteImage(targetNode, lightboxImage.mediaId, 'node');
+                          }
                         }
                       }
                       lightboxRef.current?.close();

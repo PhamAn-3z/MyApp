@@ -38,7 +38,8 @@ export default function MindmapNoteDialog({
   }
 
   const progressMeta = !isQuestion ? getProgressMeta(normalizeProgress(node.progress)) : null;
-  const noteImages = !isQuestion && Array.isArray(node.noteImages) ? node.noteImages : [];
+  const noteImages = Array.isArray(target.noteImages) ? target.noteImages : [];
+  const targetTitle = isQuestion ? question.text || 'Question' : node.title || 'Chưa đặt tên';
 
   return (
     <dialog
@@ -106,12 +107,12 @@ export default function MindmapNoteDialog({
           value={target.note || ''}
           syncKey={isQuestion ? `modal-q:${question.id}` : `modal:${node.id}`}
           onChange={(html) => onChangeNote?.(target.id, html)}
-          onPasteImages={isQuestion ? undefined : (files) => onAddImages?.(files)}
+          onPasteImages={(files) => onAddImages?.(files)}
           showToolbar
           autoFocus
           placeholder={
             isQuestion
-              ? 'Viết lời giải tổng hợp nối các thuật ngữ theo trình tự (gõ ## / - / [] )...'
+              ? 'Viết lời giải tổng hợp nối các thuật ngữ theo trình tự (gõ ## / - / [] ) hoặc dán ảnh (Ctrl+V)...'
               : 'Viết chi tiết, công thức, ví dụ, checklist ([] ) hoặc dán ảnh (Ctrl+V)...'
           }
           ariaLabel={
@@ -124,85 +125,84 @@ export default function MindmapNoteDialog({
           editorClassName="mm-note-modal-editor"
         />
 
-        {/* Dải ảnh đính kèm của nút ngay trong khung mở rộng */}
-        {!isQuestion && (
-          <div className="mm-note-dialog-media">
-            <div className="mm-media-head">
-              <span>Ảnh đính kèm ({noteImages.length})</span>
-              {noteImages.length < maxNoteImages && (
-                <button
-                  type="button"
-                  className="btn-link-reset mm-sync-color-btn"
-                  disabled={mediaBusy}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  {mediaBusy ? 'Đang nén ảnh...' : '+ Thêm ảnh'}
-                </button>
-              )}
-            </div>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="visually-hidden"
-              onChange={(e) => {
-                const files = e.target.files ? Array.from(e.target.files) : [];
-                e.target.value = '';
-                if (files.length > 0) onAddImages?.(files);
-              }}
-            />
-
-            {noteImages.length > 0 && (
-              <ul className="mm-note-gallery mm-note-dialog-gallery" role="list">
-                {noteImages.map((mediaId, idx) => {
-                  const imgUrl = mediaUrls[mediaId];
-                  return (
-                    <li key={mediaId} className="mm-gallery-item">
-                      <button
-                        type="button"
-                        className="mm-gallery-thumb-btn"
-                        onClick={() => {
-                          if (imgUrl) {
-                            onOpenLightbox?.({
-                              url: imgUrl,
-                              title: `${node.title || 'Nút'} · Ảnh ${idx + 1}`,
-                              kind: 'note',
-                              nodeId: node.id,
-                              mediaId,
-                            });
-                          }
-                        }}
-                        aria-label={`Phóng to ảnh ${idx + 1}`}
-                      >
-                        {imgUrl ? (
-                          <img
-                            src={imgUrl}
-                            alt={`${node.title || 'Nút'} - ảnh ${idx + 1}`}
-                            className="mm-gallery-thumb"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <span className="mm-img-loading">...</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="mm-gallery-del-btn"
-                        aria-label={`Xóa ảnh ${idx + 1}`}
-                        title="Xóa ảnh"
-                        onClick={() => onRemoveImage?.(node, mediaId)}
-                      >
-                        ×
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+        {/* Dải ảnh minh họa / ảnh đính kèm (dùng chung cho cả Nút thuật ngữ lẫn Node Question) */}
+        <div className="mm-note-dialog-media">
+          <div className="mm-media-head">
+            <span>Ảnh nội dung ({noteImages.length})</span>
+            {noteImages.length < maxNoteImages && (
+              <button
+                type="button"
+                className="btn-link-reset mm-sync-color-btn"
+                disabled={mediaBusy}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {mediaBusy ? 'Đang xử lý ảnh...' : '+ Thêm ảnh'}
+              </button>
             )}
           </div>
-        )}
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="visually-hidden"
+            onChange={(e) => {
+              const files = e.target.files ? Array.from(e.target.files) : [];
+              e.target.value = '';
+              if (files.length > 0) onAddImages?.(files);
+            }}
+          />
+
+          {noteImages.length > 0 && (
+            <ul className="mm-note-gallery mm-note-dialog-gallery" role="list">
+              {noteImages.map((mediaId, idx) => {
+                const imgUrl = mediaUrls[mediaId];
+                return (
+                  <li key={mediaId} className="mm-gallery-item">
+                    <button
+                      type="button"
+                      className="mm-gallery-thumb-btn"
+                      onClick={() => {
+                        if (imgUrl) {
+                          onOpenLightbox?.({
+                            url: imgUrl,
+                            title: `${targetTitle} · Ảnh ${idx + 1}`,
+                            kind: isQuestion ? 'question-note' : 'note',
+                            nodeId: isQuestion ? '' : node.id,
+                            questionId: isQuestion ? question.id : '',
+                            mediaId,
+                          });
+                        }
+                      }}
+                      aria-label={`Phóng to ảnh ${idx + 1}`}
+                    >
+                      {imgUrl ? (
+                        <img
+                          src={imgUrl}
+                          alt={`${targetTitle} - ảnh ${idx + 1}`}
+                          className="mm-gallery-thumb"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <span className="mm-img-loading">...</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="mm-gallery-del"
+                      aria-label={`Xóa ảnh ${idx + 1}`}
+                      title="Xóa ảnh"
+                      onClick={() => onRemoveImage?.(target, mediaId, isQuestion ? 'question' : 'node')}
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       </div>
     </dialog>
   );

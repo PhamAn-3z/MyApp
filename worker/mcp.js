@@ -19,6 +19,7 @@ const SERVER_INSTRUCTIONS = [
   'At the start of a new conversation about the user, their learning, notes, or spending, call get_workspace_overview once to load their personal "AI Context" doc and compact workspace summary.',
   'Mindmap node progress levels: 0=Chưa học, 1=Đã hiểu, 2=Làm được, 3=Đã vững.',
   'Use patch_mindmap for incremental edits instead of rewriting whole graphs.',
+  'Use upload_media to save crisp SVG diagrams (preferred for algorithms/charts) or PNG/WebP illustrations and attach their returned mediaId to Mindmap nodes/questions via addNoteImages when visuals make explanations clearer.',
 ].join(' ');
 
 const CONTEXT_RESOURCE_URI = 'am://context';
@@ -261,6 +262,14 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
       if (Number.isFinite(Number(rawNode.x))) updated.x = Number(rawNode.x);
       if (Number.isFinite(Number(rawNode.y))) updated.y = Number(rawNode.y);
       if (rawNode.pinned !== undefined) updated.pinned = Boolean(rawNode.pinned);
+      if (Array.isArray(rawNode.noteImages)) {
+        updated.noteImages = rawNode.noteImages;
+      } else if (Array.isArray(rawNode.addNoteImages)) {
+        updated.noteImages = [
+          ...(Array.isArray(existing.noteImages) ? existing.noteImages : []),
+          ...rawNode.addNoteImages,
+        ];
+      }
       nodesById.set(updated.id, updated);
     } else {
       const newId = explicitId || `node_${crypto.randomUUID().slice(0, 8)}`;
@@ -280,6 +289,12 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
       const fallbackPos = pickNextNodePosition(Array.from(nodesById.values()), addedCount);
       addedCount += 1;
 
+      const initNoteImages = Array.isArray(rawNode.noteImages)
+        ? rawNode.noteImages
+        : Array.isArray(rawNode.addNoteImages)
+          ? rawNode.addNoteImages
+          : [];
+
       nodesById.set(newId, {
         id: newId,
         title: String(rawNode.title || 'Nút mới'),
@@ -288,7 +303,7 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
         progress: Number.isFinite(Number(rawNode.progress)) ? Number(rawNode.progress) : 0,
         note: String(rawNode.note || '').trim() ? markdownToDocHtml(rawNode.note) : '',
         imageId: '',
-        noteImages: [],
+        noteImages: initNoteImages,
         x: Number.isFinite(Number(rawNode.x)) ? Number(rawNode.x) : fallbackPos.x,
         y: Number.isFinite(Number(rawNode.y)) ? Number(rawNode.y) : fallbackPos.y,
         pinned: Boolean(rawNode.pinned),
@@ -401,11 +416,18 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
       const nextY = rawQ.y !== undefined
         ? (rawQ.y !== null && Number.isFinite(Number(rawQ.y)) ? Number(rawQ.y) : null)
         : (existing.y ?? null);
+      let nextNoteImages = Array.isArray(existing.noteImages) ? existing.noteImages : [];
+      if (Array.isArray(rawQ.noteImages)) {
+        nextNoteImages = rawQ.noteImages;
+      } else if (Array.isArray(rawQ.addNoteImages)) {
+        nextNoteImages = [...nextNoteImages, ...rawQ.addNoteImages];
+      }
       questionsById.set(existing.id, {
         id: existing.id,
         text: nextText,
         nodeIds: nextNodeIds,
         note: nextNote,
+        noteImages: nextNoteImages,
         x: nextX,
         y: nextY,
       });
@@ -414,11 +436,17 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
       if (!text) continue;
       const newQId = explicitId || `q_${crypto.randomUUID().slice(0, 8)}`;
       const rawNoteStr = String(rawQ.note || '').trim();
+      const initQImages = Array.isArray(rawQ.noteImages)
+        ? rawQ.noteImages
+        : Array.isArray(rawQ.addNoteImages)
+          ? rawQ.addNoteImages
+          : [];
       questionsById.set(newQId, {
         id: newQId,
         text,
         nodeIds: resolveLinked(rawQ.nodeIds),
         note: rawNoteStr ? markdownToDocHtml(rawNoteStr) : '',
+        noteImages: initQImages,
         x: rawQ.x !== null && rawQ.x !== undefined && Number.isFinite(Number(rawQ.x)) ? Number(rawQ.x) : null,
         y: rawQ.y !== null && rawQ.y !== undefined && Number.isFinite(Number(rawQ.y)) ? Number(rawQ.y) : null,
       });
@@ -515,6 +543,11 @@ const MCP_TOOLS = [
                 description: '0=Chưa học, 1=Đã hiểu, 2=Làm được, 3=Đã vững',
               },
               note: { type: 'string', description: 'Study note / explanation' },
+              noteImages: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Optional mediaIds from upload_media to attach to this node',
+              },
             },
             required: ['title'],
           },
@@ -549,6 +582,11 @@ const MCP_TOOLS = [
                 type: 'string',
                 description: 'Synthesized explanation answering this question by connecting the linked terms (Markdown supported)',
               },
+              noteImages: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Optional mediaIds from upload_media to attach to this Question',
+              },
             },
             required: ['text'],
           },
@@ -561,7 +599,7 @@ const MCP_TOOLS = [
   {
     name: 'patch_mindmap',
     description:
-      'Incrementally edit an existing Mindmap without resending untouched nodes. Use to add/edit/delete nodes, update progress (0..3), or add/remove relationships.',
+      'Incrementally edit an existing Mindmap without resending untouched nodes. Use to add/edit/delete nodes, update progress (0..3), attach visual mediaIds (addNoteImages), or add/remove relationships.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -583,6 +621,16 @@ const MCP_TOOLS = [
               color: { type: 'string' },
               progress: { type: 'integer', minimum: 0, maximum: 3 },
               note: { type: 'string' },
+              noteImages: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Replace node image list with these mediaIds',
+              },
+              addNoteImages: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Append mediaIds from upload_media without overwriting existing user images',
+              },
             },
           },
         },
@@ -621,6 +669,16 @@ const MCP_TOOLS = [
                 type: 'string',
                 description: 'Synthesized explanation answering this question (Markdown supported)',
               },
+              noteImages: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Replace Question image list with these mediaIds',
+              },
+              addNoteImages: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Append mediaIds from upload_media without overwriting existing Question images',
+              },
             },
           },
         },
@@ -630,6 +688,30 @@ const MCP_TOOLS = [
         },
       },
       required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'upload_media',
+    description:
+      'Upload an explanatory visual to Aoi Minato media storage and return a mediaId to attach to Mindmap nodes or Questions via addNoteImages/noteImages. Pass raw SVG markup in `svg` (preferred for technical diagrams, graphs, timelines, algorithm steps — lightweight, razor-sharp, exact Vietnamese text) OR base64 `dataBase64` + `mimeType` for PNG/WebP/JPEG illustrations (max 650 KB). Always draw an explicit light background <rect> inside SVGs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        svg: {
+          type: 'string',
+          description: 'Clean standalone <svg viewBox="...">...</svg> markup (auto-sanitized on server, max 120 KB)',
+        },
+        dataBase64: {
+          type: 'string',
+          description: 'Base64-encoded image bytes when uploading PNG/WebP/JPEG/GIF (omit if using svg)',
+        },
+        mimeType: {
+          type: 'string',
+          enum: ['image/svg+xml', 'image/webp', 'image/png', 'image/jpeg', 'image/gif'],
+          description: 'Optional when `svg` is provided (defaults to image/svg+xml); required for binary dataBase64',
+        },
+      },
       additionalProperties: false,
     },
   },
@@ -751,7 +833,7 @@ function formatCompactMindmap(map, folderById = null) {
       ...(n.note ? { note: htmlToReadableText(n.note) } : {}),
       ...(n.imageId ? { hasAvatar: true } : {}),
       ...(Array.isArray(n.noteImages) && n.noteImages.length > 0
-        ? { noteImageCount: n.noteImages.length }
+        ? { noteImages: n.noteImages }
         : {}),
     })),
     edges: (map.edges || []).map((e) => ({
@@ -768,6 +850,9 @@ function formatCompactMindmap(map, folderById = null) {
             text: q.text,
             nodeIds: q.nodeIds || [],
             ...(q.note ? { note: htmlToReadableText(q.note) } : {}),
+            ...(Array.isArray(q.noteImages) && q.noteImages.length > 0
+              ? { noteImages: q.noteImages }
+              : {}),
           })),
         }
       : {}),
@@ -931,6 +1016,7 @@ async function executeMcpTool(name, args, env, deps) {
     sanitizeTransaction,
     insertTransactions,
     getTodayVN,
+    saveMediaBlob,
   } = deps;
   const input = args && typeof args === 'object' ? args : {};
 
@@ -1114,6 +1200,26 @@ async function executeMcpTool(name, args, env, deps) {
       return toolResult({
         message: `Đã cập nhật sơ đồ "${updated.name}" (${updated.nodes.length} nút, ${updated.edges.length} quan hệ).`,
         mindmap: formatCompactMindmap(updated, folderData.byId),
+      });
+    }
+
+    case 'upload_media': {
+      if (typeof saveMediaBlob !== 'function') {
+        return toolResult('Máy chủ chưa sẵn sàng lưu ảnh.', true);
+      }
+      const saved = await saveMediaBlob(env, {
+        svg: typeof input.svg === 'string' ? input.svg : '',
+        dataBase64: typeof input.dataBase64 === 'string' ? input.dataBase64 : '',
+        mimeType: typeof input.mimeType === 'string' ? input.mimeType : '',
+      });
+      if (!saved.ok) {
+        return toolResult(saved.error || 'Không lưu được ảnh minh họa.', true);
+      }
+      return toolResult({
+        message: `Đã lưu ảnh minh họa (${saved.mimeType}, ${Math.round(saved.sizeBytes / 1024 * 10) / 10} KB). Dùng mediaId này trong patch_mindmap (addNoteImages).`,
+        mediaId: saved.id,
+        mimeType: saved.mimeType,
+        sizeBytes: saved.sizeBytes,
       });
     }
 

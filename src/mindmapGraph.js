@@ -234,11 +234,21 @@ export function normalizeMindmap(raw) {
       : [];
     const qx = q.x !== null && q.x !== undefined && Number.isFinite(Number(q.x)) ? Number(q.x) : null;
     const qy = q.y !== null && q.y !== undefined && Number.isFinite(Number(q.y)) ? Number(q.y) : null;
+    const qNoteImages = Array.isArray(q.noteImages)
+      ? Array.from(
+          new Set(
+            q.noteImages
+              .filter((item) => typeof item === 'string' && item.trim())
+              .map((item) => item.trim()),
+          ),
+        ).slice(0, 12)
+      : [];
     questions.push({
       id,
       text,
       nodeIds: linked,
       note: String(q.note ?? ''),
+      noteImages: qNoteImages,
       x: qx,
       y: qy,
     });

@@ -169,9 +169,18 @@ async function compressImageFile(file, kind) {
   return blob;
 }
 
-// Lưu ảnh mới (nén -> lưu IndexedDB hiển thị tức thì -> đẩy lên Cloud D1/R2 nếu có PIN)
+// Lưu ảnh mới (giữ nguyên vector nếu là SVG, nén WebP/JPEG với ảnh chụp -> IndexedDB -> Cloud D1/R2)
 export async function saveMediaFile(file, { kind = 'note' } = {}) {
-  const blob = await compressImageFile(file, kind);
+  const isSvg = kind !== 'node' && String(file?.type || '').toLowerCase() === 'image/svg+xml';
+  let blob;
+  if (isSvg) {
+    if (file.size > 120_000) {
+      throw new Error('Ảnh SVG quá lớn (tối đa 120 KB).');
+    }
+    blob = file;
+  } else {
+    blob = await compressImageFile(file, kind);
+  }
   const id = createMediaId(kind);
   const mimeType = blob.type || 'image/jpeg';
   const url = URL.createObjectURL(blob);
