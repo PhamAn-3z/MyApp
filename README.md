@@ -39,8 +39,12 @@
 - **Đồng bộ Cloudflare D1 & kho ảnh tách biệt (`/api/media`):** Tự động lưu & đồng bộ cả thư mục (`mindmap_folders`, `/api/mindmap-folders`) lẫn đồ thị (`/api/mindmaps`) giữa Windows, iPhone và cổng AI MCP; ảnh được nén WebP/JPEG ngay trên trình duyệt, lưu đệm cục bộ bằng **IndexedDB** (0 làm đầy `localStorage`) và đồng bộ qua bảng `media_blobs` trong D1 (có sẵn cổng `env.MEDIA_BUCKET` để chuyển sang Cloudflare R2 10 GB bất cứ lúc nào mà không cần sửa frontend).
 
 ### 5. App Windows độc lập (`desktop/`) & Chrome Extension (`extension/`)
-- **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** mã nguồn độc lập 100% (không phụ thuộc `extension/`, không giả lập `chrome.*`), tự do phát triển riêng cho Windows:
-  - **Chụp sạch 100% trong RAM (`Alt + Q` hoặc nút `Chụp & Dịch`):** khung kéo chụp độc lập (`snip_overlay.py`, hỗ trợ DPI 125%/150%/4K và đa màn hình), cắt ảnh trực tiếp trong RAM rồi giải phóng ngay — **không đè Clipboard, không sinh file rác trong `Pictures\Screenshots`**.
+- **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** mã nguồn độc lập 100% (không phụ thuộc `extension/`, không giả lập `chrome.*`), tích hợp 2 chế độ **Dịch** & **Quay** ngay trên thanh đầu trang:
+  - **Chụp dịch sạch 100% trong RAM (`Alt + Q` hoặc nút `Chụp & Dịch`):** khung kéo chụp độc lập (`snip_overlay.py`, hỗ trợ DPI 125%/150%/4K, đa màn hình và giữ `Shift` khóa 1:1), cắt ảnh trực tiếp trong RAM rồi giải phóng ngay — **không đè Clipboard, không sinh file rác trong `Pictures\Screenshots`**.
+  - **Quay màn hình vùng chọn — MP4 / GIF (`Alt + R` hoặc tab `Quay`):**
+    - Tái sử dụng lớp phủ chọn vùng DPI-aware (`snip_overlay.py --mode region`), hỗ trợ kéo vùng tự do hoặc **giữ `Shift` để khóa ô vuông 1:1**, ghi nhớ vị trí gần nhất (`↻ Ô cũ`) để quay lại 1 chạm.
+    - Viền khung đỏ mảnh (`record_frame.py`) nằm bên ngoài vùng quay, bật xuyên chuột (`WS_EX_TRANSPARENT`) và ẩn khỏi màn hình ghi (`WDA_EXCLUDEFROMCAPTURE`) kèm thanh đếm giờ + nút **■ Dừng** nổi — **không bao giờ dính viền vào video**.
+    - Bộ quay tách biệt (`recorder.py`): chụp nhanh bằng `mss`, vẽ con trỏ chuột nhẹ không rò rỉ GDI, nén thẳng **MP4 (30 fps, H.264 `yuv420p +faststart`)** hoặc **GIF (15 fps, 2-pass `palettegen/paletteuse`)** qua `ffmpeg` đóng gói gọn trong `.venv` (không tràn RAM), mặc định lưu vào `Videos\AoiMinato` (cho đổi thư mục, xem preview trực tiếp, mở ngoài, hiện trong Explorer hoặc xóa 2 chạm).
   - **Tự động dịch từ `Win + Shift + S` (song song):** theo dõi Win32 Clipboard siêu nhẹ (có nút bật/tắt ngay trên giao diện), kèm dán thủ công `📋` / `Ctrl + V` / kéo thả file ảnh.
   - Nút **Ghim** giữ cửa sổ luôn nổi trên cùng (Always on Top), lưu API Key & cài đặt tại `%APPDATA%\AoiMinatoTranslator\storage.json`.
   - Hỗ trợ hiển thị **Hiragana (Furigana)**, **phân tích Ngữ pháp & Kanji** theo yêu cầu, chuỗi 5 model dự phòng tự động.
@@ -61,7 +65,7 @@
 
 - **Frontend (PWA):** React 19 + Vite 6 + CSS thuần (không phụ thuộc thư viện biểu đồ nặng).
 - **Backend & Database:** Cloudflare Workers (`worker/index.js`) + Cloudflare D1 (`transactions`, `account_rules`, `categories`, `documents`, `mindmaps`, `mindmap_folders`, `media_blobs` — sẵn sàng cổng Cloudflare R2 `MEDIA_BUCKET`).
-- **Windows Desktop App:** Python 3.12 + `pywebview` (dùng nhân Edge WebView2 có sẵn của Windows) + `Pillow`.
+- **Windows Desktop App:** Python 3.12 + `pywebview` (dùng nhân Edge WebView2 có sẵn của Windows) + `Pillow` + `mss` + `imageio-ffmpeg`.
 - **AI (tùy chọn):** Gemini API (chuỗi dự phòng Flash Lite / Flash) dùng qua biến bí mật trên Worker.
 
 ## Cấu trúc thư mục
@@ -83,13 +87,15 @@ MyApp/
 ├── mcp/
 │   └── stdio-bridge.mjs        # Cầu nối Stdio <-> Streamable HTTP (0 thư viện ngoài) cho Antigravity/Claude
 ├── desktop/                    # App Windows độc lập 100% (Python + Edge WebView2)
-│   ├── app.py                  # Backend Windows: phím tắt Alt+Q, Win32 Clipboard watcher, Always-on-Top
-│   ├── snip_overlay.py         # Khung kéo chụp độc lập 100% trong RAM (hỗ trợ DPI/đa màn hình)
+│   ├── app.py                  # Backend Windows: phím tắt Alt+Q / Alt+R, Win32 Clipboard watcher, HTTP/SSE
+│   ├── snip_overlay.py         # Khung kéo chọn vùng DPI-aware trong RAM (chụp dịch & chọn ô quay, giữ Shift khóa 1:1)
+│   ├── recorder.py             # Bộ quay màn hình vùng chọn (mss + ffmpeg MP4 30fps / GIF 15fps 2-pass palette)
+│   ├── record_frame.py         # Viền khung quay xuyên chuột (ẩn khỏi video) + thanh đếm giờ & nút Dừng nổi
 │   ├── assets/                 # Biểu tượng app riêng của bản Windows
-│   ├── ui/                     # Giao diện & logic JS riêng (index.html, styles.css, app.js — 0% chrome.*)
+│   ├── ui/                     # Giao diện & logic JS riêng (index.html, styles.css, app.js, recorder.js — 0% chrome.*)
 │   ├── launch.vbs              # Mở app ẩn cửa sổ dòng lệnh đen
 │   ├── create-shortcut.ps1     # Tạo shortcut "Aoi Minato Dịch" ra màn hình Desktop Windows
-│   └── requirements.txt        # Thư viện Python (pywebview, Pillow)
+│   └── requirements.txt        # Thư viện Python (pywebview, Pillow, mss, imageio-ffmpeg)
 ├── extension/                  # Chrome Extension (Manifest V3) độc lập: OCR tiếng Nhật + nhận Excel iPay trong RAM
 │   ├── ipay-hook.js            # Bắt tạm file .xlsx trong RAM (MAIN world, tự gỡ ngay sau 1 lần bắt)
 │   ├── ipay-bridge.js          # Cầu nối xác thực nonce (ISOLATED world) gửi dữ liệu về Side Panel
@@ -130,7 +136,7 @@ MyApp/
 4. Deploy tự động: push lên nhánh `main` để Cloudflare Workers tự build và cập nhật (yêu cầu cấu hình Runtime Secrets `APP_SECRET` và `GEMINI_API_KEY` trên Cloudflare Dashboard).
 
 ### App Windows độc lập (`desktop/`)
-1. Tạo môi trường & cài thư viện nhẹ (~10 MB):
+1. Tạo môi trường & cài thư viện (đã gồm sẵn `ffmpeg` gọn trong `.venv`):
    ```powershell
    python -m venv desktop\.venv
    .\desktop\.venv\Scripts\python.exe -m pip install -r desktop\requirements.txt

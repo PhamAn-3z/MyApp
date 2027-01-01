@@ -3,16 +3,74 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Aoi Minato — Dịch nhanh</title>
+    <title>Aoi Minato — Dịch &amp; Quay</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <div class="rainbow-bar"></div>
 
     <div class="app">
+      <!-- Thanh đầu trang chung cho 2 chế độ: Dịch | Quay + Ghim & Cài đặt -->
+      <header id="main-mode-bar" class="mode-bar">
+        <div class="mode-tabs" role="tablist" aria-label="Chế độ làm việc">
+          <button
+            id="tab-translate"
+            type="button"
+            role="tab"
+            class="mode-tab"
+            aria-selected="true"
+            tabindex="0"
+          >
+            Dịch
+          </button>
+          <button
+            id="tab-record"
+            type="button"
+            role="tab"
+            class="mode-tab"
+            aria-selected="false"
+            tabindex="-1"
+          >
+            <span id="record-tab-dot" class="record-tab-dot hidden" aria-hidden="true"></span>
+            <span>Quay</span>
+          </button>
+        </div>
+
+        <div class="mode-bar-actions">
+          <button
+            id="pin-btn"
+            type="button"
+            class="desktop-toggle-pill is-pin is-active"
+            aria-pressed="true"
+            aria-label="Ghim cửa sổ nổi trên cùng"
+            title="Ghim cửa sổ nổi trên cùng"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 17v5" />
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </svg>
+            <span>Ghim</span>
+          </button>
+
+          <button
+            id="open-settings-btn"
+            type="button"
+            class="icon-btn settings-inline-btn"
+            aria-label="Mở cài đặt"
+            title="Cài đặt"
+          >
+            <span id="key-dot" class="status-dot" aria-hidden="true"></span>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
       <!-- Màn hình 1: Dịch chính -->
-      <div id="translate-view" class="view">
-        <!-- Thanh ngôn ngữ + cài đặt + nút Chụp & điều khiển Windows -->
+      <div id="translate-view" class="view" role="tabpanel" aria-labelledby="tab-translate">
+        <!-- Thanh ngôn ngữ + nút Chụp & điều khiển Windows -->
         <section class="card controls-card">
           <div class="lang-bar">
             <select id="source-lang" class="lang-select" aria-label="Ngôn ngữ gốc">
@@ -41,20 +99,6 @@
               <option value="Tiếng Việt">Tiếng Việt</option>
               <option value="Tiếng Anh">English</option>
             </select>
-
-            <button
-              id="open-settings-btn"
-              type="button"
-              class="icon-btn settings-inline-btn"
-              aria-label="Mở cài đặt"
-              title="Cài đặt"
-            >
-              <span id="key-dot" class="status-dot" aria-hidden="true"></span>
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
-            </button>
           </div>
 
           <div class="capture-row">
@@ -96,20 +140,6 @@
               <span class="desktop-live-dot" aria-hidden="true"></span>
               <span>Tự dịch</span>
               <span class="desktop-shortcut-hint">Win+Shift+S</span>
-            </button>
-
-            <button
-              id="pin-btn"
-              type="button"
-              class="desktop-toggle-pill is-pin is-active"
-              aria-pressed="true"
-              title="Ghim cửa sổ nổi trên cùng các ứng dụng khác"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 17v5" />
-                <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-              </svg>
-              <span>Ghim</span>
             </button>
           </div>
 
@@ -246,6 +276,134 @@
         </footer>
       </div>
 
+      <!-- Màn hình 1b: Quay màn hình vùng chọn (MP4 / GIF) -->
+      <div id="record-view" class="view hidden" role="tabpanel" aria-labelledby="tab-record" hidden>
+        <section class="card record-controls-card">
+          <div class="record-fmt-group" role="radiogroup" aria-label="Định dạng file xuất">
+            <button
+              id="fmt-mp4-btn"
+              type="button"
+              role="radio"
+              class="record-fmt-btn"
+              data-fmt="mp4"
+              aria-checked="true"
+            >
+              <span class="record-fmt-name">MP4</span>
+              <span class="record-fmt-meta">30 fps</span>
+            </button>
+            <button
+              id="fmt-gif-btn"
+              type="button"
+              role="radio"
+              class="record-fmt-btn"
+              data-fmt="gif"
+              aria-checked="false"
+            >
+              <span class="record-fmt-name">GIF</span>
+              <span class="record-fmt-meta">15 fps</span>
+            </button>
+          </div>
+
+          <!-- Dải đếm giờ chỉ hiện khi đang quay -->
+          <div id="record-live-banner" class="record-live-banner hidden" role="status" aria-live="polite">
+            <span class="record-live-left">
+              <span class="record-rec-dot" aria-hidden="true"></span>
+              <span id="record-timer" class="record-timer">00:00</span>
+            </span>
+            <span id="record-live-meta" class="record-live-meta"></span>
+          </div>
+
+          <button id="record-action-btn" type="button" class="btn-primary record-main-btn">
+            <span class="record-btn-dot" aria-hidden="true"></span>
+            <span id="record-action-label">Chọn vùng &amp; Quay (Alt+R)</span>
+          </button>
+
+          <div class="record-sub-row">
+            <span class="record-hint-chip">Giữ <kbd>Shift</kbd> · Ô vuông 1:1</span>
+            <button id="record-last-btn" type="button" class="record-last-btn hidden" title="Quay lại đúng vị trí ô vừa chọn">
+              <span>↻ Ô cũ</span>
+              <span id="record-last-size" class="record-last-size"></span>
+            </button>
+          </div>
+
+          <p id="record-status" class="status hidden" role="status" aria-live="polite"></p>
+        </section>
+
+        <!-- Xem nhanh bản quay vừa chọn / vừa lưu -->
+        <section id="record-preview-card" class="card record-preview-card hidden">
+          <div class="record-preview-head">
+            <span id="record-preview-name" class="record-preview-name"></span>
+            <div class="record-preview-actions">
+              <button
+                id="record-preview-open-btn"
+                type="button"
+                class="icon-btn copy-btn"
+                aria-label="Mở bằng trình xem mặc định"
+                title="Mở ngoài"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </button>
+              <button
+                id="record-preview-reveal-btn"
+                type="button"
+                class="icon-btn copy-btn"
+                aria-label="Mở trong thư mục"
+                title="Mở thư mục"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+              </button>
+              <button
+                id="record-preview-close-btn"
+                type="button"
+                class="icon-btn copy-btn"
+                aria-label="Đóng xem nhanh"
+                title="Đóng"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 6L6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div id="record-preview-stage" class="record-preview-stage"></div>
+        </section>
+
+        <!-- Thư mục lưu & danh sách bản quay gần đây -->
+        <section class="card record-files-card">
+          <div class="record-files-head">
+            <span id="record-folder-label" class="record-folder-label" title="">Videos\AoiMinato</span>
+            <div class="record-folder-actions">
+              <button
+                id="record-pick-folder-btn"
+                type="button"
+                class="pill-folder-btn"
+                title="Đổi thư mục lưu"
+              >
+                Đổi
+              </button>
+              <button
+                id="record-open-folder-btn"
+                type="button"
+                class="icon-btn copy-btn"
+                aria-label="Mở thư mục lưu"
+                title="Mở thư mục"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <p id="record-empty" class="record-empty">Chưa có bản quay nào.</p>
+          <ul id="record-file-list" class="record-file-list"></ul>
+        </section>
+      </div>
+
       <!-- Màn hình 2: Trang Cài đặt riêng biệt -->
       <div id="settings-view" class="view hidden" aria-label="Cài đặt">
         <header class="topbar">
@@ -363,5 +521,6 @@
     </div>
 
     <script src="app.js"></script>
+    <script src="recorder.js"></script>
   </body>
 </html>

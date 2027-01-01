@@ -58,9 +58,16 @@ const store = {
   },
 };
 
+const mainModeBar = document.getElementById('main-mode-bar');
+const tabTranslateBtn = document.getElementById('tab-translate');
+const tabRecordBtn = document.getElementById('tab-record');
+const modeTabButtons = [tabTranslateBtn, tabRecordBtn].filter(Boolean);
+
 const translateView = document.getElementById('translate-view');
+const recordView = document.getElementById('record-view');
 const settingsView = document.getElementById('settings-view');
 const testView = document.getElementById('test-view');
+let lastPrimaryView = 'translate';
 
 const sourceLangEl = document.getElementById('source-lang');
 const targetLangEl = document.getElementById('target-lang');
@@ -478,16 +485,45 @@ setInterval(() => {
   refreshQuotaDisplay();
 }, 5000);
 
-function showView(viewName) {
-  translateView.classList.toggle('hidden', viewName !== 'translate');
-  settingsView.classList.toggle('hidden', viewName !== 'settings');
-  testView.classList.toggle('hidden', viewName !== 'test');
+function showView(viewName, { persistTab = false } = {}) {
+  const isPrimary = viewName === 'translate' || viewName === 'record';
+  if (isPrimary) {
+    lastPrimaryView = viewName;
+    if (persistTab) {
+      store.set({ desktopLastTab: viewName });
+    }
+  }
+
+  mainModeBar?.classList.toggle('hidden', !isPrimary);
+
+  const views = [
+    ['translate', translateView],
+    ['record', recordView],
+    ['settings', settingsView],
+    ['test', testView],
+  ];
+  for (const [name, el] of views) {
+    if (!el) continue;
+    const active = name === viewName;
+    el.classList.toggle('hidden', !active);
+    el.hidden = !active;
+  }
+
+  if (tabTranslateBtn && tabRecordBtn) {
+    const onTranslate = lastPrimaryView === 'translate';
+    tabTranslateBtn.setAttribute('aria-selected', String(onTranslate));
+    tabTranslateBtn.tabIndex = onTranslate ? 0 : -1;
+    tabRecordBtn.setAttribute('aria-selected', String(!onTranslate));
+    tabRecordBtn.tabIndex = !onTranslate ? 0 : -1;
+  }
 
   if (viewName === 'settings') {
     settingsStatusEl.classList.add('hidden');
     refreshQuotaDisplay();
   } else if (viewName === 'test') {
     prepareTestScreen();
+  } else if (viewName === 'record') {
+    window.AoiRecorder?.refresh?.();
   } else if (!sourcePane.classList.contains('hidden')) {
     // Tính lại chiều cao ô chữ gốc sau khi màn hình Dịch đã hiển thị thật (tránh scrollHeight = 0 lúc bị display:none)
     autoResizeSource();
@@ -532,13 +568,36 @@ function updateKeyIndicator(hasKey) {
 }
 
 openSettingsBtn.addEventListener('click', () => showView('settings'));
-backBtn.addEventListener('click', () => showView('translate'));
+backBtn.addEventListener('click', () => showView(lastPrimaryView));
 openTestBtn.addEventListener('click', () => showView('test'));
 testBackBtn.addEventListener('click', () => {
   stopTestTicker();
   showView('settings');
 });
 reloadAppBtn.addEventListener('click', () => window.location.reload());
+
+tabTranslateBtn?.addEventListener('click', () => showView('translate', { persistTab: true }));
+tabRecordBtn?.addEventListener('click', () => showView('record', { persistTab: true }));
+
+// Hỗ trợ phím mũi tên trái/phải chuẩn ARIA tablist (selection follows focus)
+for (let i = 0; i < modeTabButtons.length; i++) {
+  modeTabButtons[i].addEventListener('keydown', (e) => {
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      nextIdx = (i + (e.key === 'ArrowRight' ? 1 : -1) + modeTabButtons.length) % modeTabButtons.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = modeTabButtons.length - 1;
+    }
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      const targetBtn = modeTabButtons[nextIdx];
+      targetBtn.focus();
+      showView(targetBtn === tabRecordBtn ? 'record' : 'translate', { persistTab: true });
+    }
+  });
+}
 
 // Mở liên kết ngoài (VD "Lấy key ↗") bằng trình duyệt mặc định của Windows
 document.addEventListener('click', (e) => {
@@ -606,6 +665,7 @@ async function loadSettings() {
     'showFurigana',
     'activeChain',
     'retiredModels',
+    'desktopLastTab',
   ]);
   if (Array.isArray(data.activeChain) && data.activeChain.length > 0) {
     // Luôn đồng bộ lại hạn mức chuẩn (RPM/TPM/RPD) mới nhất cho các model đã lưu
@@ -633,7 +693,12 @@ async function loadSettings() {
 
   updateKeyIndicator(Boolean(data.geminiApiKey));
   await refreshQuotaDisplay();
-  showView(data.geminiApiKey ? 'translate' : 'settings');
+  const savedTab = data.desktopLastTab === 'record' ? 'record' : 'translate';
+  if (savedTab === 'record') {
+    showView('record');
+  } else {
+    showView(data.geminiApiKey ? 'translate' : 'settings');
+  }
 
   // Tự kiểm tra danh sách model còn sống 1 lần mỗi 24 giờ (0 token)
   if (data.geminiApiKey) {
@@ -817,6 +882,9 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && isCapturing) {
     e.preventDefault();
     cancelActiveCapture();
+  } else if (e.key === 'Escape' && window.AoiRecorder?.isSelecting?.()) {
+    e.preventDefault();
+    window.AoiRecorder.cancelSelecting();
   }
 });
 
@@ -1583,6 +1651,13 @@ function connectDesktopEvents() {
       } else if (msg.type === 'CAPTURE_ERROR') {
         setCapturingState(false);
         setStatus(msg.error || 'Không chụp được màn hình.', true);
+      } else if (msg.type === 'RECORD_STATE' || msg.type === 'RECORD_SAVED') {
+        if (msg.type === 'RECORD_SAVED' || msg.status?.state === 'recording') {
+          if (recordView?.classList.contains('hidden')) {
+            showView('record', { persistTab: true });
+          }
+        }
+        window.AoiRecorder?.handleServerEvent?.(msg);
       }
     } catch (err) {
       setCapturingState(false);

@@ -33,6 +33,8 @@ from pathlib import Path
 import webview
 from PIL import Image, ImageGrab
 
+from recorder import ScreenRecorder
+
 DESKTOP_DIR = Path(__file__).resolve().parent
 UI_DIR = DESKTOP_DIR / 'ui'
 ASSETS_DIR = DESKTOP_DIR / 'assets'
@@ -47,11 +49,13 @@ MAX_IMAGE_SIDE = 1600
 CLIPBOARD_POLL_SEC = 0.25
 ALLOWED_IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.bmp'}
 
-# Phím tắt toàn cục Alt + Q mở khung chụp sạch trong RAM từ bất kỳ app nào trên Windows
+# Phím tắt toàn cục: Alt + Q (chụp dịch trong RAM) và Alt + R (chọn vùng quay / dừng quay)
 HOTKEY_ID = 1
+HOTKEY_RECORD_ID = 2
 MOD_ALT = 0x0001
 MOD_NOREPEAT = 0x4000
 VK_Q = 0x51
+VK_R = 0x52
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
@@ -209,6 +213,11 @@ class DesktopState:
         self._image_counter: int = 0
         self._images: dict[str, str] = {}
         self._sse_clients: set[queue.Queue[str]] = set()
+        self.recorder = ScreenRecorder(
+            on_event=self.broadcast_event,
+            on_persist=self.set_storage_items,
+            initial_storage=self.storage,
+        )
 
     def _load_storage(self) -> dict:
         try:
@@ -340,15 +349,16 @@ class DesktopState:
                 pass
 
     def hotkey_watch_loop(self) -> None:
-        """Đăng ký phím tắt toàn cục Alt + Q (0% CPU khi chờ) để chụp sạch trong RAM từ mọi app."""
+        """Đăng ký phím tắt toàn cục Alt + Q (chụp dịch) và Alt + R (quay / dừng quay) với 0% CPU khi chờ."""
         tid = int(_kernel32.GetCurrentThreadId())
         with self.lock:
             self.hotkey_thread_id = tid
 
-        ok = bool(_user32.RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_Q))
+        ok_snip = bool(_user32.RegisterHotKey(None, HOTKEY_ID, MOD_ALT | MOD_NOREPEAT, VK_Q))
+        ok_rec = bool(_user32.RegisterHotKey(None, HOTKEY_RECORD_ID, MOD_ALT | MOD_NOREPEAT, VK_R))
         with self.lock:
-            self.hotkey_registered = ok
-        if not ok:
+            self.hotkey_registered = ok_snip or ok_rec
+        if not (ok_snip or ok_rec):
             return
 
         msg = wintypes.MSG()
@@ -357,17 +367,27 @@ class DesktopState:
                 ret = _user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if ret <= 0:
                     break
-                if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
-                    self.start_ram_capture()
+                if msg.message == WM_HOTKEY:
+                    if msg.wParam == HOTKEY_ID:
+                        self.start_ram_capture()
+                    elif msg.wParam == HOTKEY_RECORD_ID:
+                        self.recorder.toggle_hotkey()
         finally:
-            try:
-                _user32.UnregisterHotKey(None, HOTKEY_ID)
-            except Exception:
-                pass
+            if ok_snip:
+                try:
+                    _user32.UnregisterHotKey(None, HOTKEY_ID)
+                except Exception:
+                    pass
+            if ok_rec:
+                try:
+                    _user32.UnregisterHotKey(None, HOTKEY_RECORD_ID)
+                except Exception:
+                    pass
 
     def stop_background_threads(self) -> None:
         self.stop_event.set()
         self.cancel_ram_capture()
+        self.recorder.shutdown()
         with self.lock:
             tid = self.hotkey_thread_id
         if tid:
@@ -489,6 +509,61 @@ def make_handler(state: DesktopState):
             except Exception:
                 return {}
 
+        def _send_media_file(self, file_path: Path) -> None:
+            ctype = 'video/mp4' if file_path.suffix.lower() == '.mp4' else 'image/gif'
+            total = file_path.stat().st_size
+            range_header = self.headers.get('Range', '').strip()
+            start, end = 0, max(0, total - 1)
+            partial = False
+
+            if range_header.startswith('bytes=') and total > 0:
+                spec = range_header[len('bytes='):].split(',')[0].strip()
+                if '-' in spec:
+                    s_str, e_str = spec.split('-', 1)
+                    try:
+                        if s_str:
+                            start = int(s_str)
+                            end = int(e_str) if e_str else total - 1
+                        elif e_str:
+                            suffix_len = int(e_str)
+                            start = max(0, total - suffix_len)
+                            end = total - 1
+                        if start < 0 or start >= total or end < start:
+                            self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                            self.send_header('Content-Range', f'bytes */{total}')
+                            self.send_header('Content-Length', '0')
+                            self.end_headers()
+                            return
+                        end = min(end, total - 1)
+                        partial = True
+                    except ValueError:
+                        partial = False
+
+            length = (end - start + 1) if total > 0 else 0
+            self.send_response(HTTPStatus.PARTIAL_CONTENT if partial else HTTPStatus.OK)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Accept-Ranges', 'bytes')
+            self.send_header('Cache-Control', 'no-store')
+            if partial:
+                self.send_header('Content-Range', f'bytes {start}-{end}/{total}')
+            self.send_header('Content-Length', str(length))
+            self.end_headers()
+
+            if length <= 0:
+                return
+            try:
+                with file_path.open('rb') as fh:
+                    fh.seek(start)
+                    remaining = length
+                    while remaining > 0:
+                        chunk = fh.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
+
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
@@ -536,6 +611,37 @@ def make_handler(state: DesktopState):
                 self._send_json({'ok': True, 'dataUrl': data_url})
                 return
 
+            # 2b. Trạng thái & danh sách file quay màn hình
+            if path == '/_aoi/record/status':
+                if not self._is_authorized(parsed):
+                    self._send_json({'ok': False, 'error': 'Unauthorized'}, HTTPStatus.UNAUTHORIZED)
+                    return
+                self._send_json({
+                    'ok': True,
+                    'status': state.recorder.get_status(),
+                    'files': state.recorder.list_recordings(),
+                })
+                return
+
+            if path == '/_aoi/record/files':
+                if not self._is_authorized(parsed):
+                    self._send_json({'ok': False, 'error': 'Unauthorized'}, HTTPStatus.UNAUTHORIZED)
+                    return
+                self._send_json({'ok': True, 'files': state.recorder.list_recordings()})
+                return
+
+            if path.startswith('/_aoi/record/media/'):
+                if not self._is_authorized(parsed):
+                    self._send_json({'ok': False, 'error': 'Unauthorized'}, HTTPStatus.UNAUTHORIZED)
+                    return
+                filename = urllib.parse.unquote(path[len('/_aoi/record/media/'):])
+                target_media = state.recorder.resolve_safe_file(filename)
+                if target_media is None:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                self._send_media_file(target_media)
+                return
+
             # 3. Trang chính: đọc desktop/ui/index.html và truyền dữ liệu khởi tạo __AOI_BOOT__
             if path in ('/', '/index.html'):
                 html = (UI_DIR / 'index.html').read_text(encoding='utf-8')
@@ -545,6 +651,8 @@ def make_handler(state: DesktopState):
                         'storage': state.storage,
                         'autoWatch': state.auto_watch,
                         'onTop': state.on_top,
+                        'recorder': state.recorder.get_status(),
+                        'recordings': state.recorder.list_recordings(),
                     }
                 boot_json = json.dumps(boot_payload, ensure_ascii=False).replace('</', '<\\/')
                 html = html.replace(
@@ -642,6 +750,99 @@ def make_handler(state: DesktopState):
                 self._send_json({'ok': True})
                 return
 
+            if path == '/_aoi/record/start':
+                fmt = body.get('fmt')
+                use_last = bool(body.get('useLastRegion', False))
+                try:
+                    ok = (
+                        state.recorder.start_with_last_region(fmt=fmt)
+                        if use_last
+                        else state.recorder.pick_and_record(fmt=fmt)
+                    )
+                    if not ok:
+                        self._send_json({
+                            'ok': False,
+                            'error': 'Đang trong phiên quay hoặc chưa có vùng cũ.',
+                            'status': state.recorder.get_status(),
+                        })
+                        return
+                    self._send_json({'ok': True, 'status': state.recorder.get_status()})
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không bắt đầu quay được: {err}'})
+                return
+
+            if path == '/_aoi/record/stop':
+                state.recorder.stop()
+                self._send_json({'ok': True, 'status': state.recorder.get_status()})
+                return
+
+            if path == '/_aoi/record/config':
+                fmt = body.get('fmt')
+                try:
+                    if fmt is not None:
+                        state.recorder.set_format(str(fmt))
+                    self._send_json({'ok': True, 'status': state.recorder.get_status()})
+                except ValueError as err:
+                    self._send_json({'ok': False, 'error': str(err)}, HTTPStatus.BAD_REQUEST)
+                return
+
+            if path == '/_aoi/record/pick-folder':
+                win = state.window
+                if win is None:
+                    self._send_json({'ok': False, 'error': 'Cửa sổ chưa sẵn sàng.'})
+                    return
+                try:
+                    cur_dir = state.recorder.output_dir
+                    cur_dir.mkdir(parents=True, exist_ok=True)
+                    dialog_type = getattr(getattr(webview, 'FileDialog', None), 'FOLDER', webview.FOLDER_DIALOG)
+                    selected = win.create_file_dialog(dialog_type, directory=str(cur_dir))
+                    if selected and isinstance(selected, (list, tuple)) and selected[0]:
+                        state.recorder.set_output_dir(str(selected[0]))
+                    self._send_json({
+                        'ok': True,
+                        'status': state.recorder.get_status(),
+                        'files': state.recorder.list_recordings(),
+                    })
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không chọn được thư mục: {err}'})
+                return
+
+            if path == '/_aoi/record/open-folder':
+                try:
+                    state.recorder.open_output_dir()
+                    self._send_json({'ok': True})
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không mở được thư mục: {err}'})
+                return
+
+            if path == '/_aoi/record/open':
+                name = str(body.get('name', ''))
+                if state.recorder.open_file(name):
+                    self._send_json({'ok': True})
+                else:
+                    self._send_json({'ok': False, 'error': 'File không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                return
+
+            if path == '/_aoi/record/reveal':
+                name = str(body.get('name', ''))
+                if state.recorder.reveal_file(name):
+                    self._send_json({'ok': True})
+                else:
+                    self._send_json({'ok': False, 'error': 'File không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                return
+
+            if path == '/_aoi/record/delete':
+                name = str(body.get('name', ''))
+                if state.recorder.delete_file(name):
+                    self._send_json({
+                        'ok': True,
+                        'files': state.recorder.list_recordings(),
+                        'status': state.recorder.get_status(),
+                    })
+                else:
+                    self._send_json({'ok': False, 'error': 'File không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                return
+
             self._send_json({'ok': False, 'error': 'Không tìm thấy lệnh.'}, HTTPStatus.NOT_FOUND)
 
     return AoiRequestHandler
@@ -668,7 +869,7 @@ def main() -> None:
 
     bounds = state.get_initial_bounds()
     window = webview.create_window(
-        title='Aoi Minato — Dịch nhanh',
+        title='Aoi Minato — Dịch & Quay',
         url=f'http://127.0.0.1:{port}/index.html',
         width=bounds['w'],
         height=bounds['h'],
