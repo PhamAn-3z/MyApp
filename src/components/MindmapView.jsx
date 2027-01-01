@@ -771,8 +771,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     if (draggingQuestionPos && draggingQuestionPos.id === activeQuestion.id) {
       return { x: draggingQuestionPos.x, y: draggingQuestionPos.y };
     }
-    return computeQuestionNodePosition(activeQuestion, positionMap);
-  }, [activeQuestion, draggingQuestionPos, positionMap]);
+    return computeQuestionNodePosition(activeQuestion, positionMap, activeMap?.edges || []);
+  }, [activeQuestion, draggingQuestionPos, positionMap, activeMap?.edges]);
 
   useEffect(() => {
     activeQuestionPosRef.current = activeQuestionPos;
@@ -931,7 +931,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     setSelection({ kind: 'question', id: questionId });
 
     if (targetQ) {
-      const qPos = computeQuestionNodePosition(targetQ, positionMap);
+      const qPos = computeQuestionNodePosition(targetQ, positionMap, activeMap?.edges || []);
       const linkedPts = (Array.isArray(targetQ.nodeIds) ? targetQ.nodeIds : [])
         .map((nid) => positionMap.get(nid))
         .filter(Boolean);
@@ -996,7 +996,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       setPickQuestionId('');
       setSelection({ kind: 'question', id: targetId });
       const effectiveQ = savedQuestion || { id: targetId, text: cleanText, nodeIds, x: null, y: null };
-      const qPos = computeQuestionNodePosition(effectiveQ, positionMap);
+      const qPos = computeQuestionNodePosition(effectiveQ, positionMap, activeMap?.edges || []);
       const linkedPts = (Array.isArray(effectiveQ.nodeIds) ? effectiveQ.nodeIds : [])
         .map((nid) => positionMap.get(nid))
         .filter(Boolean);
@@ -1581,6 +1581,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       const nextQPos = computeQuestionNodePosition(
         { ...activeQuestion, x: null, y: null },
         nextPosMap,
+        activeMap.edges,
       );
       fitGraphToView(nextQPos ? [...nextNodes, nextQPos] : nextNodes);
     } else {

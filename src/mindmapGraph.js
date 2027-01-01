@@ -643,8 +643,8 @@ function pointToSegmentDist(pt, a, b) {
   return Math.hypot(pt.x - (a.x + abx * t), pt.y - (a.y + aby * t));
 }
 
-// Tính vị trí tự động cho thẻ Question màu vàng (F0 -> F1): 0 đè nút, tia vàng tới mọi F1 không xuyên qua nút khác
-export function computeQuestionNodePosition(question, positionMap) {
+// Tính vị trí tự động cho thẻ Question màu vàng (F0 -> F1): 0 đè nút, 0 đè dây quan hệ, tia vàng không xuyên nút khác
+export function computeQuestionNodePosition(question, positionMap, edges = []) {
   if (!question) return null;
   if (
     question.x !== null &&
@@ -705,6 +705,10 @@ export function computeQuestionNodePosition(question, positionMap) {
   const halfW = QUESTION_PILL_W / 2;
   const halfH = QUESTION_PILL_H / 2;
 
+  const resolvedEdges = (Array.isArray(edges) ? edges : [])
+    .filter((e) => e && e.source !== e.target && positionMap.has(e.source) && positionMap.has(e.target))
+    .map((e) => ({ a: positionMap.get(e.source), b: positionMap.get(e.target) }));
+
   let bestCand = null;
   let bestScore = Infinity;
 
@@ -719,6 +723,14 @@ export function computeQuestionNodePosition(question, positionMap) {
       const minGap = NODE_RADIUS + 20;
       if (clearance < minGap) {
         score += 100000 + (minGap - clearance) * 500;
+      }
+    }
+
+    // 1b. Tránh đặt thẻ pill nằm đè trực tiếp lên thân mũi tên quan hệ giữa các nút
+    for (const edge of resolvedEdges) {
+      const distToEdge = pointToSegmentDist(cand, edge.a, edge.b);
+      if (distToEdge < halfH + 18) {
+        score += 12000 + (halfH + 18 - distToEdge) * 120;
       }
     }
 
