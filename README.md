@@ -14,7 +14,8 @@
 ### 2. Chi tiêu theo ngày
 - **Tổng quan gọn tập trung theo ngày:** 3 thẻ **Hôm nay** (hoặc **Ngày cao nhất** khi xem tháng cũ) · **TB / ngày** · **Tổng chi tháng** — bỏ toàn bộ phần Thu tiền, Danh mục & Quy tắc kiểm toán rườm rà.
 - **Ghi nhanh 1 dòng** (`45k phở`, `60k xăng`, `hôm qua 50k`, hoặc chỉ gõ `20k`): lưu ngay trong 0ms (0 token AI); tự chuyển sang Gemini Flash Lite nếu nhập nhiều món hoặc tải ảnh hóa đơn.
-- **Nhập sao kê Excel (`.xlsx`)** hoàn toàn trên trình duyệt (không tải file gốc lên server):
+- **Nhập sao kê Excel (`.xlsx`) & lối tắt `iPay ↗`** hoàn toàn trên trình duyệt (không tải file gốc lên server):
+  - Nút **`iPay ↗`** ngay thanh trên tab Chi tiêu mở thẳng trang Lịch sử giao dịch VietinBank iPay ở tab mới (kết hợp Chrome Extension nhận Excel trực tiếp trong RAM).
   - Tự động nhận diện cả 2 mẫu **VietinBank iPay Web (5 cột `Số tiền GD +/-`)** lẫn **Sao kê chi tiết (10 cột `Ghi Nợ / Ghi Có`)**.
   - Tự bỏ qua các khoản thu (`+`), trích mã giao dịch chung để **chống trùng chéo** giữa 2 mẫu file — chỉ cần chọn file → xem nhanh → bấm **Lưu**.
 - **Biểu đồ cột xếp chồng theo từng giao dịch (CSS thuần, co vừa khít màn hình điện thoại, có lưới kẻ mốc phụ 100k/50k)** kèm **số lượt giao dịch** và **6 bậc màu nhiệt** (`≤25k`, `25–50k`, `50–100k`, `100–300k`, `300k–1tr`, `>1tr` — khoản lớn xếp dưới, khoản nhỏ xếp trên):

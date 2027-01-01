@@ -572,6 +572,17 @@ export default function ExpenseView({ autoFocusQuick = false, onOpenSettings }) 
         <p className="toolbar-caption">Chi tiêu theo ngày</p>
 
         <div className="toolbar-controls">
+          <a
+            href="https://ipay.vietinbank.vn/payment-history"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-ipay-link"
+            title="Mở Lịch sử giao dịch VietinBank iPay ở tab mới"
+          >
+            <span>iPay</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+
           <search className="month-filter">
             <label htmlFor="month-select" className="visually-hidden">
               Chọn tháng xem thống kê
