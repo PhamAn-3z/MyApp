@@ -5275,6 +5275,236 @@ input:user-invalid {
   overflow-x: auto;
 }
 
+.doc-editor :not(pre) > code {
+  padding: 0.08rem 0.35rem;
+  border-radius: 6px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #0f172a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86em;
+}
+
+.rte-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 0.75rem;
+}
+
+/* Ghi chú giàu định dạng tự giãn trong Inspector Mindmap + Modal mở rộng kiểu Tài liệu */
+.mm-note-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 8px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  color: #0369a1;
+  font-size: 0.78rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.mm-note-expand-btn:hover {
+  background: #e0f2fe;
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.mm-note-inline-rte {
+  gap: 0;
+}
+
+.mm-note-inline-editor {
+  min-height: 112px;
+  max-height: 440px;
+  padding: 0.65rem 0.8rem;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 0.92rem;
+  line-height: 1.62;
+  overflow-y: auto;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mm-note-inline-editor:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.16);
+}
+
+.mm-note-inline-editor h1 {
+  font-size: 1.15rem;
+  margin: 0.45rem 0 0.25rem;
+}
+
+.mm-note-inline-editor h2 {
+  font-size: 1.02rem;
+  margin: 0.4rem 0 0.2rem;
+}
+
+.mm-note-inline-editor p:last-child,
+.mm-note-inline-editor div:last-child {
+  margin-bottom: 0;
+}
+
+/* Modal <dialog> Ghi chú mở rộng kiểu Tài liệu */
+.mm-note-dialog {
+  width: min(780px, calc(100% - 1.5rem));
+  max-height: min(88dvh, 760px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+  overflow: hidden;
+}
+
+.mm-note-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.mm-note-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.46);
+  backdrop-filter: blur(3px);
+}
+
+.mm-note-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.85rem 1.1rem;
+  border-bottom: 1px solid var(--border);
+  background: #f8fafc;
+}
+
+.mm-note-dialog-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.mm-note-dialog-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.mm-note-dialog-title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 750;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.mm-note-dialog-label {
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  background: #f1f5f9;
+  border: 1px solid var(--chip-color, var(--border));
+  color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.mm-note-dialog-progress {
+  padding: 0.12rem 0.52rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+  font-weight: 650;
+}
+
+.mm-note-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mm-note-dialog-close:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: #f0f9ff;
+}
+
+.mm-note-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 0.9rem 1.15rem 1.15rem;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.mm-note-modal-rte {
+  flex: 1;
+  gap: 0.65rem;
+}
+
+.mm-note-modal-editor {
+  min-height: 300px;
+  padding: 0.5rem 0.25rem 1.5rem;
+  font-size: 1rem;
+  line-height: 1.72;
+}
+
+.mm-note-dialog-media {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.mm-note-dialog-gallery {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+}
+
+@media (max-width: 640px) {
+  .mm-note-dialog {
+    width: calc(100% - 0.85rem);
+    max-height: 92dvh;
+    border-radius: 14px;
+  }
+
+  .mm-note-dialog-head {
+    padding: 0.7rem 0.85rem;
+  }
+
+  .mm-note-dialog-body {
+    padding: 0.75rem 0.85rem 1rem;
+  }
+
+  .mm-note-modal-editor {
+    min-height: 240px;
+  }
+}
+
 .doc-editor hr {
   border: 0;
   border-top: 1.5px solid var(--border);

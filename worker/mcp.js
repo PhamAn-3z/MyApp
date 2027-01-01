@@ -254,7 +254,10 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
       if (rawNode.label !== undefined) updated.label = String(rawNode.label).trim();
       if (rawNode.color !== undefined) updated.color = String(rawNode.color).trim();
       if (rawNode.progress !== undefined) updated.progress = Number(rawNode.progress);
-      if (rawNode.note !== undefined) updated.note = String(rawNode.note);
+      if (rawNode.note !== undefined) {
+        const rawNoteStr = String(rawNode.note || '').trim();
+        updated.note = rawNoteStr ? markdownToDocHtml(rawNoteStr) : '';
+      }
       if (Number.isFinite(Number(rawNode.x))) updated.x = Number(rawNode.x);
       if (Number.isFinite(Number(rawNode.y))) updated.y = Number(rawNode.y);
       if (rawNode.pinned !== undefined) updated.pinned = Boolean(rawNode.pinned);
@@ -283,7 +286,7 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
         label: cleanLabel,
         color,
         progress: Number.isFinite(Number(rawNode.progress)) ? Number(rawNode.progress) : 0,
-        note: String(rawNode.note || ''),
+        note: String(rawNode.note || '').trim() ? markdownToDocHtml(rawNode.note) : '',
         imageId: '',
         noteImages: [],
         x: Number.isFinite(Number(rawNode.x)) ? Number(rawNode.x) : fallbackPos.x,
@@ -711,7 +714,7 @@ function formatCompactMindmap(map, folderById = null) {
       color: n.color,
       progress: n.progress ?? 0,
       progressLabel: PROGRESS_LABELS[n.progress ?? 0] || 'Chưa học',
-      ...(n.note ? { note: n.note } : {}),
+      ...(n.note ? { note: htmlToReadableText(n.note) } : {}),
       ...(n.imageId ? { hasAvatar: true } : {}),
       ...(Array.isArray(n.noteImages) && n.noteImages.length > 0
         ? { noteImageCount: n.noteImages.length }

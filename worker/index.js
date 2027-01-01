@@ -275,7 +275,7 @@ function sanitizeMindmap(raw) {
       label: String(n.label || '').trim().slice(0, 48),
       color,
       progress,
-      note: String(n.note || '').slice(0, 10_000),
+      note: stripUnsafeHtmlServer(n.note).slice(0, 30_000),
       imageId,
       noteImages,
       x,

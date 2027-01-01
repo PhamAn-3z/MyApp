@@ -60,6 +60,33 @@ export async function safeSetDocHTML(element, rawHtml) {
   });
 }
 
+// Chuyển chuỗi ghi chú (cũ dạng văn bản thuần hoặc mới dạng HTML) thành HTML sạch cho trình soạn thảo
+export function noteToEditorHtml(rawNote) {
+  const text = String(rawNote || '');
+  if (!text.trim()) return '';
+  if (/<(?:p|div|h[1-3]|ul|ol|li|blockquote|pre|br|strong|em|b|i|u|s|mark|code|hr)\b/i.test(text)) {
+    return text;
+  }
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return escaped
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => (line ? `<p>${line}</p>` : '<p><br></p>'))
+    .join('');
+}
+
+// Kiểm tra nội dung HTML có thực sự trống không (để không lưu chuỗi rỗng rác như "<p><br></p>")
+export function isRichHtmlEmpty(rawHtml) {
+  const plain = String(rawHtml || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .trim();
+  return plain.length === 0;
+}
+
 // Tạo đoạn tóm tắt chữ thuần ngắn gọn từ HTML để hiện trong danh sách và màn hình Tổng quan
 export function extractDocExcerpt(rawHtml, maxLen = 120) {
   const plain = String(rawHtml || '')

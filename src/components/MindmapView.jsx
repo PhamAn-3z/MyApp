@@ -33,9 +33,12 @@ import {
   wrapNodeTitle,
 } from '../mindmapGraph.js';
 import { computeReadableGraphLayout } from '../../shared/mindmapLayout.js';
+import { isRichHtmlEmpty } from '../htmlSanitizer.js';
 import { loadLastRoute, normalizeText, saveLastRoute } from '../utils.js';
 import MindmapLibrary from './MindmapLibrary.jsx';
+import MindmapNoteDialog from './MindmapNoteDialog.jsx';
 import MindmapQuestionDialog from './MindmapQuestionDialog.jsx';
+import RichTextEditor from './RichTextEditor.jsx';
 
 const AUTOSAVE_DELAY_MS = 900;
 const MIN_ZOOM = 0.28;
@@ -129,6 +132,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
   const [mediaBusy, setMediaBusy] = useState(false);
   const [mediaError, setMediaError] = useState('');
   const [lightboxImage, setLightboxImage] = useState(null); // { url, title }
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [noteModalCloseRev, setNoteModalCloseRev] = useState(0);
 
   const svgRef = useRef(null);
   const inspectorRef = useRef(null);
@@ -607,6 +612,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     setActiveQuestionId('');
     setPickQuestionId('');
     setQuestionDialog(null);
+    setNoteModalOpen(false);
     setSearchQuery('');
     setSelection(null);
   }, [activeMap?.id, fitGraphToView]);
@@ -1396,8 +1402,14 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
   // Phím tắt tiện trên Windows: Esc hủy nối / bỏ chọn; Delete xóa phần tử đang chọn
   useEffect(() => {
     const onKeyDown = (e) => {
-      const tag = document.activeElement?.tagName;
-      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (noteModalOpen || questionDialog) return;
+      const activeEl = document.activeElement;
+      const tag = activeEl?.tagName;
+      const inInput =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(activeEl?.isContentEditable);
       if (e.key === 'Escape') {
         if (pickQuestionId) {
           setPickQuestionId('');
@@ -1417,7 +1429,15 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pickQuestionId, connectFromId, selection, handleDeleteNode, handleDeleteEdge]);
+  }, [
+    noteModalOpen,
+    questionDialog,
+    pickQuestionId,
+    connectFromId,
+    selection,
+    handleDeleteNode,
+    handleDeleteEdge,
+  ]);
 
   // --- Sự kiện chuột & cảm ứng trên SVG Canvas ---
 
@@ -2252,7 +2272,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   const textFallback = getContrastTextHex(progressMeta.fill);
                   const avatarUrl = node.imageId ? mediaUrls[node.imageId] : '';
                   const hasNoteContent = Boolean(
-                    node.note || (Array.isArray(node.noteImages) && node.noteImages.length > 0),
+                    !isRichHtmlEmpty(node.note) ||
+                      (Array.isArray(node.noteImages) && node.noteImages.length > 0),
                   );
                   const captionText = truncateCaption(node.title, 18);
 
@@ -2631,13 +2652,27 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
               </div>
 
               <div className="field">
-                <label htmlFor={nodeNoteId}>Ghi chú</label>
-                <textarea
-                  id={nodeNoteId}
-                  rows={4}
-                  value={selectedNode.note}
-                  onChange={(e) => handleUpdateNode(selectedNode.id, { note: e.target.value })}
-                  placeholder="Chi tiết, ví dụ, hoặc dán ảnh (Ctrl+V)..."
+                <div className="mm-media-head">
+                  <span id={nodeNoteId}>Ghi chú</span>
+                  <button
+                    type="button"
+                    className="btn-link-reset mm-note-expand-btn"
+                    onClick={() => setNoteModalOpen(true)}
+                    title="Mở khung soạn thảo rộng kiểu Tài liệu (có thanh định dạng)"
+                  >
+                    ⤢ Mở rộng
+                  </button>
+                </div>
+                <RichTextEditor
+                  value={selectedNode.note || ''}
+                  syncKey={`inline:${selectedNode.id}:${noteModalCloseRev}`}
+                  onChange={(html) => handleUpdateNode(selectedNode.id, { note: html })}
+                  onPasteImages={handleAddNoteImages}
+                  showToolbar={false}
+                  placeholder="Viết chi tiết, gõ - / [] / ## hoặc bấm ⤢ Mở rộng..."
+                  ariaLabel="Ghi chú nút"
+                  className="mm-note-inline-rte"
+                  editorClassName="mm-note-inline-editor"
                 />
               </div>
 
@@ -3132,6 +3167,23 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         nodes={activeMap?.nodes || []}
         onSave={handleSaveQuestion}
         onClose={() => setQuestionDialog(null)}
+      />
+
+      {/* Hộp soạn thảo Ghi chú mở rộng kiểu Tài liệu ngay trên Mindmap */}
+      <MindmapNoteDialog
+        open={noteModalOpen && Boolean(selectedNode)}
+        node={selectedNode}
+        mediaUrls={mediaUrls}
+        mediaBusy={mediaBusy}
+        maxNoteImages={MAX_NOTE_IMAGES}
+        onChangeNote={(nodeId, html) => handleUpdateNode(nodeId, { note: html })}
+        onAddImages={handleAddNoteImages}
+        onRemoveImage={handleRemoveNoteImage}
+        onOpenLightbox={(imgObj) => setLightboxImage(imgObj)}
+        onClose={() => {
+          setNoteModalOpen(false);
+          setNoteModalCloseRev((r) => r + 1);
+        }}
       />
 
       {/* Lightbox xem ảnh phóng to dùng native <dialog> (Modern Web Guidance) */}
