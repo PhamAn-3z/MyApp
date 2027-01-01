@@ -124,6 +124,7 @@ function migrateTreeToGraph(rawMap) {
         source: parentId,
         target: nodeId,
         type: '',
+        note: '',
       });
     }
 
@@ -208,6 +209,7 @@ export function normalizeMindmap(raw) {
       source,
       target,
       type: String(e.type ?? '').trim(),
+      note: String(e.note ?? ''),
     });
   });
 

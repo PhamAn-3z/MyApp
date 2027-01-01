@@ -179,6 +179,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
   const nodeLabelId = useId();
   const nodeNoteId = useId();
   const edgeTypeId = useId();
+  const edgeNoteId = useId();
   const mapRenameId = useId();
   const labelDatalistId = useId();
   const edgeDatalistId = useId();
@@ -1043,6 +1044,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
             source: connectFrom,
             target: newId,
             type: '',
+            note: '',
           }
         : null;
 
@@ -1071,6 +1073,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         source: sourceId,
         target: targetId,
         type: '',
+        note: '',
       };
 
       mutateActiveMap((m) => ({
@@ -2167,6 +2170,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     highlightedNodeIds &&
                     (!highlightedNodeIds.has(edge.source) || !highlightedNodeIds.has(edge.target));
 
+                  const hasEdgeNote = Boolean(edge.note && edge.note.trim());
+
                   return (
                     <g
                       key={edge.id}
@@ -2180,27 +2185,39 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                         className="mm-edge-line"
                         markerEnd={isActive ? 'url(#mm-arrow-active)' : 'url(#mm-arrow)'}
                       />
-                      {edge.type && (
+                      {(edge.type || hasEdgeNote) && (
                         <g
                           transform={`translate(${geom.labelX}, ${geom.labelY}) rotate(${geom.labelAngle})`}
                           className="mm-edge-label-wrap"
                         >
-                          <text
-                            className="mm-edge-label-halo"
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            y="-1"
-                          >
-                            {edge.type}
-                          </text>
-                          <text
-                            className="mm-edge-label"
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            y="-1"
-                          >
-                            {edge.type}
-                          </text>
+                          {edge.type && (
+                            <>
+                              <text
+                                className="mm-edge-label-halo"
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                y="-1"
+                              >
+                                {edge.type}
+                              </text>
+                              <text
+                                className="mm-edge-label"
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                y="-1"
+                              >
+                                {edge.type}
+                              </text>
+                            </>
+                          )}
+                          {hasEdgeNote && (
+                            <circle
+                              className="mm-edge-note-dot"
+                              cx="0"
+                              cy={edge.type ? -10 : 0}
+                              r="3.4"
+                            />
+                          )}
                         </g>
                       )}
                     </g>
@@ -2771,6 +2788,13 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                             <span className="mm-rel-type">
                               {edge.type || 'Quan hệ'}
                             </span>
+                            {edge.note?.trim() && (
+                              <span
+                                className="mm-rel-note-dot"
+                                title="Có ghi chú quan hệ"
+                                aria-label="Có ghi chú"
+                              />
+                            )}
                           </button>
                           <button
                             type="button"
@@ -2848,6 +2872,17 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     <option key={t} value={t} />
                   ))}
                 </datalist>
+              </div>
+
+              <div className="field">
+                <label htmlFor={edgeNoteId}>Ghi chú quan hệ</label>
+                <textarea
+                  id={edgeNoteId}
+                  rows={4}
+                  value={selectedEdge.note || ''}
+                  onChange={(e) => handleUpdateEdge(selectedEdge.id, { note: e.target.value })}
+                  placeholder="Giải thích ngắn vì sao 2 nút này liên kết với nhau..."
+                />
               </div>
 
               <div className="mm-quick-row">

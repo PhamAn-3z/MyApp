@@ -329,20 +329,27 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
         source: nextSource,
         target: nextTarget,
         type: rawEdge.type !== undefined ? String(rawEdge.type).trim() : existing.type,
+        note: rawEdge.note !== undefined ? String(rawEdge.note) : existing.note || '',
       });
     } else {
       const source = resolveNodeId(rawEdge.source);
       const target = resolveNodeId(rawEdge.target);
       if (!source || !target) continue;
       const type = String(rawEdge.type || '').trim();
+      const note = String(rawEdge.note || '');
 
       const dup = Array.from(edgesById.values()).find(
         (e) => e.source === source && e.target === target && e.type.toLowerCase() === type.toLowerCase(),
       );
-      if (dup) continue;
+      if (dup) {
+        if (rawEdge.note !== undefined) {
+          edgesById.set(dup.id, { ...dup, note });
+        }
+        continue;
+      }
 
       const newEdgeId = explicitId || `edge_${crypto.randomUUID().slice(0, 8)}`;
-      edgesById.set(newEdgeId, { id: newEdgeId, source, target, type });
+      edgesById.set(newEdgeId, { id: newEdgeId, source, target, type, note });
     }
   }
 
@@ -491,6 +498,7 @@ const MCP_TOOLS = [
               source: { type: 'string', description: 'Source node ID or exact node title' },
               target: { type: 'string', description: 'Target node ID or exact node title' },
               type: { type: 'string', description: 'Short relationship name (e.g. DÙNG, THUỘC, GỌI)' },
+              note: { type: 'string', description: 'Optional explanation of why/how these nodes relate' },
             },
             required: ['source', 'target'],
           },
@@ -558,6 +566,7 @@ const MCP_TOOLS = [
               source: { type: 'string', description: 'Source node ID or exact title' },
               target: { type: 'string', description: 'Target node ID or exact title' },
               type: { type: 'string' },
+              note: { type: 'string', description: 'Optional explanation of the relationship' },
             },
           },
         },
@@ -712,6 +721,7 @@ function formatCompactMindmap(map, folderById = null) {
       source: e.source,
       target: e.target,
       ...(e.type ? { type: e.type } : {}),
+      ...(e.note ? { note: e.note } : {}),
     })),
     ...(Array.isArray(map.questions) && map.questions.length > 0
       ? {

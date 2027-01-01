@@ -301,6 +301,7 @@ function sanitizeMindmap(raw) {
       source,
       target,
       type: String(e.type || '').trim().slice(0, 64),
+      note: String(e.note || '').slice(0, 4000),
     });
   }
 

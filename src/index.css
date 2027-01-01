@@ -3752,6 +3752,21 @@ input:user-invalid {
   pointer-events: none;
 }
 
+.mm-edge-note-dot {
+  fill: #f59e0b;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.mm-rel-note-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #f59e0b;
+  flex-shrink: 0;
+}
+
 .mm-node-sublabel-halo {
   font-size: 9.5px;
   font-weight: 600;
