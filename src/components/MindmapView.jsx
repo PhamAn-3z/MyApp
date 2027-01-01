@@ -17,7 +17,10 @@ import {
   createGraphMap,
   createMindmapFolder,
   DEFAULT_NODE_COLOR,
+  findQuestionEntryNodeIds,
   getContrastTextHex,
+  getNodeTitleFontSize,
+  getPillBoundaryPoint,
   getProgressMeta,
   GRAPH_PALETTE,
   loadStoredMindmapFolders,
@@ -28,6 +31,8 @@ import {
   NODE_RADIUS,
   normalizeProgress,
   PROGRESS_LEVELS,
+  QUESTION_PILL_H,
+  QUESTION_PILL_W,
   saveStoredMindmapFolders,
   saveStoredMindmaps,
   stepForceSimulation,
@@ -270,9 +275,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       if (n.y > maxY) maxY = n.y;
     }
 
-    // Chừa thêm không gian cho viền tròn, nhãn :Label bên dưới và nút nổi trên canvas
-    const paddingX = NODE_RADIUS + 46;
-    const paddingY = NODE_RADIUS + 50;
+    // Chừa đủ khoảng đệm xung quanh để thẻ Question và các nút không bị che bởi nút "+ Nút" / thanh zoom
+    const paddingX = Math.max(NODE_RADIUS, QUESTION_PILL_W / 2) + 38;
+    const paddingY = NODE_RADIUS + 56;
     const graphW = Math.max(120, maxX - minX + paddingX * 2);
     const graphH = Math.max(120, maxY - minY + paddingY * 2);
     const { width, height } = explicitSize || svgSizeRef.current;
@@ -762,14 +767,20 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     return activeQuestion.id === selection.id ? activeQuestion : null;
   }, [activeQuestion, selection]);
 
-  // Tọa độ hiển thị của Node Question màu vàng (chỉ tính khi câu hỏi đang bật)
+  // Các nút gốc / điểm bắt đầu của câu hỏi hiện tại (chỉ nối mũi tên vàng vào đây để tránh cắt chéo)
+  const activeQuestionEntryIds = useMemo(
+    () => (activeQuestion ? findQuestionEntryNodeIds(activeQuestion, activeMap?.edges || []) : []),
+    [activeQuestion, activeMap?.edges],
+  );
+
+  // Tọa độ hiển thị của thẻ Question màu vàng (chỉ tính khi câu hỏi đang bật)
   const activeQuestionPos = useMemo(() => {
     if (!activeQuestion) return null;
     if (draggingQuestionPos && draggingQuestionPos.id === activeQuestion.id) {
       return { x: draggingQuestionPos.x, y: draggingQuestionPos.y };
     }
-    return computeQuestionNodePosition(activeQuestion, positionMap);
-  }, [activeQuestion, draggingQuestionPos, positionMap]);
+    return computeQuestionNodePosition(activeQuestion, positionMap, activeMap?.edges || []);
+  }, [activeQuestion, draggingQuestionPos, positionMap, activeMap?.edges]);
 
   useEffect(() => {
     activeQuestionPosRef.current = activeQuestionPos;
@@ -839,7 +850,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     setNoteModalOpen(false);
   }
 
-  // Bật / tắt Câu hỏi: khi bật thì hiện Node Question màu vàng, tự chọn luôn để mở lời giải bên phải và căn khung
+  // Bật / tắt Câu hỏi: khi bật thì hiện thẻ Question màu vàng, mở lời giải bên phải và căn gọn cụm câu hỏi
   function handleActivateQuestion(questionId) {
     setPickQuestionId('');
     setDraggingQuestionPos(null);
@@ -853,6 +864,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         }
         return prev;
       });
+      const fullNodes = simNodesRef.current.length > 0 ? simNodesRef.current : activeMap?.nodes || [];
+      if (fullNodes.length > 0) fitGraphToView(fullNodes);
       return;
     }
 
@@ -863,10 +876,15 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     setSelection({ kind: 'question', id: questionId });
 
     if (targetQ) {
-      const qPos = computeQuestionNodePosition(targetQ, positionMap);
-      const baseNodes = simNodesRef.current.length > 0 ? simNodesRef.current : activeMap?.nodes || [];
+      const edges = activeMap?.edges || [];
+      const qPos = computeQuestionNodePosition(targetQ, positionMap, edges);
+      const linkedPts = (Array.isArray(targetQ.nodeIds) ? targetQ.nodeIds : [])
+        .map((nid) => positionMap.get(nid))
+        .filter(Boolean);
+      const fallbackPts = simNodesRef.current.length > 0 ? simNodesRef.current : activeMap?.nodes || [];
+      const focusPts = linkedPts.length > 0 ? linkedPts : fallbackPts;
       if (qPos) {
-        fitGraphToView([...baseNodes, qPos]);
+        fitGraphToView([...focusPts, qPos]);
       }
     }
   }
@@ -923,13 +941,15 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     } else {
       setPickQuestionId('');
       setSelection({ kind: 'question', id: targetId });
-      const qPos = computeQuestionNodePosition(
-        savedQuestion || { id: targetId, text: cleanText, nodeIds, x: null, y: null },
-        positionMap,
-      );
-      const baseNodes = simNodesRef.current.length > 0 ? simNodesRef.current : activeMap?.nodes || [];
+      const effectiveQ = savedQuestion || { id: targetId, text: cleanText, nodeIds, x: null, y: null };
+      const qPos = computeQuestionNodePosition(effectiveQ, positionMap, activeMap?.edges || []);
+      const linkedPts = (Array.isArray(effectiveQ.nodeIds) ? effectiveQ.nodeIds : [])
+        .map((nid) => positionMap.get(nid))
+        .filter(Boolean);
+      const fallbackPts = simNodesRef.current.length > 0 ? simNodesRef.current : activeMap?.nodes || [];
+      const focusPts = linkedPts.length > 0 ? linkedPts : fallbackPts;
       if (qPos) {
-        fitGraphToView([...baseNodes, qPos]);
+        fitGraphToView([...focusPts, qPos]);
       }
     }
   }
@@ -1507,6 +1527,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       const nextQPos = computeQuestionNodePosition(
         { ...activeQuestion, x: null, y: null },
         nextPosMap,
+        activeMap.edges,
       );
       fitGraphToView(nextQPos ? [...nextNodes, nextQPos] : nextNodes);
     } else {
@@ -2433,28 +2454,34 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   );
                 })}
 
-                {/* Lớp 1b: Đường nối nét đứt vàng từ Node Question tới các thuật ngữ (ẩn mặc định khi không bật câu hỏi) */}
+                {/* Lớp 1b: Đường nối nét đứt vàng từ thẻ Question tới đúng các nút gốc / điểm bắt đầu (0 cắt chéo) */}
                 {activeQuestion && activeQuestionPos && (
                   <g className="mm-q-edges-layer" aria-hidden="true">
-                    {(Array.isArray(activeQuestion.nodeIds) ? activeQuestion.nodeIds : []).map((nid) => {
+                    {activeQuestionEntryIds.map((nid) => {
                       const targetPos = positionMap.get(nid);
                       if (!targetPos) return null;
-                      const dx = targetPos.x - activeQuestionPos.x;
-                      const dy = targetPos.y - activeQuestionPos.y;
-                      const dist = Math.hypot(dx, dy) || 1;
-                      if (dist < NODE_RADIUS * 2 + 4) return null;
+                      const startPt = getPillBoundaryPoint(
+                        activeQuestionPos.x,
+                        activeQuestionPos.y,
+                        QUESTION_PILL_W / 2 + 2,
+                        QUESTION_PILL_H / 2 + 2,
+                        targetPos.x,
+                        targetPos.y,
+                      );
+                      const dx = targetPos.x - startPt.x;
+                      const dy = targetPos.y - startPt.y;
+                      const dist = Math.hypot(dx, dy);
+                      if (dist < NODE_RADIUS + 12) return null;
                       const ux = dx / dist;
                       const uy = dy / dist;
-                      const x1 = activeQuestionPos.x + ux * (NODE_RADIUS + 2);
-                      const y1 = activeQuestionPos.y + uy * (NODE_RADIUS + 2);
                       const x2 = targetPos.x - ux * (NODE_RADIUS + 8);
                       const y2 = targetPos.y - uy * (NODE_RADIUS + 8);
                       return (
                         <line
                           key={`q-edge-${nid}`}
                           className="mm-q-edge-line"
-                          x1={x1}
-                          y1={y1}
+                          x1={startPt.x}
+                          y1={startPt.y}
                           x2={x2}
                           y2={y2}
                           markerEnd="url(#mm-arrow-question)"
@@ -2564,6 +2591,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
 
                           <text
                             className="mm-node-text"
+                            style={{ fontSize: `${getNodeTitleFontSize(lines)}px` }}
                             textAnchor="middle"
                             dominantBaseline="central"
                           >
@@ -2618,11 +2646,12 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   );
                 })}
 
-                {/* Lớp 3: Node Question màu vàng (mặc định ẩn, chỉ hiện khi người dùng chọn 1 câu hỏi) */}
+                {/* Lớp 3: Thẻ Question màu vàng dạng viên thuốc (ẩn mặc định, khác hẳn hình tròn nút thuật ngữ) */}
                 {activeQuestion && activeQuestionPos && (() => {
                   const isQSelected =
                     selection?.kind === 'question' && selection.id === activeQuestion.id;
-                  const hasQNote = !isRichHtmlEmpty(activeQuestion.note);
+                  const halfW = QUESTION_PILL_W / 2;
+                  const halfH = QUESTION_PILL_H / 2;
                   return (
                     <g
                       className={`mm-q-node-group ${isQSelected ? 'is-selected' : ''}`}
@@ -2631,34 +2660,49 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     >
                       <title>{activeQuestion.text}</title>
                       {isQSelected && (
-                        <circle className="mm-q-node-halo" r={NODE_RADIUS + 6} />
+                        <rect
+                          className="mm-q-node-halo"
+                          x={-halfW - 5}
+                          y={-halfH - 5}
+                          width={QUESTION_PILL_W + 10}
+                          height={QUESTION_PILL_H + 10}
+                          rx={halfH + 5}
+                          ry={halfH + 5}
+                        />
                       )}
-                      <circle className="mm-q-node-circle" r={NODE_RADIUS - 1.5} />
-                      <circle className="mm-node-inner-sep" r={NODE_RADIUS - 4.2} />
+                      <rect
+                        className="mm-q-node-pill"
+                        x={-halfW}
+                        y={-halfH}
+                        width={QUESTION_PILL_W}
+                        height={QUESTION_PILL_H}
+                        rx={halfH}
+                        ry={halfH}
+                      />
+                      <circle
+                        className="mm-q-node-icon-bg"
+                        cx={-halfW + 19}
+                        cy="0"
+                        r="11.5"
+                      />
                       <text
                         className="mm-q-node-qmark"
+                        x={-halfW + 19}
+                        y="0.5"
                         textAnchor="middle"
                         dominantBaseline="central"
-                        y="-8"
                       >
                         ?
                       </text>
                       <text
                         className="mm-q-node-text"
+                        x="11"
+                        y="0.5"
                         textAnchor="middle"
                         dominantBaseline="central"
-                        y="10"
                       >
                         Question
                       </text>
-                      {hasQNote && (
-                        <circle
-                          className="mm-q-node-note-dot"
-                          cx={NODE_RADIUS * 0.72}
-                          cy={-NODE_RADIUS * 0.72}
-                          r="4.5"
-                        />
-                      )}
                     </g>
                   );
                 })()}

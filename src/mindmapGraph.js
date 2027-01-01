@@ -600,8 +600,89 @@ export function computeEdgeGeometries(edges, nodePositions) {
   return geometries;
 }
 
-// Tính vị trí tự động thông minh cho Node Question màu vàng (tránh đè lên mọi nút đang có trên đồ thị)
-export function computeQuestionNodePosition(question, positionMap) {
+export const QUESTION_PILL_W = 104;
+export const QUESTION_PILL_H = 38;
+
+// Tìm các nút gốc / điểm bắt đầu của 1 câu hỏi (nút không có cạnh nào từ nút khác trong cùng câu hỏi trỏ vào)
+export function findQuestionEntryNodeIds(question, edges = []) {
+  const rawIds = Array.isArray(question?.nodeIds) ? question.nodeIds : [];
+  const uniqueIds = Array.from(new Set(rawIds.map((id) => String(id || '').trim()).filter(Boolean)));
+  if (uniqueIds.length <= 1) return uniqueIds;
+
+  const memberSet = new Set(uniqueIds);
+  const inDegree = new Map(uniqueIds.map((id) => [id, 0]));
+
+  for (const e of Array.isArray(edges) ? edges : []) {
+    if (!e || e.source === e.target) continue;
+    if (memberSet.has(e.source) && memberSet.has(e.target)) {
+      inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
+    }
+  }
+
+  const entries = uniqueIds.filter((id) => (inDegree.get(id) || 0) === 0);
+  if (entries.length > 0) return entries;
+
+  // Trường hợp đặc biệt: toàn bộ nút trong câu hỏi tạo thành vòng khép kín -> lấy nút đầu tiên có bậc vào nhỏ nhất
+  let minDeg = Infinity;
+  for (const id of uniqueIds) {
+    const d = inDegree.get(id) || 0;
+    if (d < minDeg) minDeg = d;
+  }
+  const fallback = uniqueIds.find((id) => (inDegree.get(id) || 0) === minDeg);
+  return fallback ? [fallback] : [uniqueIds[0]];
+}
+
+// Tính điểm giao chính xác từ tâm viên thuốc (stadium / pill) ra mép ngoài hướng về điểm đích (tx, ty)
+export function getPillBoundaryPoint(cx, cy, halfW, halfH, tx, ty) {
+  const dx = tx - cx;
+  const dy = ty - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-4) return { x: cx, y: cy };
+
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const r = Math.min(halfW, halfH);
+  const straightHalf = Math.max(0, halfW - r);
+
+  // Kiểm tra giao với cạnh ngang trên/dưới trước (|x| <= straightHalf)
+  if (Math.abs(uy) > 1e-4) {
+    const tHoriz = halfH / Math.abs(uy);
+    const hitX = ux * tHoriz;
+    if (Math.abs(hitX) <= straightHalf + 0.5) {
+      return { x: cx + hitX, y: cy + uy * tHoriz };
+    }
+  }
+
+  // Giao với nửa hình tròn bo ở đầu trái hoặc đầu phải
+  const capCx = ux >= 0 ? straightHalf : -straightHalf;
+  // Giải |t*u - (capCx, 0)|^2 = r^2  =>  t^2 - 2*(ux*capCx)*t + (capCx^2 - r^2) = 0
+  const b = ux * capCx;
+  const c = capCx * capCx - r * r;
+  const disc = Math.max(0, b * b - c);
+  const tCap = b + Math.sqrt(disc);
+  return { x: cx + ux * tCap, y: cy + uy * tCap };
+}
+
+function segmentsProperlyIntersect(a, b, c, d) {
+  const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = cross(a, b, c);
+  const d2 = cross(a, b, d);
+  const d3 = cross(c, d, a);
+  const d4 = cross(c, d, b);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+function pointToSegmentDist(pt, a, b) {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq < 1e-4) return Math.hypot(pt.x - a.x, pt.y - a.y);
+  const t = Math.max(0, Math.min(1, ((pt.x - a.x) * abx + (pt.y - a.y) * aby) / lenSq));
+  return Math.hypot(pt.x - (a.x + abx * t), pt.y - (a.y + aby * t));
+}
+
+// Tính vị trí tự động cho thẻ Question màu vàng: bám sát nút gốc, 0 đè nút, tránh cắt chéo cạnh
+export function computeQuestionNodePosition(question, positionMap, edges = []) {
   if (!question) return null;
   if (
     question.x !== null &&
@@ -614,56 +695,143 @@ export function computeQuestionNodePosition(question, positionMap) {
     return { x: Number(question.x), y: Number(question.y) };
   }
 
-  const allPositions = Array.from(positionMap.values());
-  const linked = (Array.isArray(question.nodeIds) ? question.nodeIds : [])
-    .map((id) => positionMap.get(id))
-    .filter(Boolean);
+  const allEntries = Array.from(positionMap.entries());
+  const allPositions = allEntries.map(([, p]) => p);
+  const linkedIds = Array.isArray(question.nodeIds) ? question.nodeIds : [];
+  const linkedSet = new Set(linkedIds);
+  const linked = linkedIds.map((id) => positionMap.get(id)).filter(Boolean);
 
   if (linked.length === 0) {
-    if (allPositions.length === 0) return { x: 0, y: -135 };
+    if (allPositions.length === 0) return { x: 0, y: -120 };
     const minY = Math.min(...allPositions.map((p) => p.y));
     const avgX = allPositions.reduce((s, p) => s + p.x, 0) / allPositions.length;
-    return { x: Math.round(avgX), y: Math.round(minY - 140) };
+    return { x: Math.round(avgX), y: Math.round(minY - 125) };
   }
 
-  const avgX = linked.reduce((s, p) => s + p.x, 0) / linked.length;
-  const avgY = linked.reduce((s, p) => s + p.y, 0) / linked.length;
-  const minX = Math.min(...linked.map((p) => p.x));
-  const maxX = Math.max(...linked.map((p) => p.x));
-  const minY = Math.min(...linked.map((p) => p.y));
-  const maxY = Math.max(...linked.map((p) => p.y));
+  const entryIds = findQuestionEntryNodeIds(question, edges);
+  const entryTargets = entryIds
+    .map((id) => ({ id, pos: positionMap.get(id) }))
+    .filter((item) => Boolean(item.pos));
+  const targets = entryTargets.length > 0 ? entryTargets : [{ id: linkedIds[0], pos: linked[0] }];
+  const targetIdSet = new Set(targets.map((t) => t.id));
 
-  const GAP = 145;
-  const MIN_DIST = NODE_RADIUS * 2 + 34;
+  const tAvgX = targets.reduce((s, t) => s + t.pos.x, 0) / targets.length;
+  const tAvgY = targets.reduce((s, t) => s + t.pos.y, 0) / targets.length;
+  const tMinX = Math.min(...targets.map((t) => t.pos.x));
+  const tMaxX = Math.max(...targets.map((t) => t.pos.x));
+  const tMinY = Math.min(...targets.map((t) => t.pos.y));
+  const tMaxY = Math.max(...targets.map((t) => t.pos.y));
 
-  const candidates = [
-    { x: avgX, y: minY - GAP },
-    { x: minX - GAP, y: avgY },
-    { x: maxX + GAP, y: avgY },
-    { x: avgX, y: maxY + GAP },
-    { x: minX - GAP * 0.85, y: minY - GAP * 0.85 },
-    { x: maxX + GAP * 0.85, y: minY - GAP * 0.85 },
-    { x: avgX, y: minY - GAP - 90 },
-  ];
+  const lMinX = Math.min(...linked.map((p) => p.x));
+  const lMaxX = Math.max(...linked.map((p) => p.x));
+  const lMinY = Math.min(...linked.map((p) => p.y));
+  const lMaxY = Math.max(...linked.map((p) => p.y));
+  const lAvgX = linked.reduce((s, p) => s + p.x, 0) / linked.length;
+  const lAvgY = linked.reduce((s, p) => s + p.y, 0) / linked.length;
 
-  const isFree = (pt) =>
-    allPositions.every((p) => Math.hypot(pt.x - p.x, pt.y - p.y) >= MIN_DIST);
+  const candidates = [];
+  const addCandidate = (x, y) => candidates.push({ x, y });
+
+  // Quét 12 hướng quanh tâm nhóm nút gốc ở 2 bán kính gần & vừa
+  for (const dist of [128, 175]) {
+    for (let i = 0; i < 12; i += 1) {
+      const ang = (i * Math.PI) / 6 - Math.PI / 2;
+      addCandidate(tAvgX + Math.cos(ang) * dist, tAvgY + Math.sin(ang) * dist);
+    }
+  }
+  // Các vị trí sát từng nút gốc và 4 biên ngoài cụm câu hỏi (đặc biệt hiệu quả khi có 2 nút gốc xa nhau)
+  for (const t of targets) {
+    addCandidate(t.pos.x, t.pos.y - 118);
+    addCandidate(t.pos.x + 135, t.pos.y - 68);
+    addCandidate(t.pos.x - 135, t.pos.y - 68);
+    addCandidate(t.pos.x + 145, t.pos.y);
+    addCandidate(t.pos.x - 145, t.pos.y);
+  }
+  addCandidate(lMaxX + 140, tAvgY);
+  addCandidate(lMinX - 140, tAvgY);
+  addCandidate(tAvgX, lMinY - 118);
+  addCandidate(tAvgX, lMaxY + 118);
+  addCandidate(lMaxX + 135, lAvgY);
+  addCandidate(lMinX - 135, lAvgY);
+  addCandidate(tMaxX + 145, tAvgY);
+  addCandidate(tMinX - 145, tAvgY);
+  addCandidate(tAvgX, tMinY - 130);
+  addCandidate(tAvgX, tMaxY + 130);
+
+  const halfW = QUESTION_PILL_W / 2;
+  const halfH = QUESTION_PILL_H / 2;
+
+  const resolvedEdges = (Array.isArray(edges) ? edges : [])
+    .filter((e) => e && e.source !== e.target && positionMap.has(e.source) && positionMap.has(e.target))
+    .map((e) => ({
+      source: e.source,
+      target: e.target,
+      a: positionMap.get(e.source),
+      b: positionMap.get(e.target),
+      isActive: linkedSet.has(e.source) && linkedSet.has(e.target),
+    }));
+
+  let bestCand = null;
+  let bestScore = Infinity;
 
   for (const cand of candidates) {
-    if (isFree(cand)) {
-      return { x: Math.round(cand.x), y: Math.round(cand.y) };
+    let score = 0;
+
+    // 1. Phạt cực nặng nếu đè lên bất kỳ nút nào trên sơ đồ (xét đúng hình chữ nhật bo góc của pill)
+    for (const [, p] of allEntries) {
+      const dx = Math.max(0, Math.abs(p.x - cand.x) - halfW);
+      const dy = Math.max(0, Math.abs(p.y - cand.y) - halfH);
+      const clearance = Math.hypot(dx, dy);
+      const minGap = NODE_RADIUS + 20;
+      if (clearance < minGap) {
+        score += 100000 + (minGap - clearance) * 500;
+      }
+    }
+
+    // 2. Phạt nặng nếu dây Question -> Entry cắt ngang cạnh đồ thị hoặc đi xuyên qua nút khác
+    for (const t of targets) {
+      const d = Math.hypot(t.pos.x - cand.x, t.pos.y - cand.y);
+      score += d;
+
+      for (const edge of resolvedEdges) {
+        if (edge.source === t.id || edge.target === t.id) continue;
+        if (segmentsProperlyIntersect(cand, t.pos, edge.a, edge.b)) {
+          score += edge.isActive ? 9000 : 2200;
+        }
+      }
+
+      for (const [nid, p] of allEntries) {
+        if (targetIdSet.has(nid)) continue;
+        const distToRay = pointToSegmentDist(p, cand, t.pos);
+        const safeRayGap = NODE_RADIUS + 16;
+        if (distToRay < safeRayGap) {
+          score += 7000 + (safeRayGap - distToRay) * 80;
+        }
+      }
+    }
+
+    // 3. Ưu tiên nhẹ đặt phía trên / trên-phải nút gốc để thuận chiều đọc từ trên xuống
+    if (cand.y < tAvgY) score -= 24;
+
+    if (score < bestScore) {
+      bestScore = score;
+      bestCand = cand;
     }
   }
 
-  // Fallback chắc chắn không đè lên nút nào: đặt hẳn phía trên đỉnh toàn bộ đồ thị
-  const globalMinY = allPositions.length > 0 ? Math.min(...allPositions.map((p) => p.y)) : minY;
-  return { x: Math.round(avgX), y: Math.round(globalMinY - GAP) };
+  if (bestCand) {
+    return { x: Math.round(bestCand.x), y: Math.round(bestCand.y) };
+  }
+
+  const globalMinY = allPositions.length > 0 ? Math.min(...allPositions.map((p) => p.y)) : lMinY;
+  return { x: Math.round(tAvgX), y: Math.round(globalMinY - 125) };
 }
 
 // Ước lượng độ rộng thị giác của 1 ký tự (chữ in hoa/ký tự rộng chiếm chỗ nhiều hơn chữ thường)
 function getCharVisualWidth(ch) {
   if ('ilIjtfr1.,:;-|!()[] '.includes(ch)) return 0.56;
   if ('WM@%&'.includes(ch)) return 1.38;
+  if ('mw'.includes(ch)) return 1.24;
   if (ch >= 'A' && ch <= 'Z') return 1.18;
   if (/[À-Ý]/.test(ch)) return 1.18;
   return 0.96;
@@ -688,14 +856,31 @@ function truncateByVisualWidth(str, maxWidth) {
   return out;
 }
 
+// Chọn cỡ chữ vừa vặn trong vòng tròn nút để từ dài 1 từ (VD: Downsampling) không bị cắt nửa từ
+export function getNodeTitleFontSize(lines) {
+  const list = Array.isArray(lines) ? lines : [];
+  const maxW = list.reduce((m, line) => Math.max(m, getTextVisualWidth(line)), 0);
+  if (list.length <= 1) {
+    if (maxW <= 9.2) return 10;
+    if (maxW <= 10.6) return 9;
+    return 8.1;
+  }
+  if (maxW <= 9.4) return 10;
+  if (maxW <= 10.8) return 9;
+  return 8.4;
+}
+
 // Chia tiêu đề nút thành tối đa 2 dòng cân đối có khoảng thở trong vòng tròn
 export function wrapNodeTitle(rawTitle) {
   const clean = String(rawTitle || '').trim() || 'Chưa đặt tên';
-  const MAX_WIDTH = 9.0;
+  const MAX_WIDTH = 9.2;
+  const SINGLE_WORD_MAX = 12.2;
   if (getTextVisualWidth(clean) <= MAX_WIDTH) return [clean];
 
   const words = clean.split(/\s+/);
   if (words.length === 1) {
+    // Giữ nguyên từ đơn dài tối đa ~12 ký tự (như Downsampling) trên 1 dòng rồi tự co cỡ chữ nhẹ
+    if (getTextVisualWidth(clean) <= SINGLE_WORD_MAX) return [clean];
     let line1 = '';
     let acc = 0;
     let splitIdx = 0;
@@ -718,7 +903,8 @@ export function wrapNodeTitle(rawTitle) {
   let line2 = '';
   for (const w of words) {
     if (!line1) {
-      line1 = getTextVisualWidth(w) > MAX_WIDTH ? truncateByVisualWidth(w, MAX_WIDTH) : w;
+      line1 =
+        getTextVisualWidth(w) > SINGLE_WORD_MAX ? truncateByVisualWidth(w, SINGLE_WORD_MAX) : w;
     } else if (!line2 && getTextVisualWidth(`${line1} ${w}`) <= MAX_WIDTH) {
       line1 += ` ${w}`;
     } else {
@@ -727,8 +913,8 @@ export function wrapNodeTitle(rawTitle) {
   }
 
   if (!line2) return [line1];
-  if (getTextVisualWidth(line2) > MAX_WIDTH) {
-    line2 = truncateByVisualWidth(line2, MAX_WIDTH);
+  if (getTextVisualWidth(line2) > SINGLE_WORD_MAX) {
+    line2 = truncateByVisualWidth(line2, SINGLE_WORD_MAX);
   }
   return [line1, line2];
 }

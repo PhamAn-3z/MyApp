@@ -3800,7 +3800,7 @@ input:user-invalid {
   pointer-events: none;
 }
 
-/* Node Question màu vàng (ẩn mặc định, chỉ hiện khi bật 1 câu hỏi) */
+/* Thẻ Question màu vàng dạng viên thuốc (ẩn mặc định, khác hẳn hình tròn nút thuật ngữ) */
 .mm-q-edges-layer {
   pointer-events: none;
 }
@@ -3809,8 +3809,8 @@ input:user-invalid {
   fill: none;
   stroke: #d97706;
   stroke-width: 2;
-  stroke-dasharray: 6 4;
-  opacity: 0.88;
+  stroke-dasharray: 5 4;
+  opacity: 0.9;
 }
 
 .mm-q-node-group {
@@ -3824,41 +3824,39 @@ input:user-invalid {
 .mm-q-node-halo {
   fill: none;
   stroke: #f59e0b;
-  stroke-width: 3.5;
+  stroke-width: 3;
   opacity: 0.45;
 }
 
-.mm-q-node-circle {
+.mm-q-node-pill {
   fill: #fef08a;
   stroke: #d97706;
-  stroke-width: 4.5;
-  filter: drop-shadow(0 4px 10px rgba(217, 119, 6, 0.28));
+  stroke-width: 3;
+  filter: drop-shadow(0 4px 10px rgba(217, 119, 6, 0.26));
   transition: stroke-width 0.12s ease;
 }
 
-.mm-q-node-group:hover .mm-q-node-circle {
-  stroke-width: 5.5;
+.mm-q-node-group:hover .mm-q-node-pill {
+  stroke-width: 3.8;
+}
+
+.mm-q-node-icon-bg {
+  fill: #d97706;
+  pointer-events: none;
 }
 
 .mm-q-node-qmark {
-  fill: #92400e;
-  font-size: 16px;
+  fill: #ffffff;
+  font-size: 13px;
   font-weight: 900;
   pointer-events: none;
 }
 
 .mm-q-node-text {
   fill: #713f12;
-  font-size: 9.5px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.01em;
-  pointer-events: none;
-}
-
-.mm-q-node-note-dot {
-  fill: #b45309;
-  stroke: #ffffff;
-  stroke-width: 1.8;
   pointer-events: none;
 }
 
