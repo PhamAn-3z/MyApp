@@ -176,9 +176,26 @@ export function markdownToDocHtml(rawText) {
   return html.length > 0 ? html.join('') : '<p><br></p>';
 }
 
+// Biến cú pháp [[Tên nút]] hoặc [[Tên nút|Nhãn hiển thị]] trong HTML ghi chú Mindmap thành liên kết nhảy thẳng tới nút
+function linkifyMindmapRefs(rawHtml, resolveNodeId) {
+  const html = String(rawHtml || '');
+  if (!html.includes('[[')) return html;
+  return html.replace(/\[\[([^[\]|]+?)(?:\|([^[\]]+?))?\]\]/g, (full, rawTarget, rawAlias) => {
+    const target = String(rawTarget || '').trim();
+    if (!target) return full;
+    const label = String(rawAlias || target).trim() || target;
+    const resolvedId = typeof resolveNodeId === 'function' ? resolveNodeId(target) : '';
+    const href = resolvedId
+      ? `#node:${encodeURIComponent(resolvedId)}`
+      : `#node-title:${encodeURIComponent(target)}`;
+    return `<a href="${href}" class="mm-node-ref">${label}</a>`;
+  });
+}
+
 // Chuyển HTML tài liệu sang văn bản gọn nhẹ giúp AI đọc tiết kiệm token
 function htmlToReadableText(rawHtml) {
   return String(rawHtml || '')
+    .replace(/<a[^>]*class="[^"]*mm-node-ref[^"]*"[^>]*>([\s\S]*?)<\/a>/gi, '[[$1]]')
     .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '\n# $1\n')
     .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '\n## $1\n')
     .replace(/<li[^>]*class="[^"]*is-checked[^"]*"[^>]*>([\s\S]*?)<\/li>/gi, '- [x] $1\n')
@@ -324,6 +341,13 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
     return titleToNodeId.get(clean.toLowerCase()) || '';
   };
 
+  // Chuyển toàn bộ [[Tên nút]] trong ghi chú các nút thành liên kết nhảy thẳng tới nút sau khi đã có đủ danh sách nút
+  for (const [nid, node] of nodesById.entries()) {
+    if (node.note && node.note.includes('[[')) {
+      nodesById.set(nid, { ...node, note: linkifyMindmapRefs(node.note, resolveNodeId) });
+    }
+  }
+
   // 3. Xóa các cạnh theo ID
   const deleteEdgeIds = Array.isArray(patch?.deleteEdgeIds)
     ? patch.deleteEdgeIds.map((id) => String(id || '').trim()).filter(Boolean)
@@ -408,7 +432,11 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
       let nextNote = existing.note || '';
       if (rawQ.note !== undefined) {
         const rawNoteStr = String(rawQ.note || '').trim();
-        nextNote = rawNoteStr ? markdownToDocHtml(rawNoteStr) : '';
+        nextNote = rawNoteStr
+          ? linkifyMindmapRefs(markdownToDocHtml(rawNoteStr), resolveNodeId)
+          : '';
+      } else if (nextNote.includes('[[')) {
+        nextNote = linkifyMindmapRefs(nextNote, resolveNodeId);
       }
       const nextX = rawQ.x !== undefined
         ? (rawQ.x !== null && Number.isFinite(Number(rawQ.x)) ? Number(rawQ.x) : null)
@@ -445,7 +473,9 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
         id: newQId,
         text,
         nodeIds: resolveLinked(rawQ.nodeIds),
-        note: rawNoteStr ? markdownToDocHtml(rawNoteStr) : '',
+        note: rawNoteStr
+          ? linkifyMindmapRefs(markdownToDocHtml(rawNoteStr), resolveNodeId)
+          : '',
         noteImages: initQImages,
         x: rawQ.x !== null && rawQ.x !== undefined && Number.isFinite(Number(rawQ.x)) ? Number(rawQ.x) : null,
         y: rawQ.y !== null && rawQ.y !== undefined && Number.isFinite(Number(rawQ.y)) ? Number(rawQ.y) : null,

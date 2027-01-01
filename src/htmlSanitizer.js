@@ -64,7 +64,7 @@ export async function safeSetDocHTML(element, rawHtml) {
 export function noteToEditorHtml(rawNote) {
   const text = String(rawNote || '');
   if (!text.trim()) return '';
-  if (/<(?:p|div|h[1-3]|ul|ol|li|blockquote|pre|br|strong|em|b|i|u|s|mark|code|hr)\b/i.test(text)) {
+  if (/<(?:p|div|h[1-3]|ul|ol|li|blockquote|pre|br|strong|em|b|i|u|s|mark|code|hr|a)\b/i.test(text)) {
     return text;
   }
   const escaped = text

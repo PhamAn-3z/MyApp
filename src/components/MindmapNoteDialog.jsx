@@ -7,10 +7,14 @@ export default function MindmapNoteDialog({
   open,
   node,
   question,
+  backToQuestion = null,
+  nodeRefs = null,
   mediaUrls = {},
   mediaBusy = false,
   maxNoteImages = 12,
   onChangeNote,
+  onNavigateNodeRef,
+  onSelectQuestion,
   onAddImages,
   onRemoveImage,
   onOpenLightbox,
@@ -64,6 +68,16 @@ export default function MindmapNoteDialog({
             </>
           ) : (
             <>
+              {backToQuestion && onSelectQuestion && (
+                <button
+                  type="button"
+                  className="mm-note-dialog-back-q"
+                  onClick={() => onSelectQuestion(backToQuestion.id)}
+                  title={`Quay lại giải thích câu hỏi: ${backToQuestion.text}`}
+                >
+                  ← Question
+                </button>
+              )}
               <span
                 className="mm-note-dialog-dot"
                 style={{ background: node.color }}
@@ -108,6 +122,8 @@ export default function MindmapNoteDialog({
           syncKey={isQuestion ? `modal-q:${question.id}` : `modal:${node.id}`}
           onChange={(html) => onChangeNote?.(target.id, html)}
           onPasteImages={(files) => onAddImages?.(files)}
+          nodeRefs={nodeRefs}
+          onNavigateNodeRef={onNavigateNodeRef}
           showToolbar
           autoFocus
           placeholder={

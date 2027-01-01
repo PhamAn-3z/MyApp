@@ -1,5 +1,6 @@
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { isRichHtmlEmpty, noteToEditorHtml, safeSetDocHTML } from '../htmlSanitizer.js';
+import { normalizeText } from '../utils.js';
 
 const EMPTY_FORMATS = {
   block: 'p',
@@ -23,6 +24,8 @@ const RichTextEditor = forwardRef(function RichTextEditor(
     onChange,
     onPasteImages,
     onAnnouncement,
+    nodeRefs = null,
+    onNavigateNodeRef = null,
     showToolbar = true,
     headerSlot = null,
     emptyOutput = '',
@@ -36,6 +39,8 @@ const RichTextEditor = forwardRef(function RichTextEditor(
   ref,
 ) {
   const [formats, setFormats] = useState(EMPTY_FORMATS);
+  const [refPicker, setRefPicker] = useState(null); // null | { query, activeIdx, top, left }
+  const wrapRef = useRef(null);
   const editorRef = useRef(null);
   const toolbarRef = useRef(null);
   const editorId = useId();
@@ -43,6 +48,49 @@ const RichTextEditor = forwardRef(function RichTextEditor(
   // Tránh nạp đè DOM trong lúc người dùng đang gõ (chống nhảy con trỏ caret)
   const lastLoadedKeyRef = useRef('');
   const lastEmittedValueRef = useRef(null);
+
+  const hasNodeRefs = Array.isArray(nodeRefs) && nodeRefs.length > 0;
+
+  const filteredNodeRefs = useMemo(() => {
+    if (!refPicker || !hasNodeRefs) return [];
+    const q = normalizeText(refPicker.query);
+    const list = q
+      ? nodeRefs.filter((item) => normalizeText(item.title).includes(q))
+      : nodeRefs;
+    return list.slice(0, 8);
+  }, [refPicker, hasNodeRefs, nodeRefs]);
+
+  const decorateNodeRefLinks = useCallback(
+    (container) => {
+      if (!container || !hasNodeRefs) return;
+      const byId = new Map(nodeRefs.map((n) => [n.id, n]));
+      const byTitle = new Map(
+        nodeRefs.map((n) => [String(n.title || '').trim().toLowerCase(), n]),
+      );
+      container.querySelectorAll('a.mm-node-ref').forEach((link) => {
+        const href = link.getAttribute('href') || '';
+        let match = null;
+        if (href.startsWith('#node:')) {
+          try {
+            match = byId.get(decodeURIComponent(href.slice('#node:'.length))) || null;
+          } catch {
+            match = null;
+          }
+        }
+        if (!match) {
+          const txt = String(link.textContent || '').trim().toLowerCase();
+          match = byTitle.get(txt) || null;
+        }
+        if (match?.color) {
+          link.style.setProperty('--ref-color', match.color);
+        }
+        if (match?.title) {
+          link.title = `Nhảy tới nút ${match.title}`;
+        }
+      });
+    },
+    [hasNodeRefs, nodeRefs],
+  );
 
   useImperativeHandle(ref, () => ({
     focus() {
@@ -67,10 +115,13 @@ const RichTextEditor = forwardRef(function RichTextEditor(
 
     lastLoadedKeyRef.current = syncKey;
     lastEmittedValueRef.current = normalized;
+    setRefPicker(null);
 
     const html = noteToEditorHtml(normalized);
-    safeSetDocHTML(el, html || (emptyOutput || ''));
-  }, [value, syncKey, emptyOutput]);
+    Promise.resolve(safeSetDocHTML(el, html || (emptyOutput || ''))).then(() => {
+      decorateNodeRefLinks(el);
+    });
+  }, [value, syncKey, emptyOutput, decorateNodeRefLinks]);
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -187,6 +238,123 @@ const RichTextEditor = forwardRef(function RichTextEditor(
     refreshToolbarState();
   }, [emptyOutput, onChange, refreshToolbarState]);
 
+  // Chèn thẻ liên kết nút (reference pill) thay thế cho đoạn [[... đang gõ tại vị trí con trỏ
+  const insertNodeRefAtRange = useCallback(
+    (range, item, displayLabel = '') => {
+      const el = editorRef.current;
+      if (!el || !range || !item) return;
+      range.deleteContents();
+
+      const link = document.createElement('a');
+      link.className = 'mm-node-ref';
+      link.setAttribute('href', `#node:${encodeURIComponent(item.id)}`);
+      if (item.color) link.style.setProperty('--ref-color', item.color);
+      link.title = `Nhảy tới nút ${item.title}`;
+      link.textContent = displayLabel || item.title;
+
+      const spacer = document.createTextNode('\u00A0');
+      const frag = document.createDocumentFragment();
+      frag.appendChild(link);
+      frag.appendChild(spacer);
+      range.insertNode(frag);
+
+      const sel = window.getSelection();
+      if (sel) {
+        const nextRange = document.createRange();
+        nextRange.setStart(spacer, spacer.textContent.length);
+        nextRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nextRange);
+      }
+
+      setRefPicker(null);
+      emitInput();
+    },
+    [emitInput],
+  );
+
+  const selectNodeRefFromPicker = useCallback(
+    (item) => {
+      const el = editorRef.current;
+      const sel = window.getSelection();
+      if (!el || !sel || sel.rangeCount === 0 || !item) return;
+      const curRange = sel.getRangeAt(0);
+      if (curRange.startContainer.nodeType !== 3) return;
+      const text = curRange.startContainer.textContent || '';
+      const before = text.slice(0, curRange.startOffset);
+      const openIdx = before.lastIndexOf('[[');
+      if (openIdx < 0) return;
+
+      const replaceRange = document.createRange();
+      replaceRange.setStart(curRange.startContainer, openIdx);
+      replaceRange.setEnd(curRange.startContainer, curRange.startOffset);
+      insertNodeRefAtRange(replaceRange, item);
+    },
+    [insertNodeRefAtRange],
+  );
+
+  // Phát hiện cú pháp [[ đang gõ để hiện danh sách chọn nhanh nút hoặc tự đóng [[Tên nút]]
+  const syncRefPicker = useCallback(() => {
+    if (!hasNodeRefs) return;
+    const el = editorRef.current;
+    const wrap = wrapRef.current;
+    const sel = window.getSelection();
+    if (!el || !wrap || !sel || !sel.isCollapsed || sel.rangeCount === 0) {
+      setRefPicker(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (range.startContainer.nodeType !== 3 || !el.contains(range.startContainer)) {
+      setRefPicker(null);
+      return;
+    }
+    if (range.startContainer.parentElement?.closest?.('a.mm-node-ref')) {
+      setRefPicker(null);
+      return;
+    }
+
+    const before = (range.startContainer.textContent || '').slice(0, range.startOffset);
+
+    // Nếu người dùng tự gõ xong [[Tên nút]] -> tự biến ngay thành thẻ bấm được
+    const closedMatch = before.match(/\[\[([^[\]|]+?)(?:\|([^[\]]+?))?\]\]$/);
+    if (closedMatch) {
+      const targetStr = closedMatch[1].trim();
+      const aliasStr = closedMatch[2]?.trim() || '';
+      const found =
+        nodeRefs.find((n) => n.id === targetStr) ||
+        nodeRefs.find((n) => String(n.title || '').trim().toLowerCase() === targetStr.toLowerCase());
+      if (found) {
+        const replaceRange = document.createRange();
+        replaceRange.setStart(range.startContainer, range.startOffset - closedMatch[0].length);
+        replaceRange.setEnd(range.startContainer, range.startOffset);
+        insertNodeRefAtRange(replaceRange, found, aliasStr || found.title);
+        return;
+      }
+    }
+
+    const openMatch = before.match(/\[\[([^[\]\n]{0,40})$/);
+    if (!openMatch) {
+      setRefPicker(null);
+      return;
+    }
+
+    const wrapRect = wrap.getBoundingClientRect();
+    const caretRect = range.getBoundingClientRect();
+    const top = Math.max(32, caretRect.bottom - wrapRect.top + 6);
+    const left = Math.max(4, Math.min(caretRect.left - wrapRect.left, Math.max(4, wrapRect.width - 224)));
+    setRefPicker((prev) => ({
+      query: openMatch[1],
+      activeIdx: prev && prev.query === openMatch[1] ? prev.activeIdx : 0,
+      top,
+      left,
+    }));
+  }, [hasNodeRefs, nodeRefs, insertNodeRefAtRange]);
+
+  const handleEditorInput = useCallback(() => {
+    emitInput();
+    syncRefPicker();
+  }, [emitInput, syncRefPicker]);
+
   function focusEditorAndExec(cmd, cmdVal = null) {
     const el = editorRef.current;
     if (!el) return;
@@ -285,8 +453,34 @@ const RichTextEditor = forwardRef(function RichTextEditor(
     emitInput();
   }
 
-  // Click vào ô vuông bên trái dòng Checklist để tick / bỏ tick trực tiếp
+  // Click thẻ liên kết nút (a.mm-node-ref) để nhảy thẳng tới nút, hoặc click ô vuông Checklist để tick
   function handleEditorClick(e) {
+    const refLink = e.target?.closest?.('a.mm-node-ref');
+    if (refLink && editorRef.current?.contains(refLink)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (onNavigateNodeRef) {
+        const href = refLink.getAttribute('href') || '';
+        let id = '';
+        let title = String(refLink.textContent || '').trim();
+        if (href.startsWith('#node:')) {
+          try {
+            id = decodeURIComponent(href.slice('#node:'.length));
+          } catch {
+            id = href.slice('#node:'.length);
+          }
+        } else if (href.startsWith('#node-title:')) {
+          try {
+            title = decodeURIComponent(href.slice('#node-title:'.length));
+          } catch {
+            // giữ textContent
+          }
+        }
+        onNavigateNodeRef({ id, title });
+      }
+      return;
+    }
+
     const li = e.target?.closest?.('li.doc-check-item');
     if (!li || !editorRef.current?.contains(li)) return;
 
@@ -298,8 +492,44 @@ const RichTextEditor = forwardRef(function RichTextEditor(
     }
   }
 
-  // Phím tắt gõ nhanh kiểu Notion ngay khi bấm phím Cách (# , ## , - , 1. , [] , > )
+  // Phím tắt chọn nút từ popup [[ và gõ nhanh kiểu Notion ngay khi bấm phím Cách (# , ## , - , 1. , [] , > )
   function handleEditorKeyDown(e) {
+    if (refPicker) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setRefPicker(null);
+        return;
+      }
+      if (filteredNodeRefs.length > 0) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setRefPicker((prev) =>
+            prev ? { ...prev, activeIdx: (prev.activeIdx + 1) % filteredNodeRefs.length } : null,
+          );
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setRefPicker((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  activeIdx: (prev.activeIdx - 1 + filteredNodeRefs.length) % filteredNodeRefs.length,
+                }
+              : null,
+          );
+          return;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          const chosen = filteredNodeRefs[refPicker.activeIdx] || filteredNodeRefs[0];
+          if (chosen) selectNodeRefFromPicker(chosen);
+          return;
+        }
+      }
+    }
+
     if (e.key === 'Enter') {
       const sel = window.getSelection();
       const node = sel?.anchorNode?.nodeType === 3 ? sel.anchorNode.parentElement : sel?.anchorNode;
@@ -380,7 +610,7 @@ const RichTextEditor = forwardRef(function RichTextEditor(
   const keepSelection = (e) => e.preventDefault();
 
   return (
-    <div className={`rte-wrap ${className}`.trim()}>
+    <div ref={wrapRef} className={`rte-wrap ${className}`.trim()}>
       {showToolbar && (
         <div
           ref={toolbarRef}
@@ -541,6 +771,21 @@ const RichTextEditor = forwardRef(function RichTextEditor(
             >
               —
             </button>
+            {hasNodeRefs && (
+              <button
+                type="button"
+                className="doc-tool-btn rte-tool-ref-btn"
+                aria-label="Chèn liên kết tới nút trong sơ đồ"
+                title="Chèn tham chiếu tới 1 nút (hoặc gõ [[ )"
+                onMouseDown={keepSelection}
+                onClick={() => {
+                  focusEditorAndExec('insertText', '[[');
+                  syncRefPicker();
+                }}
+              >
+                [[ ]]
+              </button>
+            )}
           </div>
 
           <span role="separator" aria-orientation="vertical" className="doc-tool-sep" />
@@ -596,11 +841,46 @@ const RichTextEditor = forwardRef(function RichTextEditor(
         aria-multiline="true"
         aria-label={ariaLabel}
         data-placeholder={placeholder}
-        onInput={emitInput}
+        onInput={handleEditorInput}
         onClick={handleEditorClick}
         onKeyDown={handleEditorKeyDown}
         onPaste={handleEditorPaste}
+        onBlur={() => setRefPicker(null)}
       />
+
+      {refPicker && (
+        <div
+          className="rte-ref-picker"
+          role="listbox"
+          aria-label="Chọn nút để chèn liên kết"
+          style={{ top: `${refPicker.top}px`, left: `${refPicker.left}px` }}
+        >
+          {filteredNodeRefs.length > 0 ? (
+            filteredNodeRefs.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                role="option"
+                aria-selected={idx === refPicker.activeIdx}
+                className={`rte-ref-option ${idx === refPicker.activeIdx ? 'is-active' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  selectNodeRefFromPicker(item);
+                }}
+              >
+                <span
+                  className="rte-ref-dot"
+                  style={{ background: item.color || '#2563eb' }}
+                  aria-hidden="true"
+                />
+                <span className="rte-ref-title">{item.title || 'Chưa đặt tên'}</span>
+              </button>
+            ))
+          ) : (
+            <div className="rte-ref-empty">Không thấy nút khớp</div>
+          )}
+        </div>
+      )}
     </div>
   );
 });

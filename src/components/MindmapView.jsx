@@ -746,6 +746,35 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     return map;
   }, [activeMap]);
 
+  // Danh sách nút rút gọn để hỗ trợ gõ [[Tên nút]] & bấm reference nhảy thẳng tới nút trong ghi chú
+  const mapNodeRefs = useMemo(
+    () =>
+      (activeMap?.nodes || []).map((n) => ({
+        id: n.id,
+        title: n.title,
+        color: n.color,
+      })),
+    [activeMap?.nodes],
+  );
+
+  const handleNavigateNodeRef = useCallback(
+    ({ id = '', title = '' } = {}) => {
+      if (!activeMap) return;
+      let target = id ? nodesById.get(id) || null : null;
+      if (!target && title) {
+        const key = String(title).trim().toLowerCase();
+        target =
+          activeMap.nodes.find((n) => String(n.title || '').trim().toLowerCase() === key) || null;
+      }
+      if (!target) return;
+      setPickQuestionId('');
+      setConnectFromId('');
+      setConnectCursor(null);
+      setSelection({ kind: 'node', id: target.id });
+    },
+    [activeMap, nodesById],
+  );
+
   // Đếm số nút theo từng mức tiến độ 0..4 để hiển thị thanh tiến độ tổng quan
   const progressStats = useMemo(() => {
     const counts = PROGRESS_LEVELS.map(() => 0);
@@ -2859,8 +2888,10 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   syncKey={`inline-q:${selectedQuestion.id}:${noteModalCloseRev}`}
                   onChange={(html) => handleUpdateQuestion(selectedQuestion.id, { note: html })}
                   onPasteImages={handleAddNoteImages}
+                  nodeRefs={mapNodeRefs}
+                  onNavigateNodeRef={handleNavigateNodeRef}
                   showToolbar={false}
-                  placeholder="Gom phần giải thích câu hỏi, nối các thuật ngữ theo trình tự (hoặc bấm ⤢ Mở rộng)..."
+                  placeholder="Gom phần giải thích câu hỏi, gõ [[ để chèn liên kết nút (hoặc bấm ⤢ Mở rộng)..."
                   ariaLabel="Giải thích câu hỏi"
                   className="mm-note-inline-rte mm-q-note-rte"
                   editorClassName="mm-note-inline-editor"
@@ -3281,8 +3312,10 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   syncKey={`inline:${selectedNode.id}:${noteModalCloseRev}`}
                   onChange={(html) => handleUpdateNode(selectedNode.id, { note: html })}
                   onPasteImages={handleAddNoteImages}
+                  nodeRefs={mapNodeRefs}
+                  onNavigateNodeRef={handleNavigateNodeRef}
                   showToolbar={false}
-                  placeholder="Viết chi tiết, gõ - / [] / ## hoặc bấm ⤢ Mở rộng..."
+                  placeholder="Viết chi tiết, gõ [[ để trỏ tới nút khác, - / [] / ## hoặc bấm ⤢ Mở rộng..."
                   ariaLabel="Ghi chú nút"
                   className="mm-note-inline-rte"
                   editorClassName="mm-note-inline-editor"
@@ -3776,6 +3809,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         open={noteModalOpen && Boolean(selectedNode || selectedQuestion)}
         node={selectedNode}
         question={selectedQuestion}
+        backToQuestion={selectedNode && activeQuestion ? activeQuestion : null}
+        nodeRefs={mapNodeRefs}
         mediaUrls={mediaUrls}
         mediaBusy={mediaBusy}
         maxNoteImages={MAX_NOTE_IMAGES}
@@ -3786,6 +3821,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
             handleUpdateNode(targetId, { note: html });
           }
         }}
+        onNavigateNodeRef={handleNavigateNodeRef}
+        onSelectQuestion={(qId) => setSelection({ kind: 'question', id: qId })}
         onAddImages={handleAddNoteImages}
         onRemoveImage={handleRemoveNoteImage}
         onOpenLightbox={(imgObj) => setLightboxImage(imgObj)}
