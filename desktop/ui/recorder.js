@@ -18,6 +18,7 @@
   const previewCard = document.getElementById('record-preview-card');
   const previewNameEl = document.getElementById('record-preview-name');
   const previewStage = document.getElementById('record-preview-stage');
+  const previewEditBtn = document.getElementById('record-preview-edit-btn');
   const previewOpenBtn = document.getElementById('record-preview-open-btn');
   const previewRevealBtn = document.getElementById('record-preview-reveal-btn');
   const previewCloseBtn = document.getElementById('record-preview-close-btn');
@@ -293,6 +294,16 @@
       const actions = document.createElement('div');
       actions.className = 'record-file-actions';
 
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'icon-btn copy-btn';
+      editBtn.setAttribute('aria-label', `Sửa ${file.name}`);
+      editBtn.title = 'Cắt / Crop / Tốc độ / MP4↔GIF';
+      editBtn.appendChild(makeSvgIcon('M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z'));
+      editBtn.addEventListener('click', () => {
+        window.AoiEditor?.open?.(file);
+      });
+
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'icon-btn copy-btn';
@@ -352,7 +363,7 @@
         }
       });
 
-      actions.append(openBtn, revealBtn, delBtn);
+      actions.append(editBtn, openBtn, revealBtn, delBtn);
       li.append(mainBtn, actions);
       fileListEl.appendChild(li);
     }
@@ -453,6 +464,11 @@
     });
   });
 
+  previewEditBtn?.addEventListener('click', () => {
+    if (!previewFile) return;
+    window.AoiEditor?.open?.(previewFile);
+  });
+
   previewOpenBtn.addEventListener('click', () => {
     if (!previewFile) return;
     apiPost('/_aoi/record/open', { name: previewFile.name }).catch(() => {});
@@ -508,6 +524,18 @@
     }
   }
 
+  function applyEditedResult(file, files, status) {
+    if (status) recStatus = status;
+    if (Array.isArray(files)) recFiles = files;
+    setRecordStatus(file ? `Đã lưu ${file.name} (${formatBytes(file.sizeBytes)})` : '');
+    renderStatus();
+    if (file) {
+      openPreview(file);
+    } else {
+      renderFiles();
+    }
+  }
+
   // Khởi tạo giao diện tức thì từ __AOI_BOOT__
   renderStatus();
   renderFiles();
@@ -515,6 +543,7 @@
   window.AoiRecorder = {
     handleServerEvent,
     refresh,
+    applyEditedResult,
     isSelecting: () => recStatus.state === 'selecting',
     cancelSelecting: () => apiPost('/_aoi/record/stop').catch(() => {}),
   };

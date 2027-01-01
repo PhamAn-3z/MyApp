@@ -335,6 +335,19 @@
             <span id="record-preview-name" class="record-preview-name"></span>
             <div class="record-preview-actions">
               <button
+                id="record-preview-edit-btn"
+                type="button"
+                class="pill-action-btn"
+                aria-label="Sửa bản quay này"
+                title="Cắt / Crop / Đổi tốc độ / MP4↔GIF"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                </svg>
+                <span>Sửa</span>
+              </button>
+              <button
                 id="record-preview-open-btn"
                 type="button"
                 class="icon-btn copy-btn"
@@ -518,9 +531,140 @@
 
         <div id="test-race-list" class="test-race-list" aria-live="polite"></div>
       </div>
+
+      <!-- Màn hình 4: Chỉnh sửa nhanh Video / GIF (Trim, Crop, Speed, MP4 <-> GIF) -->
+      <div id="editor-view" class="view hidden" aria-label="Chỉnh sửa video và GIF" hidden>
+        <header class="topbar">
+          <div class="brand editor-brand">
+            <button
+              id="editor-back-btn"
+              type="button"
+              class="icon-btn surface-btn"
+              aria-label="Quay lại danh sách quay"
+              title="Quay lại"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 12H5" />
+                <path d="M12 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <h1 id="editor-title" class="title editor-title">Chỉnh sửa</h1>
+          </div>
+          <span id="editor-summary-badge" class="editor-summary-badge"></span>
+        </header>
+
+        <!-- Khung xem trước + lớp kéo Cắt khung (Crop) trực tiếp -->
+        <section class="card editor-stage-card">
+          <div class="editor-stage-wrap">
+            <div id="editor-media-box" class="editor-media-box">
+              <video id="editor-video" class="editor-media hidden" muted playsinline preload="auto"></video>
+              <img id="editor-gif-img" class="editor-media hidden" alt="Khung hình đang chỉnh sửa" />
+
+              <div id="editor-crop-overlay" class="editor-crop-overlay hidden">
+                <div id="editor-crop-box" class="editor-crop-box" role="group" aria-label="Khung cắt hình">
+                  <button type="button" class="crop-move-area" data-handle="move" aria-label="Kéo hoặc dùng phím mũi tên để di chuyển khung cắt"></button>
+                  <button type="button" class="crop-handle is-nw" data-handle="nw" aria-label="Kéo góc trên trái"></button>
+                  <button type="button" class="crop-handle is-ne" data-handle="ne" aria-label="Kéo góc trên phải"></button>
+                  <button type="button" class="crop-handle is-sw" data-handle="sw" aria-label="Kéo góc dưới trái"></button>
+                  <button type="button" class="crop-handle is-se" data-handle="se" aria-label="Kéo góc dưới phải"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="editor-playback-bar">
+            <button id="editor-play-btn" type="button" class="editor-play-btn" aria-label="Phát thử đoạn đã cắt">
+              <svg id="editor-play-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+              <span id="editor-play-label">Phát thử</span>
+            </button>
+
+            <span id="editor-time-readout" class="editor-time-readout">0.0s / 0.0s</span>
+
+            <button
+              id="editor-crop-toggle"
+              type="button"
+              class="editor-chip-btn"
+              aria-pressed="false"
+              title="Bật khung cắt viền trực tiếp trên hình"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+                <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+              </svg>
+              <span>Crop</span>
+            </button>
+          </div>
+
+          <!-- Thanh công cụ phụ khi bật Crop -->
+          <div id="editor-crop-bar" class="editor-crop-bar hidden">
+            <div class="editor-crop-ratios" role="radiogroup" aria-label="Tỷ lệ cắt khung">
+              <button type="button" class="editor-mini-chip" data-crop-ratio="free" role="radio" aria-checked="true">Tự do</button>
+              <button type="button" class="editor-mini-chip" data-crop-ratio="1:1" role="radio" aria-checked="false">1:1</button>
+            </div>
+            <span id="editor-crop-dims" class="editor-crop-dims"></span>
+            <button id="editor-crop-reset" type="button" class="editor-mini-chip">Đặt lại</button>
+          </div>
+        </section>
+
+        <!-- Điều chỉnh Trim + Tốc độ + Định dạng xuất -->
+        <section class="card editor-controls-card">
+          <!-- Thanh trực quan hiển thị đoạn giữ lại -->
+          <div class="editor-trim-block">
+            <div class="editor-trim-track" aria-hidden="true">
+              <div id="editor-trim-window" class="editor-trim-window"></div>
+            </div>
+
+            <div class="editor-slider-row">
+              <label for="editor-start-range" class="editor-slider-label">Đầu</label>
+              <input id="editor-start-range" class="editor-range" type="range" min="0" max="1" step="0.05" value="0" />
+              <span id="editor-start-val" class="editor-slider-val">0.0s</span>
+            </div>
+
+            <div class="editor-slider-row">
+              <label for="editor-end-range" class="editor-slider-label">Cuối</label>
+              <input id="editor-end-range" class="editor-range" type="range" min="0" max="1" step="0.05" value="1" />
+              <span id="editor-end-val" class="editor-slider-val">0.0s</span>
+            </div>
+          </div>
+
+          <!-- Tốc độ phát -->
+          <div class="editor-option-row">
+            <span class="editor-opt-label">Tốc độ</span>
+            <div class="editor-pill-group" role="radiogroup" aria-label="Tốc độ phát">
+              <button type="button" class="editor-pill-opt" data-speed="0.5" role="radio" aria-checked="false">0.5×</button>
+              <button type="button" class="editor-pill-opt" data-speed="1" role="radio" aria-checked="true">1×</button>
+              <button type="button" class="editor-pill-opt" data-speed="1.5" role="radio" aria-checked="false">1.5×</button>
+              <button type="button" class="editor-pill-opt" data-speed="2" role="radio" aria-checked="false">2×</button>
+            </div>
+          </div>
+
+          <!-- Định dạng xuất MP4 / GIF -->
+          <div class="editor-option-row">
+            <span class="editor-opt-label">Xuất ra</span>
+            <div class="editor-pill-group" role="radiogroup" aria-label="Định dạng file xuất">
+              <button type="button" class="editor-pill-opt" data-out-fmt="mp4" role="radio" aria-checked="true">MP4</button>
+              <button type="button" class="editor-pill-opt" data-out-fmt="gif" role="radio" aria-checked="false">GIF</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2 nút Lưu rõ ràng: Lưu mới (giữ gốc) hoặc Ghi đè -->
+        <div class="editor-save-row">
+          <button id="editor-save-new-btn" type="button" class="btn-secondary editor-save-new">
+            Lưu mới
+          </button>
+          <button id="editor-save-overwrite-btn" type="button" class="btn-primary editor-save-overwrite">
+            Ghi đè
+          </button>
+        </div>
+        <p id="editor-status" class="status hidden" role="status" aria-live="polite"></p>
+      </div>
     </div>
 
     <script src="app.js"></script>
     <script src="recorder.js"></script>
+    <script src="editor.js"></script>
   </body>
 </html>

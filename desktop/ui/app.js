@@ -67,6 +67,7 @@ const translateView = document.getElementById('translate-view');
 const recordView = document.getElementById('record-view');
 const settingsView = document.getElementById('settings-view');
 const testView = document.getElementById('test-view');
+const editorView = document.getElementById('editor-view');
 let lastPrimaryView = 'translate';
 
 const sourceLangEl = document.getElementById('source-lang');
@@ -501,6 +502,7 @@ function showView(viewName, { persistTab = false } = {}) {
     ['record', recordView],
     ['settings', settingsView],
     ['test', testView],
+    ['editor', editorView],
   ];
   for (const [name, el] of views) {
     if (!el) continue;
@@ -515,6 +517,10 @@ function showView(viewName, { persistTab = false } = {}) {
     tabTranslateBtn.tabIndex = onTranslate ? 0 : -1;
     tabRecordBtn.setAttribute('aria-selected', String(!onTranslate));
     tabRecordBtn.tabIndex = !onTranslate ? 0 : -1;
+  }
+
+  if (viewName !== 'editor') {
+    window.AoiEditor?.stopPlayback?.();
   }
 
   if (viewName === 'settings') {
@@ -566,6 +572,8 @@ function updateKeyIndicator(hasKey) {
   keyDot.classList.toggle('is-ready', Boolean(hasKey));
   openSettingsBtn.title = hasKey ? 'Cài đặt (đã có API Key)' : 'Cần nhập API Key';
 }
+
+window.AoiApp = { showView };
 
 openSettingsBtn.addEventListener('click', () => showView('settings'));
 backBtn.addEventListener('click', () => showView(lastPrimaryView));

@@ -41,10 +41,11 @@
 ### 5. App Windows độc lập (`desktop/`) & Chrome Extension (`extension/`)
 - **App Windows (`desktop/`, Python 3.12 + Edge WebView2):** mã nguồn độc lập 100% (không phụ thuộc `extension/`, không giả lập `chrome.*`), tích hợp 2 chế độ **Dịch** & **Quay** ngay trên thanh đầu trang:
   - **Chụp dịch sạch 100% trong RAM (`Alt + Q` hoặc nút `Chụp & Dịch`):** khung kéo chụp độc lập (`snip_overlay.py`, hỗ trợ DPI 125%/150%/4K, đa màn hình và giữ `Shift` khóa 1:1), cắt ảnh trực tiếp trong RAM rồi giải phóng ngay — **không đè Clipboard, không sinh file rác trong `Pictures\Screenshots`**.
-  - **Quay màn hình vùng chọn — MP4 / GIF (`Alt + R` hoặc tab `Quay`):**
+  - **Quay & Chỉnh sửa nhanh màn hình vùng chọn — MP4 / GIF (`Alt + R` hoặc tab `Quay`):**
     - Tái sử dụng lớp phủ chọn vùng DPI-aware (`snip_overlay.py --mode region`), hỗ trợ kéo vùng tự do hoặc **giữ `Shift` để khóa ô vuông 1:1**, ghi nhớ vị trí gần nhất (`↻ Ô cũ`) để quay lại 1 chạm.
     - Viền khung đỏ mảnh (`record_frame.py`) nằm bên ngoài vùng quay, bật xuyên chuột (`WS_EX_TRANSPARENT`) và ẩn khỏi màn hình ghi (`WDA_EXCLUDEFROMCAPTURE`) kèm thanh đếm giờ + nút **■ Dừng** nổi — **không bao giờ dính viền vào video**.
     - Bộ quay tách biệt (`recorder.py`): chụp nhanh bằng `mss`, vẽ con trỏ chuột nhẹ không rò rỉ GDI, nén thẳng **MP4 (30 fps, H.264 `yuv420p +faststart`)** hoặc **GIF (15 fps, 2-pass `palettegen/paletteuse`)** qua `ffmpeg` đóng gói gọn trong `.venv` (không tràn RAM), mặc định lưu vào `Videos\AoiMinato` (cho đổi thư mục, xem preview trực tiếp, mở ngoài, hiện trong Explorer hoặc xóa 2 chạm).
+    - **Trình chỉnh sửa Video / GIF đơn giản (`video_editor.py` & `ui/editor.js`):** bấm nút **`Sửa` (`✎`)** trên bản quay bất kỳ để **Cắt đầu/cuối (Trim)** (hỗ trợ xem trước khung hình chính xác từng giây cho cả MP4 lẫn GIF), **Cắt khung hình (Crop)** trực tiếp trên màn hình xem trước (Tự do hoặc khóa **1:1**), **Đổi tốc độ phát (`0.5× · 1× · 1.5× · 2×`)**, **Chuyển đổi `MP4 ↔ GIF`**, và xuất an toàn nguyên tử bằng 2 nút **`Lưu mới`** (giữ file gốc) hoặc **`Ghi đè`**.
   - **Tự động dịch từ `Win + Shift + S` (song song):** theo dõi Win32 Clipboard siêu nhẹ (có nút bật/tắt ngay trên giao diện), kèm dán thủ công `📋` / `Ctrl + V` / kéo thả file ảnh.
   - Nút **Ghim** giữ cửa sổ luôn nổi trên cùng (Always on Top), lưu API Key & cài đặt tại `%APPDATA%\AoiMinatoTranslator\storage.json`.
   - Hỗ trợ hiển thị **Hiragana (Furigana)**, **phân tích Ngữ pháp & Kanji** theo yêu cầu, chuỗi 5 model dự phòng tự động.
@@ -91,8 +92,9 @@ MyApp/
 │   ├── snip_overlay.py         # Khung kéo chọn vùng DPI-aware trong RAM (chụp dịch & chọn ô quay, giữ Shift khóa 1:1)
 │   ├── recorder.py             # Bộ quay màn hình vùng chọn (mss + ffmpeg MP4 30fps / GIF 15fps 2-pass palette)
 │   ├── record_frame.py         # Viền khung quay xuyên chuột (ẩn khỏi video) + thanh đếm giờ & nút Dừng nổi
+│   ├── video_editor.py         # Chỉnh sửa nhanh Video/GIF (Trim, Crop, Speed 0.5x–2x, MP4 <-> GIF, lưu an toàn)
 │   ├── assets/                 # Biểu tượng app riêng của bản Windows
-│   ├── ui/                     # Giao diện & logic JS riêng (index.html, styles.css, app.js, recorder.js — 0% chrome.*)
+│   ├── ui/                     # Giao diện & logic JS riêng (index.html, styles.css, app.js, recorder.js, editor.js)
 │   ├── launch.vbs              # Mở app ẩn cửa sổ dòng lệnh đen
 │   ├── create-shortcut.ps1     # Tạo shortcut "Aoi Minato Dịch" ra màn hình Desktop Windows
 │   └── requirements.txt        # Thư viện Python (pywebview, Pillow, mss, imageio-ffmpeg)

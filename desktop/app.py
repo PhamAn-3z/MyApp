@@ -34,6 +34,7 @@ import webview
 from PIL import Image, ImageGrab
 
 from recorder import ScreenRecorder
+import video_editor
 
 DESKTOP_DIR = Path(__file__).resolve().parent
 UI_DIR = DESKTOP_DIR / 'ui'
@@ -642,6 +643,40 @@ def make_handler(state: DesktopState):
                 self._send_media_file(target_media)
                 return
 
+            if path.startswith('/_aoi/record/info/'):
+                if not self._is_authorized(parsed):
+                    self._send_json({'ok': False, 'error': 'Unauthorized'}, HTTPStatus.UNAUTHORIZED)
+                    return
+                filename = urllib.parse.unquote(path[len('/_aoi/record/info/'):])
+                target_media = state.recorder.resolve_safe_file(filename)
+                if target_media is None:
+                    self._send_json({'ok': False, 'error': 'File không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                    return
+                try:
+                    info = video_editor.probe_media(target_media)
+                    self._send_json({'ok': True, 'info': info})
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không đọc được thông tin file: {err}'}, HTTPStatus.BAD_REQUEST)
+                return
+
+            if path.startswith('/_aoi/record/frame/'):
+                if not self._is_authorized(parsed):
+                    self._send_json({'ok': False, 'error': 'Unauthorized'}, HTTPStatus.UNAUTHORIZED)
+                    return
+                filename = urllib.parse.unquote(path[len('/_aoi/record/frame/'):])
+                target_media = state.recorder.resolve_safe_file(filename)
+                if target_media is None or target_media.suffix.lower() != '.gif':
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                qs = urllib.parse.parse_qs(parsed.query)
+                try:
+                    t_sec = float((qs.get('t') or ['0'])[0])
+                    jpeg = video_editor.extract_gif_frame_jpeg(target_media, t_sec)
+                    self._send_bytes(jpeg, 'image/jpeg')
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': str(err)}, HTTPStatus.BAD_REQUEST)
+                return
+
             # 3. Trang chính: đọc desktop/ui/index.html và truyền dữ liệu khởi tạo __AOI_BOOT__
             if path in ('/', '/index.html'):
                 html = (UI_DIR / 'index.html').read_text(encoding='utf-8')
@@ -841,6 +876,35 @@ def make_handler(state: DesktopState):
                     })
                 else:
                     self._send_json({'ok': False, 'error': 'File không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                return
+
+            if path == '/_aoi/record/edit':
+                name = str(body.get('name', ''))
+                target_media = state.recorder.resolve_safe_file(name)
+                if target_media is None:
+                    self._send_json({'ok': False, 'error': 'File nguồn không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                    return
+                try:
+                    out_path = video_editor.edit_media(
+                        target_media,
+                        start_sec=float(body.get('start', 0.0)),
+                        end_sec=None if body.get('end') is None else float(body['end']),
+                        speed=float(body.get('speed', 1.0)),
+                        crop=body.get('crop'),
+                        output_fmt=body.get('outputFmt'),
+                        overwrite=bool(body.get('overwrite', False)),
+                    )
+                    file_meta = state.recorder.build_file_meta(out_path)
+                    self._send_json({
+                        'ok': True,
+                        'file': file_meta,
+                        'files': state.recorder.list_recordings(),
+                        'status': state.recorder.get_status(),
+                    })
+                except ValueError as err:
+                    self._send_json({'ok': False, 'error': str(err)}, HTTPStatus.BAD_REQUEST)
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Lỗi chỉnh sửa: {err}'}, HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
 
             self._send_json({'ok': False, 'error': 'Không tìm thấy lệnh.'}, HTTPStatus.NOT_FOUND)

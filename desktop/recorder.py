@@ -593,7 +593,7 @@ class ScreenRecorder:
 
         saved_meta: dict[str, Any] | None = None
         if not error_msg and final_path.is_file():
-            saved_meta = self._build_file_meta(final_path)
+            saved_meta = self.build_file_meta(final_path)
 
         with self._lock:
             self.state = 'idle'
@@ -615,7 +615,7 @@ class ScreenRecorder:
         else:
             self._emit_state({'error': error_msg or 'Đã hủy quay.'})
 
-    def _build_file_meta(self, file_path: Path) -> dict[str, Any]:
+    def build_file_meta(self, file_path: Path) -> dict[str, Any]:
         stat = file_path.stat()
         return {
             'name': file_path.name,
@@ -644,7 +644,7 @@ class ScreenRecorder:
             return []
 
         entries.sort(key=lambda item: item[0], reverse=True)
-        return [self._build_file_meta(p) for _, p in entries[:limit]]
+        return [self.build_file_meta(p) for _, p in entries[:limit]]
 
     def resolve_safe_file(self, filename: str) -> Path | None:
         name = str(filename or '').strip()
