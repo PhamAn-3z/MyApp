@@ -3848,7 +3848,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
             <img
               src={lightboxImage.url}
               alt={lightboxImage.title}
-              className="mm-lightbox-img"
+              className={`mm-lightbox-img ${lightboxImage.kind === 'avatar' ? 'is-avatar' : ''}`}
             />
           </div>
         )}

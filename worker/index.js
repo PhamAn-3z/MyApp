@@ -278,6 +278,28 @@ function sanitizeSvgMarkup(rawSvg) {
     svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
   }
 
+  // Đảm bảo SVG luôn có width/height tường minh theo viewBox (tối thiểu rộng 960px để phóng to rõ nét trong Lightbox)
+  const openTagMatch = svg.match(/<svg\b[^>]*>/i);
+  if (openTagMatch) {
+    const openTag = openTagMatch[0];
+    const hasW = /\bwidth\s*=/i.test(openTag);
+    const hasH = /\bheight\s*=/i.test(openTag);
+    const vbMatch = openTag.match(/\bviewBox\s*=\s*["']\s*[-.\d]+[\s,]+[-.\d]+[\s,]+([.\d]+)[\s,]+([.\d]+)\s*["']/i);
+    if ((!hasW || !hasH) && vbMatch) {
+      const vbW = Number(vbMatch[1]);
+      const vbH = Number(vbMatch[2]);
+      if (vbW > 0 && vbH > 0) {
+        const scale = vbW < 960 ? 960 / vbW : 1;
+        const w = Math.round(vbW * scale);
+        const h = Math.round(vbH * scale);
+        let patchedTag = openTag;
+        if (!hasW) patchedTag = patchedTag.replace(/<svg\b/i, `<svg width="${w}"`);
+        if (!hasH) patchedTag = patchedTag.replace(/<svg\b/i, `<svg height="${h}"`);
+        svg = patchedTag + svg.slice(openTag.length);
+      }
+    }
+  }
+
   return svg.trim();
 }
 
