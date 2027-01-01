@@ -3761,20 +3761,6 @@ input:user-invalid {
   pointer-events: none;
 }
 
-.mm-node-note-dot {
-  fill: #f59e0b;
-  stroke: #ffffff;
-  stroke-width: 1.8;
-  pointer-events: none;
-}
-
-.mm-edge-note-dot {
-  fill: #f59e0b;
-  stroke: #ffffff;
-  stroke-width: 1.5;
-  pointer-events: none;
-}
-
 .mm-rel-note-dot {
   width: 6px;
   height: 6px;

@@ -39,7 +39,6 @@ import {
   wrapNodeTitle,
 } from '../mindmapGraph.js';
 import { computeReadableGraphLayout } from '../../shared/mindmapLayout.js';
-import { isRichHtmlEmpty } from '../htmlSanitizer.js';
 import { loadLastRoute, normalizeText, saveLastRoute } from '../utils.js';
 import MindmapLibrary from './MindmapLibrary.jsx';
 import MindmapNoteDialog from './MindmapNoteDialog.jsx';
@@ -2400,8 +2399,6 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     highlightedNodeIds &&
                     (!highlightedNodeIds.has(edge.source) || !highlightedNodeIds.has(edge.target));
 
-                  const hasEdgeNote = Boolean(edge.note && edge.note.trim());
-
                   return (
                     <g
                       key={edge.id}
@@ -2415,39 +2412,27 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                         className="mm-edge-line"
                         markerEnd={isActive ? 'url(#mm-arrow-active)' : 'url(#mm-arrow)'}
                       />
-                      {(edge.type || hasEdgeNote) && (
+                      {edge.type && (
                         <g
                           transform={`translate(${geom.labelX}, ${geom.labelY}) rotate(${geom.labelAngle})`}
                           className="mm-edge-label-wrap"
                         >
-                          {edge.type && (
-                            <>
-                              <text
-                                className="mm-edge-label-halo"
-                                textAnchor="middle"
-                                dominantBaseline="central"
-                                y="-1"
-                              >
-                                {edge.type}
-                              </text>
-                              <text
-                                className="mm-edge-label"
-                                textAnchor="middle"
-                                dominantBaseline="central"
-                                y="-1"
-                              >
-                                {edge.type}
-                              </text>
-                            </>
-                          )}
-                          {hasEdgeNote && (
-                            <circle
-                              className="mm-edge-note-dot"
-                              cx="0"
-                              cy={edge.type ? -10 : 0}
-                              r="3.4"
-                            />
-                          )}
+                          <text
+                            className="mm-edge-label-halo"
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            y="-1"
+                          >
+                            {edge.type}
+                          </text>
+                          <text
+                            className="mm-edge-label"
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            y="-1"
+                          >
+                            {edge.type}
+                          </text>
                         </g>
                       )}
                     </g>
@@ -2502,10 +2487,6 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   const progressMeta = getProgressMeta(progressLevel);
                   const textFallback = getContrastTextHex(progressMeta.fill);
                   const avatarUrl = node.imageId ? mediaUrls[node.imageId] : '';
-                  const hasNoteContent = Boolean(
-                    !isRichHtmlEmpty(node.note) ||
-                      (Array.isArray(node.noteImages) && node.noteImages.length > 0),
-                  );
                   const captionText = truncateCaption(node.title, 18);
 
                   return (
@@ -2611,16 +2592,6 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                             )}
                           </text>
                         </>
-                      )}
-
-                      {/* Chấm chỉ báo nhỏ khi nút có ghi chú hoặc ảnh nội dung */}
-                      {hasNoteContent && (
-                        <circle
-                          className="mm-node-note-dot"
-                          cx={NODE_RADIUS * 0.72}
-                          cy={-NODE_RADIUS * 0.72}
-                          r="4.5"
-                        />
                       )}
 
                       {/* Khi nút có ảnh đại diện -> đặt tiêu đề gọn phía dưới vòng tròn */}
