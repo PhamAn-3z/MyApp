@@ -3631,11 +3631,7 @@ input:user-invalid {
 }
 
 .mm-edge-group.is-dimmed {
-  opacity: 0.16;
-}
-
-.mm-edge-group.is-hidden-for-question {
-  opacity: 0;
+  opacity: 0.12;
   pointer-events: none;
 }
 
@@ -3690,7 +3686,7 @@ input:user-invalid {
 }
 
 .mm-node-group.is-dimmed {
-  opacity: 0.24;
+  opacity: 0.12;
 }
 
 .mm-node-halo {
@@ -3802,10 +3798,20 @@ input:user-invalid {
   stroke-width: 2;
   stroke-dasharray: 5 4;
   opacity: 0.9;
+  transition: opacity 0.16s ease;
+}
+
+.mm-q-edge-line.is-dimmed {
+  opacity: 0.12;
 }
 
 .mm-q-node-group {
   cursor: grab;
+  transition: opacity 0.16s ease;
+}
+
+.mm-q-node-group.is-dimmed {
+  opacity: 0.12;
 }
 
 .mm-q-node-group:active {

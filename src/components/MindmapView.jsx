@@ -790,19 +790,16 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     [mapQuestions, pickQuestionId],
   );
 
-  // Chế độ F0 -> F1: khi đang chọn thẻ Question (hoặc đang chọn nút cho câu hỏi) thì chỉ hiện các mũi tên vàng từ Question -> F1
-  const showQuestionF1Arrows = Boolean(selectedQuestion || pickQuestion);
-
   const activeQuestionNodeSet = useMemo(
     () => (activeQuestion ? new Set(activeQuestion.nodeIds || []) : null),
     [activeQuestion],
   );
 
-  // Đánh dấu các nút mờ đi chỉ khi đang lọc Nhãn, Tiến độ, Câu hỏi hoặc Tìm kiếm
-  const highlightedNodeIds = useMemo(() => {
+  // Lọc thuần theo Nhãn, Tiến độ hoặc ô Tìm kiếm (chỉ dùng khi chưa chọn F0)
+  const filterMatchedNodeIds = useMemo(() => {
     if (!activeMap) return null;
     const q = normalizeText(searchQuery);
-    if (!activeLabelFilter && activeProgressFilter === null && !activeQuestionNodeSet && !q) {
+    if (!activeLabelFilter && activeProgressFilter === null && !q) {
       return null;
     }
 
@@ -811,16 +808,79 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       const matchLabel = !activeLabelFilter || String(n.label || '').trim() === activeLabelFilter;
       const matchProgress =
         activeProgressFilter === null || normalizeProgress(n.progress) === activeProgressFilter;
-      const matchQuestion = !activeQuestionNodeSet || activeQuestionNodeSet.has(n.id);
       const matchSearch =
         !q ||
         normalizeText(n.title).includes(q) ||
         normalizeText(n.label).includes(q) ||
         normalizeText(n.note).includes(q);
-      if (matchLabel && matchProgress && matchQuestion && matchSearch) matched.add(n.id);
+      if (matchLabel && matchProgress && matchSearch) matched.add(n.id);
     }
     return matched;
-  }, [activeMap, activeLabelFilter, activeProgressFilter, activeQuestionNodeSet, searchQuery]);
+  }, [activeMap, activeLabelFilter, activeProgressFilter, searchQuery]);
+
+  // 1 quy tắc hiển thị duy nhất: chọn F0 -> chỉ hiện rõ F0 + F1 (2 chiều nối trực tiếp) & dây nối giữa chúng; phần còn lại mờ ~12%
+  const f0Visibility = useMemo(() => {
+    if (!activeMap || connectFromId) return null;
+
+    if (pickQuestion) {
+      return {
+        nodeIds: null,
+        edgeIds: new Set(),
+        showQuestion: true,
+        questionEdgeTargets: new Set(pickQuestion.nodeIds || []),
+      };
+    }
+
+    if (selectedQuestion) {
+      const f1 = new Set(selectedQuestion.nodeIds || []);
+      return {
+        nodeIds: f1,
+        edgeIds: new Set(),
+        showQuestion: true,
+        questionEdgeTargets: f1,
+      };
+    }
+
+    if (selectedNode) {
+      const visibleNodes = new Set([selectedNode.id]);
+      const visibleEdges = new Set();
+      for (const e of activeMap.edges) {
+        if (e.source === selectedNode.id || e.target === selectedNode.id) {
+          visibleEdges.add(e.id);
+          visibleNodes.add(e.source);
+          visibleNodes.add(e.target);
+        }
+      }
+      const linkedToActiveQ = Boolean(
+        activeQuestion && (activeQuestion.nodeIds || []).includes(selectedNode.id),
+      );
+      return {
+        nodeIds: visibleNodes,
+        edgeIds: visibleEdges,
+        showQuestion: linkedToActiveQ,
+        questionEdgeTargets: linkedToActiveQ ? new Set([selectedNode.id]) : new Set(),
+      };
+    }
+
+    if (selectedEdge) {
+      return {
+        nodeIds: new Set([selectedEdge.source, selectedEdge.target]),
+        edgeIds: new Set([selectedEdge.id]),
+        showQuestion: false,
+        questionEdgeTargets: new Set(),
+      };
+    }
+
+    return null;
+  }, [
+    activeMap,
+    connectFromId,
+    pickQuestion,
+    selectedQuestion,
+    selectedNode,
+    selectedEdge,
+    activeQuestion,
+  ]);
 
   // --- Các hành động CRUD thư mục, sơ đồ, nút, cạnh ---
 
@@ -1849,10 +1909,10 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
           : 'Máy';
 
   const hasActiveFilter = Boolean(
-    activeLabelFilter || activeProgressFilter !== null || activeQuestion || searchQuery.trim(),
+    activeLabelFilter || activeProgressFilter !== null || searchQuery.trim(),
   );
   const noFilterMatches = Boolean(
-    highlightedNodeIds && highlightedNodeIds.size === 0 && !pickQuestion,
+    filterMatchedNodeIds && filterMatchedNodeIds.size === 0 && !pickQuestion && !f0Visibility,
   );
   const overviewNodes = activeQuestion
     ? (activeMap?.nodes || []).filter((n) => activeQuestionNodeSet?.has(n.id))
@@ -2379,7 +2439,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   />
                 )}
 
-                {/* Lớp 1: Các mũi tên quan hệ (Edges) — tự ẩn sạch khi đang ở chế độ F0 -> F1 của Question */}
+                {/* Lớp 1: Các mũi tên quan hệ (Edges) — áp dụng chung 1 quy tắc F0 -> F1 */}
                 {activeMap?.edges.map((edge) => {
                   const geom = edgeGeometries.get(edge.id);
                   if (!geom) return null;
@@ -2389,14 +2449,18 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     selectedNode &&
                     (edge.source === selectedNode.id || edge.target === selectedNode.id);
                   const isActive = isSelected || touchesSelectedNode;
-                  const isDimmed =
-                    highlightedNodeIds &&
-                    (!highlightedNodeIds.has(edge.source) || !highlightedNodeIds.has(edge.target));
+                  const isDimmed = f0Visibility
+                    ? !f0Visibility.edgeIds.has(edge.id)
+                    : Boolean(
+                        filterMatchedNodeIds &&
+                          (!filterMatchedNodeIds.has(edge.source) ||
+                            !filterMatchedNodeIds.has(edge.target)),
+                      );
 
                   return (
                     <g
                       key={edge.id}
-                      className={`mm-edge-group ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''} ${showQuestionF1Arrows ? 'is-hidden-for-question' : ''}`}
+                      className={`mm-edge-group ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                       onClick={(e) => handleEdgeClick(e, edge.id)}
                     >
                       {/* Vùng chạm rộng 18px ẩn để bấm chọn cạnh dễ dàng trên iPhone */}
@@ -2433,8 +2497,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   );
                 })}
 
-                {/* Lớp 1b: Các mũi tên vàng F0 (Question) -> F1 (thuật ngữ của câu hỏi), chỉ hiện khi đang chọn Question */}
-                {activeQuestion && activeQuestionPos && showQuestionF1Arrows && (
+                {/* Lớp 1b: Các mũi tên vàng từ thẻ Question (F0) tới F1 của câu hỏi */}
+                {activeQuestion && activeQuestionPos && (
                   <g className="mm-q-edges-layer" aria-hidden="true">
                     {(Array.isArray(activeQuestion.nodeIds) ? activeQuestion.nodeIds : []).map((nid) => {
                       const targetPos = positionMap.get(nid);
@@ -2455,10 +2519,13 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                       const uy = dy / dist;
                       const x2 = targetPos.x - ux * (NODE_RADIUS + 8);
                       const y2 = targetPos.y - uy * (NODE_RADIUS + 8);
+                      const isQEdgeDimmed = f0Visibility
+                        ? !f0Visibility.questionEdgeTargets.has(nid)
+                        : true;
                       return (
                         <line
                           key={`q-edge-${nid}`}
-                          className="mm-q-edge-line"
+                          className={`mm-q-edge-line ${isQEdgeDimmed ? 'is-dimmed' : ''}`}
                           x1={startPt.x}
                           y1={startPt.y}
                           x2={x2}
@@ -2475,7 +2542,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   const pos = positionMap.get(node.id) || { x: node.x, y: node.y, pinned: node.pinned };
                   const isSelected = selection?.kind === 'node' && selection.id === node.id;
                   const isConnectSource = connectFromId === node.id;
-                  const isDimmed = Boolean(highlightedNodeIds && !highlightedNodeIds.has(node.id));
+                  const isDimmed = f0Visibility
+                    ? Boolean(f0Visibility.nodeIds && !f0Visibility.nodeIds.has(node.id))
+                    : Boolean(filterMatchedNodeIds && !filterMatchedNodeIds.has(node.id));
                   const lines = wrapNodeTitle(node.title);
                   const progressLevel = normalizeProgress(node.progress);
                   const progressMeta = getProgressMeta(progressLevel);
@@ -2611,15 +2680,16 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   );
                 })}
 
-                {/* Lớp 3: Thẻ Question màu vàng dạng viên thuốc (ẩn mặc định, khác hẳn hình tròn nút thuật ngữ) */}
+                {/* Lớp 3: Thẻ Question màu vàng dạng viên thuốc (ẩn mặc định, tuân theo đúng quy tắc F0 -> F1) */}
                 {activeQuestion && activeQuestionPos && (() => {
                   const isQSelected =
                     selection?.kind === 'question' && selection.id === activeQuestion.id;
+                  const isQDimmed = Boolean(f0Visibility && !f0Visibility.showQuestion);
                   const halfW = QUESTION_PILL_W / 2;
                   const halfH = QUESTION_PILL_H / 2;
                   return (
                     <g
-                      className={`mm-q-node-group ${isQSelected ? 'is-selected' : ''}`}
+                      className={`mm-q-node-group ${isQSelected ? 'is-selected' : ''} ${isQDimmed ? 'is-dimmed' : ''}`}
                       transform={`translate(${activeQuestionPos.x}, ${activeQuestionPos.y})`}
                       onPointerDown={(e) => handleQuestionNodePointerDown(e, activeQuestion.id)}
                     >
