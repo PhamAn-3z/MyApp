@@ -929,6 +929,26 @@ def make_handler(state: DesktopState):
                     self._send_json({'ok': False, 'error': f'Không dò được vòng lặp: {err}'}, HTTPStatus.BAD_REQUEST)
                 return
 
+            if path == '/_aoi/record/detect-fps':
+                name = str(body.get('name', ''))
+                target_media = state.recorder.resolve_safe_file(name)
+                if target_media is None:
+                    self._send_json({'ok': False, 'error': 'File nguồn không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                    return
+                try:
+                    result = video_editor.detect_effective_fps(
+                        target_media,
+                        start_sec=float(body.get('start', 0.0)),
+                        end_sec=None if body.get('end') is None else float(body['end']),
+                        start_frame=None if body.get('startFrame') is None else int(body['startFrame']),
+                        end_frame=None if body.get('endFrame') is None else int(body['endFrame']),
+                        crop=body.get('crop'),
+                    )
+                    self._send_json({'ok': True, 'result': result})
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không dò được FPS: {err}'}, HTTPStatus.BAD_REQUEST)
+                return
+
             if path == '/_aoi/record/edit':
                 name = str(body.get('name', ''))
                 target_media = state.recorder.resolve_safe_file(name)
@@ -936,6 +956,7 @@ def make_handler(state: DesktopState):
                     self._send_json({'ok': False, 'error': 'File nguồn không tồn tại.'}, HTTPStatus.NOT_FOUND)
                     return
                 try:
+                    raw_target_fps = body.get('targetFps')
                     out_path = video_editor.edit_media(
                         target_media,
                         start_sec=float(body.get('start', 0.0)),
@@ -946,6 +967,8 @@ def make_handler(state: DesktopState):
                         crop=body.get('crop'),
                         output_fmt=body.get('outputFmt'),
                         overwrite=bool(body.get('overwrite', False)),
+                        target_fps=None if raw_target_fps is None else float(raw_target_fps),
+                        auto_fps=bool(body.get('autoFps', False)),
                     )
                     file_meta = state.recorder.register_or_build_meta(out_path)
                     self._send_json({

@@ -40,6 +40,10 @@
 
   const speedBtns = [...document.querySelectorAll('[data-speed]')];
   const outFmtBtns = [...document.querySelectorAll('[data-out-fmt]')];
+  const fpsDefaultBtn = document.getElementById('editor-fps-default-btn');
+  const fpsAutoBtn = document.getElementById('editor-fps-auto-btn');
+  const fpsModeBtns = [fpsDefaultBtn, fpsAutoBtn].filter(Boolean);
+  const fpsHintEl = document.getElementById('editor-fps-hint');
   const saveNewBtn = document.getElementById('editor-save-new-btn');
   const saveOverwriteBtn = document.getElementById('editor-save-overwrite-btn');
   const statusEl = document.getElementById('editor-status');
@@ -53,6 +57,9 @@
     endFrame: 0,
     speed: 1,
     outFmt: 'mp4',
+    fpsMode: 'default', // 'default' | 'auto'
+    fpsResult: null, // { effectiveFps, recommendedGifFps, containerFps, totalFrames, uniqueFrames, duplicateFrames, duplicateRatio, isStatic }
+    detectingFps: false,
     cropEnabled: false,
     cropRatio: 'free', // 'free' | '1:1'
     crop: { x: 0, y: 0, w: 1, h: 1 },
@@ -103,10 +110,37 @@
     loopHintEl.classList.toggle('is-warn', isWarn);
   }
 
+  function setFpsHint(text, isWarn = false) {
+    if (!fpsHintEl) return;
+    if (!text) {
+      fpsHintEl.textContent = '';
+      fpsHintEl.classList.add('hidden');
+      fpsHintEl.classList.remove('is-warn');
+      return;
+    }
+    fpsHintEl.textContent = text;
+    fpsHintEl.classList.remove('hidden');
+    fpsHintEl.classList.toggle('is-warn', isWarn);
+  }
+
+  function fmtFps(val) {
+    const n = Number(val) || 0;
+    return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
+  }
+
+  function resetFpsDetection() {
+    if (!state.fpsResult) return;
+    state.fpsResult = null;
+    setFpsHint('');
+    renderOptionsUI();
+    renderSummary();
+  }
+
   function resetLoopCandidates() {
     state.loopCandidates = [];
     state.loopIndex = -1;
     setLoopHint('');
+    resetFpsDetection();
   }
 
   function fmtSec(sec) {
@@ -192,10 +226,15 @@
     const outDur = Math.max(0.05, (state.end - state.start) / state.speed);
     const dims = getOutputDimensions();
     const dimText = dims.w && dims.h ? ` · ${dims.w}×${dims.h}` : '';
-    const frameText = isGifExactMode()
-      ? ` · ${Math.max(1, state.endFrame - state.startFrame + 1)}f`
-      : '';
-    summaryBadgeEl.textContent = `${outDur.toFixed(1)}s${frameText}${dimText}`;
+    let midText = '';
+    if (state.fpsMode === 'auto' && state.fpsResult) {
+      const cap = state.outFmt === 'gif' ? 30 : 60;
+      const outFps = Math.max(1, Math.min(cap, Number(state.fpsResult.effectiveFps || 15) * state.speed));
+      midText = ` · ${fmtFps(Math.round(outFps * 10) / 10)}fps`;
+    } else if (isGifExactMode()) {
+      midText = ` · ${Math.max(1, state.endFrame - state.startFrame + 1)}f`;
+    }
+    summaryBadgeEl.textContent = `${outDur.toFixed(1)}s${midText}${dimText}`;
     if (dims.w && dims.h) {
       cropDimsEl.textContent = `${dims.w} × ${dims.h}`;
     }
@@ -257,8 +296,52 @@
     renderSummary();
   }
 
+  function renderFpsUI(busy) {
+    if (!fpsDefaultBtn || !fpsAutoBtn) return;
+    const srcFmt = state.info?.fmt || state.file?.fmt || 'mp4';
+    if (srcFmt === 'gif' && state.outFmt === 'gif') {
+      fpsDefaultBtn.textContent = 'Gốc';
+    } else if (state.outFmt === 'gif') {
+      fpsDefaultBtn.textContent = '15 fps';
+    } else {
+      fpsDefaultBtn.textContent = '30 fps';
+    }
+
+    if (state.detectingFps) {
+      fpsAutoBtn.textContent = 'Đang dò...';
+    } else if (state.fpsResult) {
+      const cap = state.outFmt === 'gif' ? 30 : 60;
+      const shown = Math.max(1, Math.min(cap, Number(state.fpsResult.effectiveFps || 15)));
+      fpsAutoBtn.textContent = `Tự động · ${fmtFps(shown)}`;
+    } else {
+      fpsAutoBtn.textContent = state.fpsMode === 'auto' ? 'Tự dò ↻' : 'Tự dò';
+    }
+
+    fpsDefaultBtn.setAttribute('aria-checked', String(state.fpsMode === 'default'));
+    fpsAutoBtn.setAttribute('aria-checked', String(state.fpsMode === 'auto'));
+    fpsDefaultBtn.disabled = busy || !state.info;
+    fpsAutoBtn.disabled = busy || !state.info;
+
+    if (state.fpsMode === 'auto' && state.fpsResult) {
+      const r = state.fpsResult;
+      if (r.isStatic) {
+        setFpsHint('Khung hình đứng yên · 1 fps', true);
+      } else if (state.outFmt === 'gif' && Number(r.effectiveFps) > 30) {
+        setFpsHint(`Thực ${fmtFps(r.effectiveFps)} fps · xuất GIF 30 fps`);
+      } else if (Number(r.duplicateRatio) >= 5) {
+        setFpsHint(
+          `Thực ${fmtFps(r.effectiveFps)} fps · bỏ ${Math.round(r.duplicateRatio)}% khung lặp (gốc ${fmtFps(r.containerFps)})`
+        );
+      } else {
+        setFpsHint(`Thực ${fmtFps(r.effectiveFps)} fps · không có khung lặp`);
+      }
+    } else {
+      setFpsHint('');
+    }
+  }
+
   function renderOptionsUI() {
-    const busy = state.saving || state.findingLoop;
+    const busy = state.saving || state.findingLoop || state.detectingFps;
     for (const btn of speedBtns) {
       btn.setAttribute('aria-checked', String(Number(btn.dataset.speed) === state.speed));
       btn.disabled = busy;
@@ -267,6 +350,7 @@
       btn.setAttribute('aria-checked', String(btn.dataset.outFmt === state.outFmt));
       btn.disabled = busy;
     }
+    renderFpsUI(busy);
     loopBtn.disabled = busy || !state.info;
     saveNewBtn.disabled = busy || !state.info;
     saveOverwriteBtn.disabled = busy || !state.info;
@@ -541,6 +625,7 @@
         ? ` · ${index + 1}/${state.loopCandidates.length} (bấm nữa đổi điểm)`
         : '';
     const isLow = cand.similarity < 85;
+    resetFpsDetection();
     setLoopHint(`Khớp ${cand.similarity}% · ${cand.frameCount} khung${cycleNote}`, isLow);
   }
 
@@ -684,9 +769,55 @@
   // Định dạng xuất MP4 / GIF
   for (const btn of outFmtBtns) {
     btn.addEventListener('click', () => {
-      if (state.saving) return;
+      if (state.saving || state.detectingFps) return;
       state.outFmt = btn.dataset.outFmt || 'mp4';
       renderOptionsUI();
+      renderSummary();
+    });
+  }
+
+  // Tự dò FPS nội dung thực & bỏ khung hình lặp
+  async function detectFps() {
+    if (!state.file || !state.info || state.detectingFps || state.saving) return;
+    state.detectingFps = true;
+    renderOptionsUI();
+    setStatus('');
+
+    try {
+      const res = await apiPost('/_aoi/record/detect-fps', {
+        name: state.file.name,
+        start: Number(state.start.toFixed(4)),
+        end: Number(state.end.toFixed(4)),
+        startFrame: isGifExactMode() ? state.startFrame : null,
+        endFrame: isGifExactMode() ? state.endFrame : null,
+        crop: getActiveCropPayload(),
+      });
+      state.fpsResult = res?.result || null;
+      if (!state.fpsResult) {
+        throw new Error('Không đọc được kết quả FPS.');
+      }
+    } catch (err) {
+      state.fpsMode = 'default';
+      state.fpsResult = null;
+      setStatus(err?.message || 'Không dò được FPS.', true);
+    } finally {
+      state.detectingFps = false;
+      renderOptionsUI();
+      renderSummary();
+    }
+  }
+
+  for (const btn of fpsModeBtns) {
+    btn.addEventListener('click', () => {
+      if (state.saving || state.findingLoop || state.detectingFps || !state.info) return;
+      const mode = btn.dataset.fpsMode === 'auto' ? 'auto' : 'default';
+      state.fpsMode = mode;
+      if (mode === 'auto' && !state.fpsResult) {
+        detectFps();
+        return;
+      }
+      renderOptionsUI();
+      renderSummary();
     });
   }
 
@@ -698,6 +829,7 @@
     setStatus(state.outFmt === 'gif' ? 'Đang xuất GIF...' : 'Đang xuất MP4...');
 
     try {
+      const isAutoFps = state.fpsMode === 'auto';
       const res = await apiPost('/_aoi/record/edit', {
         name: state.file.name,
         start: Number(state.start.toFixed(4)),
@@ -708,6 +840,8 @@
         crop: getActiveCropPayload(),
         outputFmt: state.outFmt,
         overwrite: Boolean(overwrite),
+        autoFps: isAutoFps,
+        targetFps: isAutoFps && state.fpsResult ? Number(state.fpsResult.effectiveFps) : null,
       });
       state.saving = false;
       renderOptionsUI();
@@ -737,12 +871,16 @@
     state.info = null;
     state.speed = 1;
     state.outFmt = file.fmt === 'gif' ? 'gif' : 'mp4';
+    state.fpsMode = 'default';
+    state.fpsResult = null;
+    state.detectingFps = false;
     state.cropEnabled = false;
     state.cropRatio = 'free';
     state.crop = { x: 0, y: 0, w: 1, h: 1 };
     state.saving = false;
     state.findingLoop = false;
     resetLoopCandidates();
+    setFpsHint('');
 
     const displayName = file.displayName || file.name;
     titleEl.textContent = displayName.replace(/^AoiMinato_/, '');

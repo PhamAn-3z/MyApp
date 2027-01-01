@@ -5,7 +5,10 @@ Tách độc lập khỏi recorder.py (High Cohesion / Low Coupling):
 - extract_gif_frame_jpeg(): trích nhanh 1 khung hình GIF tại giây t hoặc chỉ số frame bằng Pillow trong RAM
 - find_seamless_loop(): so sánh cửa sổ 2–3 khung liên tiếp (có xét vùng Crop) để tìm điểm khớp vòng lặp
   và dừng chính xác ở khung (B - 1) ngay trước khung trùng — đảm bảo không có khung hình nào bị lặp đôi
-- edit_media(): kết hợp Trim (chính xác từng khung) + Crop + Speed + MP4 <-> GIF, ghi tạm rồi os.replace nguyên tử
+- detect_effective_fps(): đo FPS nội dung thực tế trong đoạn Trim + Crop bằng cách so RMSE từng cặp khung
+  để loại khung hình trùng lặp do ghi ở 30/60 fps
+- edit_media(): kết hợp Trim (chính xác từng khung) + Crop + Speed + Auto-FPS / bỏ khung lặp + MP4 <-> GIF,
+  ghi tạm rồi os.replace nguyên tử
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ from __future__ import annotations
 import io
 import os
 import re
+import statistics
 import subprocess
 import time
 from pathlib import Path
@@ -28,6 +32,9 @@ MIN_CROP_PX = 32
 GIF_MAX_WIDTH = 960
 LOOP_THUMB_SIZE = 64
 MAX_LOOP_SCAN_FRAMES = 600
+MAX_FPS_SCAN_FRAMES = 450
+GIF_DIFF_BASE_RMS = 0.6
+MP4_DIFF_BASE_RMS = 1.6
 
 _RE_DURATION = re.compile(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)')
 _RE_VIDEO_SIZE = re.compile(r'Video:.*?,\s*(\d{2,5})x(\d{2,5})(?:\s|\[|,|$)')
@@ -194,6 +201,90 @@ def _frame_mae(img_a: Image.Image, img_b: Image.Image) -> float:
     """Sai khác trung bình tuyệt đối (MAE, thang 0..255) bằng mã C của Pillow."""
     diff = ImageChops.difference(img_a, img_b)
     return float(ImageStat.Stat(diff).mean[0])
+
+
+def _frame_rmse(img_a: Image.Image, img_b: Image.Image) -> float:
+    """Sai khác căn bậc hai trung bình (RMSE, thang 0..255) — nhạy với chuyển động cục bộ nhỏ."""
+    diff = ImageChops.difference(img_a, img_b)
+    return float(ImageStat.Stat(diff).rms[0])
+
+
+def _compute_change_threshold(diffs: list[float], *, is_gif: bool) -> float:
+    """Ngưỡng phân biệt khung đổi thật với nhiễu nén H.264/dither (tự thích nghi theo biên độ chuyển động)."""
+    base = GIF_DIFF_BASE_RMS if is_gif else MP4_DIFF_BASE_RMS
+    high = [d for d in diffs if d >= base]
+    if not high:
+        return base
+    ref_motion = float(statistics.median(high))
+    if is_gif:
+        return max(base, min(1.5, ref_motion * 0.08))
+    return max(base, min(3.0, ref_motion * 0.10))
+
+
+def _select_unique_frames(
+    thumbs: list[Image.Image],
+    *,
+    is_gif: bool,
+) -> tuple[list[int], float, bool]:
+    """Lọc danh sách chỉ số khung hình thực sự thay đổi (so với khung được giữ gần nhất)."""
+    n = len(thumbs)
+    base = GIF_DIFF_BASE_RMS if is_gif else MP4_DIFF_BASE_RMS
+    if n <= 1:
+        return list(range(n)), base, False
+
+    adj_diffs = [_frame_rmse(thumbs[i], thumbs[i + 1]) for i in range(n - 1)]
+    if max(adj_diffs) < base and _frame_rmse(thumbs[0], thumbs[-1]) < base:
+        return [0], base, True
+
+    threshold = _compute_change_threshold(adj_diffs, is_gif=is_gif)
+    kept = [0]
+    last_thumb = thumbs[0]
+    for i in range(1, n):
+        if _frame_rmse(last_thumb, thumbs[i]) > threshold:
+            kept.append(i)
+            last_thumb = thumbs[i]
+    return kept, threshold, len(kept) <= 1
+
+
+def _resolve_gif_frame_range(
+    meta: dict[str, Any],
+    *,
+    start_sec: float = 0.0,
+    end_sec: float | None = None,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+) -> tuple[int, int]:
+    """Ánh xạ mốc giây hoặc chỉ số khung sang khoảng [start_idx..end_idx] hợp lệ của GIF."""
+    duration = float(meta['duration'])
+    frame_times: list[float] = meta.get('frameTimes') or [0.0]
+    frame_durs: list[float] = meta.get('frameDurations') or [duration]
+    n_frames = len(frame_times)
+
+    if start_frame is not None:
+        s_idx = max(0, min(n_frames - 1, int(start_frame)))
+    else:
+        s_idx = 0
+        for i, t in enumerate(frame_times):
+            if t <= float(start_sec) + 1e-3:
+                s_idx = i
+            else:
+                break
+
+    if end_frame is not None:
+        e_idx = max(s_idx, min(n_frames - 1, int(end_frame)))
+    elif end_sec is None:
+        e_idx = n_frames - 1
+    else:
+        e_idx = s_idx
+        target_end = float(end_sec)
+        for i in range(s_idx, n_frames):
+            frame_end = frame_times[i] + frame_durs[i]
+            if frame_end <= target_end + 0.015:
+                e_idx = i
+            else:
+                break
+
+    return s_idx, e_idx
 
 
 def _extract_loop_thumbnails(
@@ -381,6 +472,210 @@ def find_seamless_loop(
     }
 
 
+def _snap_clean_fps(raw_fps: float, container_fps: float) -> float:
+    """Làm tròn FPS gọn về số nguyên gần nhất (VD 9.94 -> 10, 23.97 -> 24, 29.97 -> 30)."""
+    cap = float(round(container_fps)) if abs(container_fps - round(container_fps)) <= 0.15 else float(container_fps)
+    clamped = max(1.0, min(max(1.0, cap), float(raw_fps)))
+    nearest = float(round(clamped))
+    if abs(clamped - nearest) <= 0.35:
+        return max(1.0, nearest)
+    return round(clamped, 1)
+
+
+def _extract_fps_scan_thumbnails(
+    file_path: Path,
+    meta: dict[str, Any],
+    crop_box: tuple[int, int, int, int] | None,
+    *,
+    start_sec: float = 0.0,
+    end_sec: float | None = None,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+) -> tuple[list[Image.Image], list[float], float]:
+    """Trích chuỗi ảnh xám 64x64 ở tốc độ khung gốc trong đúng đoạn Trim + Crop để đo FPS thực."""
+    if meta['fmt'] == 'gif':
+        s_idx, e_idx = _resolve_gif_frame_range(
+            meta,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            start_frame=start_frame,
+            end_frame=end_frame,
+        )
+        scan_end = min(e_idx, s_idx + MAX_FPS_SCAN_FRAMES - 1)
+        thumbs: list[Image.Image] = []
+        durs: list[float] = []
+        with Image.open(file_path) as im:
+            for idx in range(s_idx, scan_end + 1):
+                im.seek(idx)
+                dur_ms = max(20, int(im.info.get('duration', 67) or 67))
+                durs.append(dur_ms / 1000.0)
+                rgb = im.convert('RGB')
+                if crop_box is not None:
+                    cx, cy, cw, ch = crop_box
+                    rgb = rgb.crop((cx, cy, cx + cw, cy + ch))
+                thumb = rgb.convert('L').resize(
+                    (LOOP_THUMB_SIZE, LOOP_THUMB_SIZE),
+                    Image.Resampling.BILINEAR,
+                )
+                rgb.close()
+                thumbs.append(thumb)
+        total_dur = max(0.02, sum(durs))
+        container_fps = max(1.0, min(60.0, len(durs) / total_dur))
+        return thumbs, durs, container_fps
+
+    # Với MP4: giữ nguyên tốc độ khung gốc (không gắn filter fps=) để đo chính xác khung đổi vs khung lặp
+    duration = float(meta['duration'])
+    src_fps = max(1.0, min(60.0, float(meta.get('fps', 30.0))))
+    start = max(0.0, min(float(start_sec), max(0.0, duration - MIN_CLIP_DURATION)))
+    end = duration if end_sec is None else max(start + MIN_CLIP_DURATION, min(float(end_sec), duration))
+    window_dur = max(MIN_CLIP_DURATION, end - start)
+    scan_dur = min(window_dur, MAX_FPS_SCAN_FRAMES / src_fps)
+
+    vf_parts: list[str] = []
+    if crop_box is not None:
+        cx, cy, cw, ch = crop_box
+        vf_parts.append(f'crop={cw}:{ch}:{cx}:{cy}')
+    vf_parts.append(f'scale={LOOP_THUMB_SIZE}:{LOOP_THUMB_SIZE}:flags=bilinear')
+
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    cmd = [ffmpeg_exe, '-hide_banner', '-loglevel', 'error']
+    if start > 0.005:
+        cmd.extend(['-ss', f'{start:.4f}'])
+    cmd.extend([
+        '-i',
+        str(file_path),
+        '-t',
+        f'{scan_dur:.4f}',
+        '-an',
+        '-vf',
+        ','.join(vf_parts),
+        '-frames:v',
+        str(MAX_FPS_SCAN_FRAMES),
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        'gray',
+        '-',
+    ])
+    res = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=CREATE_NO_WINDOW,
+        timeout=30,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or b'').decode('utf-8', errors='replace').strip()
+        raise RuntimeError(err or 'Không đọc được khung hình để dò FPS.')
+
+    raw = res.stdout or b''
+    frame_size = LOOP_THUMB_SIZE * LOOP_THUMB_SIZE
+    count = len(raw) // frame_size
+    if count <= 0:
+        raise ValueError('Đoạn video quá ngắn để dò FPS.')
+
+    step_sec = 1.0 / src_fps
+    thumbs = [
+        Image.frombytes('L', (LOOP_THUMB_SIZE, LOOP_THUMB_SIZE), raw[i * frame_size : (i + 1) * frame_size])
+        for i in range(count)
+    ]
+    durs = [step_sec] * count
+    return thumbs, durs, src_fps
+
+
+def detect_effective_fps(
+    file_path: Path,
+    *,
+    start_sec: float = 0.0,
+    end_sec: float | None = None,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+    crop: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Đo FPS nội dung thực tế trong đoạn Trim + Crop bằng cách so sánh từng cặp khung hình."""
+    if not file_path.is_file():
+        raise FileNotFoundError('File nguồn không tồn tại.')
+
+    meta = probe_media(file_path)
+    is_gif = str(meta.get('fmt', '')).lower() == 'gif'
+    crop_box = normalize_crop_pixels(crop, int(meta['width']), int(meta['height']))
+    thumbs, durs, container_fps = _extract_fps_scan_thumbnails(
+        file_path,
+        meta,
+        crop_box,
+        start_sec=start_sec,
+        end_sec=end_sec,
+        start_frame=start_frame,
+        end_frame=end_frame,
+    )
+
+    try:
+        n = len(thumbs)
+        clean_container = _snap_clean_fps(container_fps, container_fps)
+        if n <= 1:
+            return {
+                'effectiveFps': clean_container,
+                'recommendedGifFps': min(30.0, clean_container),
+                'containerFps': clean_container,
+                'totalFrames': int(n),
+                'uniqueFrames': int(n),
+                'duplicateFrames': 0,
+                'duplicateRatio': 0.0,
+                'isStatic': False,
+            }
+
+        kept, _threshold, is_static = _select_unique_frames(thumbs, is_gif=is_gif)
+        unique_count = len(kept)
+        dup_count = max(0, n - unique_count)
+        dup_ratio = round((dup_count / float(n)) * 100.0, 1)
+
+        if is_static or unique_count <= 1:
+            return {
+                'effectiveFps': 1.0,
+                'recommendedGifFps': 1.0,
+                'containerFps': clean_container,
+                'totalFrames': int(n),
+                'uniqueFrames': 1,
+                'duplicateFrames': int(max(0, n - 1)),
+                'duplicateRatio': round((max(0, n - 1) / float(n)) * 100.0, 1),
+                'isStatic': True,
+            }
+
+        if dup_count == 0:
+            effective_fps = clean_container
+        else:
+            # Tính khoảng thời gian giữa các lần khung hình thực sự thay đổi
+            intervals = [sum(durs[kept[j] : kept[j + 1]]) for j in range(unique_count - 1)]
+            # Bỏ khoảng đầu tiên nếu có đủ mẫu (tránh lệch nhịp nếu điểm Trim rơi giữa chu kỳ khung lặp)
+            sample_dts = intervals[1:] if len(intervals) >= 3 else intervals
+            med_dt = float(statistics.median(sample_dts))
+            # Loại bỏ các khoảng đứng yên dài bất thường (> 0.5s và > 4x nhịp chính) để không kéo tụt FPS lúc hoạt ảnh đang chạy
+            pause_cutoff = max(0.5, 4.0 * med_dt)
+            active_dts = [dt for dt in sample_dts if dt <= pause_cutoff]
+            if not active_dts:
+                active_dts = sample_dts
+            total_active = sum(active_dts)
+            raw_fps = (len(active_dts) / total_active) if total_active > 0 else container_fps
+            effective_fps = _snap_clean_fps(raw_fps, container_fps)
+
+        return {
+            'effectiveFps': effective_fps,
+            'recommendedGifFps': min(30.0, effective_fps),
+            'containerFps': clean_container,
+            'totalFrames': int(n),
+            'uniqueFrames': int(unique_count),
+            'duplicateFrames': int(dup_count),
+            'duplicateRatio': dup_ratio,
+            'isStatic': False,
+        }
+    finally:
+        for img in thumbs:
+            try:
+                img.close()
+            except Exception:
+                pass
+
+
 def build_unique_edit_path(source_path: Path, output_fmt: str) -> Path:
     """Tạo tên file bản sao mới (..._edit.mp4, ..._edit2.mp4) không bao giờ ghi đè file có sẵn."""
     base_stem = re.sub(r'_edit\d*$', '', source_path.stem)
@@ -400,8 +695,9 @@ def _export_gif_exact_frames(
     end_idx: int,
     speed: float,
     crop_box: tuple[int, int, int, int] | None,
+    dedupe: bool = False,
 ) -> None:
-    """Cắt GIF theo đúng chỉ số khung [start_idx..end_idx] bằng Pillow — đảm bảo 0 khung hình bị nhân đôi."""
+    """Cắt GIF theo đúng chỉ số khung [start_idx..end_idx] bằng Pillow (tùy chọn gộp khung lặp giữ nguyên nhịp)."""
     frames: list[Image.Image] = []
     durations_ms: list[int] = []
     with Image.open(source_path) as im:
@@ -409,10 +705,48 @@ def _export_gif_exact_frames(
         s_idx = max(0, min(n_frames - 1, int(start_idx)))
         e_idx = max(s_idx, min(n_frames - 1, int(end_idx)))
 
-        for idx in range(s_idx, e_idx + 1):
+        if dedupe and e_idx > s_idx:
+            thumbs: list[Image.Image] = []
+            raw_durs: list[int] = []
+            try:
+                for idx in range(s_idx, e_idx + 1):
+                    im.seek(idx)
+                    raw_durs.append(max(20, int(im.info.get('duration', 67) or 67)))
+                    rgb = im.convert('RGB')
+                    if crop_box is not None:
+                        cx, cy, cw, ch = crop_box
+                        rgb = rgb.crop((cx, cy, cx + cw, cy + ch))
+                    thumb = rgb.convert('L').resize(
+                        (LOOP_THUMB_SIZE, LOOP_THUMB_SIZE),
+                        Image.Resampling.BILINEAR,
+                    )
+                    rgb.close()
+                    thumbs.append(thumb)
+
+                kept_offsets, _threshold, _is_static = _select_unique_frames(thumbs, is_gif=True)
+            finally:
+                for t in thumbs:
+                    try:
+                        t.close()
+                    except Exception:
+                        pass
+
+            selected_pairs: list[tuple[int, int]] = []
+            total_span = len(raw_durs)
+            for j, off in enumerate(kept_offsets):
+                next_off = kept_offsets[j + 1] if j + 1 < len(kept_offsets) else total_span
+                merged_ms = sum(raw_durs[off:next_off])
+                selected_pairs.append((s_idx + off, max(20, min(60000, int(round(merged_ms / speed))))))
+        else:
+            selected_pairs = []
+            for idx in range(s_idx, e_idx + 1):
+                im.seek(idx)
+                dur_ms = max(20, int(im.info.get('duration', 67) or 67))
+                selected_pairs.append((idx, max(20, int(round(dur_ms / speed)))))
+
+        for idx, out_dur_ms in selected_pairs:
             im.seek(idx)
-            dur_ms = max(20, int(im.info.get('duration', 67) or 67))
-            durations_ms.append(max(20, int(round(dur_ms / speed))))
+            durations_ms.append(out_dur_ms)
 
             rgba = im.convert('RGBA')
             if crop_box is not None:
@@ -459,8 +793,10 @@ def edit_media(
     crop: dict[str, Any] | None = None,
     output_fmt: str | None = None,
     overwrite: bool = False,
+    target_fps: float | None = None,
+    auto_fps: bool = False,
 ) -> Path:
-    """Xuất bản chỉnh sửa (Trim + Crop + Speed + MP4/GIF) an toàn nguyên tử."""
+    """Xuất bản chỉnh sửa (Trim + Crop + Speed + Auto-FPS + MP4/GIF) an toàn nguyên tử."""
     if not source_path.is_file():
         raise FileNotFoundError('File nguồn không tồn tại.')
 
@@ -483,36 +819,15 @@ def edit_media(
     tmp_path = source_path.with_name(f'.aoi_edit_tmp_{stamp}.{fmt}')
 
     try:
-        # Nguồn GIF -> Xuất GIF: cắt trực tiếp theo đúng chỉ số frame để 100% không bị nhân đôi khung do resample FPS
+        # Nguồn GIF -> Xuất GIF: cắt trực tiếp theo đúng chỉ số frame (tùy chọn gộp khung lặp giữ nguyên thời lượng)
         if src_fmt == 'gif' and fmt == 'gif':
-            frame_times: list[float] = meta.get('frameTimes') or [0.0]
-            frame_durs: list[float] = meta.get('frameDurations') or [duration]
-            n_frames = len(frame_times)
-
-            if start_frame is not None:
-                s_idx = max(0, min(n_frames - 1, int(start_frame)))
-            else:
-                s_idx = 0
-                for i, t in enumerate(frame_times):
-                    if t <= float(start_sec) + 1e-3:
-                        s_idx = i
-                    else:
-                        break
-
-            if end_frame is not None:
-                e_idx = max(s_idx, min(n_frames - 1, int(end_frame)))
-            elif end_sec is None:
-                e_idx = n_frames - 1
-            else:
-                e_idx = s_idx
-                target_end = float(end_sec)
-                for i in range(s_idx, n_frames):
-                    frame_end = frame_times[i] + frame_durs[i]
-                    if frame_end <= target_end + 0.015:
-                        e_idx = i
-                    else:
-                        break
-
+            s_idx, e_idx = _resolve_gif_frame_range(
+                meta,
+                start_sec=start_sec,
+                end_sec=end_sec,
+                start_frame=start_frame,
+                end_frame=end_frame,
+            )
             _export_gif_exact_frames(
                 source_path,
                 tmp_path,
@@ -520,10 +835,25 @@ def edit_media(
                 end_idx=e_idx,
                 speed=spd,
                 crop_box=crop_box,
+                dedupe=bool(auto_fps),
             )
         else:
             start = max(0.0, min(float(start_sec), max(0.0, duration - MIN_CLIP_DURATION)))
             end = duration if end_sec is None else max(start + MIN_CLIP_DURATION, min(float(end_sec), duration))
+
+            resolved_fps: float | None = None
+            if target_fps is not None:
+                resolved_fps = float(target_fps)
+            elif auto_fps:
+                detected = detect_effective_fps(
+                    source_path,
+                    start_sec=start,
+                    end_sec=end,
+                    start_frame=start_frame,
+                    end_frame=end_frame,
+                    crop=crop,
+                )
+                resolved_fps = float(detected['effectiveFps'])
 
             vf_parts: list[str] = []
             is_trimmed = start > 0.01 or (duration - end) > 0.01
@@ -539,6 +869,11 @@ def edit_media(
 
             ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
             if fmt == 'mp4':
+                out_mp4_fps = (
+                    max(1.0, min(60.0, resolved_fps * spd))
+                    if (auto_fps or target_fps is not None) and resolved_fps is not None
+                    else 30.0
+                )
                 vf_parts.append('scale=trunc(iw/2)*2:trunc(ih/2)*2')
                 cmd = [
                     ffmpeg_exe,
@@ -552,7 +887,7 @@ def edit_media(
                     '-vf',
                     ','.join(vf_parts),
                     '-r',
-                    '30',
+                    f'{out_mp4_fps:.3f}',
                     '-c:v',
                     'libx264',
                     '-preset',
@@ -566,9 +901,14 @@ def edit_media(
                     str(tmp_path),
                 ]
             else:
+                out_gif_fps = (
+                    max(1.0, min(30.0, resolved_fps * spd))
+                    if (auto_fps or target_fps is not None) and resolved_fps is not None
+                    else 15.0
+                )
                 base_prefix = (','.join(vf_parts) + ',') if vf_parts else ''
                 vf_gif = (
-                    f'{base_prefix}fps=15,scale=min(iw\\,{GIF_MAX_WIDTH}):-2:flags=lanczos,'
+                    f'{base_prefix}fps={out_gif_fps:.3f},scale=min(iw\\,{GIF_MAX_WIDTH}):-2:flags=lanczos,'
                     'split[s0][s1];'
                     '[s0]palettegen=max_colors=256:stats_mode=diff[p];'
                     '[s1][p]paletteuse=dither=bayer:bayer_scale=3'

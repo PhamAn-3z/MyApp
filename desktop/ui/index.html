@@ -678,6 +678,26 @@
               <button type="button" class="editor-pill-opt" data-out-fmt="gif" role="radio" aria-checked="false">GIF</button>
             </div>
           </div>
+
+          <!-- Tự dò FPS thực & bỏ khung hình lặp -->
+          <div class="editor-option-row">
+            <span id="editor-fps-label" class="editor-opt-label">FPS</span>
+            <div class="editor-pill-group" role="radiogroup" aria-labelledby="editor-fps-label">
+              <button id="editor-fps-default-btn" type="button" class="editor-pill-opt" data-fps-mode="default" role="radio" aria-checked="true">Gốc</button>
+              <button
+                id="editor-fps-auto-btn"
+                type="button"
+                class="editor-pill-opt"
+                data-fps-mode="auto"
+                role="radio"
+                aria-checked="false"
+                title="Tự dò FPS nội dung thực & bỏ khung lặp"
+              >
+                Tự dò
+              </button>
+            </div>
+          </div>
+          <p id="editor-fps-hint" class="editor-fps-hint hidden" role="status" aria-live="polite"></p>
         </section>
 
         <!-- 2 nút Lưu rõ ràng: Lưu mới (giữ gốc) hoặc Ghi đè -->

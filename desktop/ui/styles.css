@@ -2130,7 +2130,8 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.editor-loop-hint {
+.editor-loop-hint,
+.editor-fps-hint {
   margin: 0 0 0.1rem;
   padding: 0.24rem 0.55rem;
   border-radius: 8px;
@@ -2143,7 +2144,15 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.editor-loop-hint.is-warn {
+.editor-fps-hint {
+  margin: -0.2rem 0 0;
+  background: #f0f9ff;
+  border-color: #bae6fd;
+  color: #0369a1;
+}
+
+.editor-loop-hint.is-warn,
+.editor-fps-hint.is-warn {
   background: #fffbeb;
   border-color: #fde68a;
   color: #b45309;
@@ -2257,7 +2266,7 @@ a:focus-visible {
   cursor: pointer;
 }
 
-.editor-pill-opt:hover:not(:disabled) {
+.editor-pill-opt:hover:not(:disabled):not([aria-checked='true']) {
   border-color: #94a3b8;
   color: var(--text);
 }
