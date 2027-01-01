@@ -324,7 +324,14 @@ function sanitizeMindmap(raw) {
           ),
         )
       : [];
-    questions.push({ id: qId, text, nodeIds: linked });
+    const qNote = stripUnsafeHtmlServer(q.note).slice(0, 30_000);
+    const qx = q.x !== null && q.x !== undefined && Number.isFinite(Number(q.x))
+      ? Math.round(Number(q.x) * 10) / 10
+      : null;
+    const qy = q.y !== null && q.y !== undefined && Number.isFinite(Number(q.y))
+      ? Math.round(Number(q.y) * 10) / 10
+      : null;
+    questions.push({ id: qId, text, nodeIds: linked, note: qNote, x: qx, y: qy });
   }
 
   const now = Date.now();

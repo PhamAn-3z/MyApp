@@ -12,6 +12,7 @@ import {
 import { removeMedia, resolveMediaUrl, saveMediaFile } from '../mediaStore.js';
 import {
   computeEdgeGeometries,
+  computeQuestionNodePosition,
   createGraphId,
   createGraphMap,
   createMindmapFolder,
@@ -104,8 +105,10 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     return hasFolder(saved.mindmapFolderId) ? saved.mindmapFolderId : '';
   });
 
-  // Lựa chọn hiện tại trên đồ thị: { kind: 'node' | 'edge', id } | null
+  // Lựa chọn hiện tại trên đồ thị: { kind: 'node' | 'edge' | 'question', id } | null
   const [selection, setSelection] = useState(null);
+  // Tọa độ kéo tạm 60fps của Node Question màu vàng (chỉ lưu Cloud khi thả chuột)
+  const [draggingQuestionPos, setDraggingQuestionPos] = useState(null);
   // Chế độ nối 2 chạm: lưu ID nút nguồn đang chờ bấm nút đích
   const [connectFromId, setConnectFromId] = useState('');
   const [connectCursor, setConnectCursor] = useState(null); // { x, y } tọa độ thế giới để vẽ dây nối tạm
@@ -151,6 +154,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
   const isEditingLocallyRef = useRef(false);
   const edgeTypeInputRef = useRef(null);
   const nodeTitleInputRef = useRef(null);
+  const activeQuestionPosRef = useRef(null);
 
   // Dữ liệu mô phỏng lực vật lý chạy 60fps tách khỏi React state để tránh ghi localStorage liên tục
   const simMapIdRef = useRef('');
@@ -184,6 +188,8 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
   const nodeTitleId = useId();
   const nodeLabelId = useId();
   const nodeNoteId = useId();
+  const questionTextId = useId();
+  const questionNoteId = useId();
   const edgeTypeId = useId();
   const edgeNoteId = useId();
   const mapRenameId = useId();
@@ -245,7 +251,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
 
   // Căn giữa toàn bộ đồ thị vừa khít khung nhìn (Fit to view)
   const fitGraphToView = useCallback((targetNodes, explicitSize = null) => {
-    const list = targetNodes ?? simNodesRef.current;
+    const baseList = targetNodes ?? simNodesRef.current;
+    const qPos = targetNodes ? null : activeQuestionPosRef.current;
+    const list = qPos && Array.isArray(baseList) ? [...baseList, qPos] : baseList;
     if (!list || list.length === 0) {
       setViewport({ x: 0, y: 0, scale: 1 });
       return;
@@ -611,6 +619,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     setActiveProgressFilter(null);
     setActiveQuestionId('');
     setPickQuestionId('');
+    setDraggingQuestionPos(null);
     setQuestionDialog(null);
     setNoteModalOpen(false);
     setSearchQuery('');
@@ -748,6 +757,31 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     [mapQuestions, activeQuestionId],
   );
 
+  const selectedQuestion = useMemo(() => {
+    if (!activeQuestion || selection?.kind !== 'question') return null;
+    return activeQuestion.id === selection.id ? activeQuestion : null;
+  }, [activeQuestion, selection]);
+
+  // Tọa độ hiển thị của Node Question màu vàng (chỉ tính khi câu hỏi đang bật)
+  const activeQuestionPos = useMemo(() => {
+    if (!activeQuestion) return null;
+    if (draggingQuestionPos && draggingQuestionPos.id === activeQuestion.id) {
+      return { x: draggingQuestionPos.x, y: draggingQuestionPos.y };
+    }
+    return computeQuestionNodePosition(activeQuestion, positionMap);
+  }, [activeQuestion, draggingQuestionPos, positionMap]);
+
+  useEffect(() => {
+    activeQuestionPosRef.current = activeQuestionPos;
+  }, [activeQuestionPos]);
+
+  const selectedQuestionNodes = useMemo(() => {
+    if (!selectedQuestion) return [];
+    return (Array.isArray(selectedQuestion.nodeIds) ? selectedQuestion.nodeIds : [])
+      .map((nid) => nodesById.get(nid))
+      .filter(Boolean);
+  }, [selectedQuestion, nodesById]);
+
   const pickQuestion = useMemo(
     () => (pickQuestionId ? mapQuestions.find((q) => q.id === pickQuestionId) || null : null),
     [mapQuestions, pickQuestionId],
@@ -800,13 +834,58 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     setConnectFromId('');
     setActiveQuestionId('');
     setPickQuestionId('');
+    setDraggingQuestionPos(null);
     setQuestionDialog(null);
+    setNoteModalOpen(false);
+  }
+
+  // Bật / tắt Câu hỏi: khi bật thì hiện Node Question màu vàng, tự chọn luôn để mở lời giải bên phải và căn khung
+  function handleActivateQuestion(questionId) {
+    setPickQuestionId('');
+    setDraggingQuestionPos(null);
+
+    if (!questionId || activeQuestionId === questionId) {
+      setActiveQuestionId('');
+      setSelection((prev) => {
+        if (prev?.kind === 'question') {
+          setNoteModalOpen(false);
+          return null;
+        }
+        return prev;
+      });
+      return;
+    }
+
+    const targetQ = mapQuestions.find((q) => q.id === questionId);
+    setActiveQuestionId(questionId);
+    setConnectFromId('');
+    setConnectCursor(null);
+    setSelection({ kind: 'question', id: questionId });
+
+    if (targetQ) {
+      const qPos = computeQuestionNodePosition(targetQ, positionMap);
+      const baseNodes = simNodesRef.current.length > 0 ? simNodesRef.current : activeMap?.nodes || [];
+      if (qPos) {
+        fitGraphToView([...baseNodes, qPos]);
+      }
+    }
+  }
+
+  function handleUpdateQuestion(questionId, patch) {
+    if (!questionId) return;
+    mutateActiveMap((m) => ({
+      ...m,
+      questions: (Array.isArray(m.questions) ? m.questions : []).map((q) =>
+        q.id === questionId ? { ...q, ...patch } : q,
+      ),
+    }));
   }
 
   function handleSaveQuestion({ id = '', text, nodeIds = [], pickOnGraph = false }) {
     const cleanText = String(text || '').trim().slice(0, 240);
     if (!cleanText) return;
     const targetId = id || createGraphId('q');
+    let savedQuestion = null;
 
     mutateActiveMap((m) => {
       const validIds = new Set(m.nodes.map((n) => n.id));
@@ -814,20 +893,44 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       const prevList = Array.isArray(m.questions) ? m.questions : [];
       const exists = prevList.some((q) => q.id === targetId);
       const nextQuestions = exists
-        ? prevList.map((q) =>
-            q.id === targetId ? { ...q, text: cleanText, nodeIds: cleanNodeIds } : q,
-          )
-        : [...prevList, { id: targetId, text: cleanText, nodeIds: cleanNodeIds }];
+        ? prevList.map((q) => {
+            if (q.id !== targetId) return q;
+            savedQuestion = { ...q, text: cleanText, nodeIds: cleanNodeIds };
+            return savedQuestion;
+          })
+        : [
+            ...prevList,
+            (savedQuestion = {
+              id: targetId,
+              text: cleanText,
+              nodeIds: cleanNodeIds,
+              note: '',
+              x: null,
+              y: null,
+            }),
+          ];
       return { ...m, questions: nextQuestions };
     });
 
     setQuestionDialog(null);
     setActiveQuestionId(targetId);
+    setDraggingQuestionPos(null);
     if (pickOnGraph) {
       setPickQuestionId(targetId);
       setConnectFromId('');
       setConnectCursor(null);
       setSelection(null);
+    } else {
+      setPickQuestionId('');
+      setSelection({ kind: 'question', id: targetId });
+      const qPos = computeQuestionNodePosition(
+        savedQuestion || { id: targetId, text: cleanText, nodeIds, x: null, y: null },
+        positionMap,
+      );
+      const baseNodes = simNodesRef.current.length > 0 ? simNodesRef.current : activeMap?.nodes || [];
+      if (qPos) {
+        fitGraphToView([...baseNodes, qPos]);
+      }
     }
   }
 
@@ -841,6 +944,11 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     }));
     if (activeQuestionId === questionId) setActiveQuestionId('');
     if (pickQuestionId === questionId) setPickQuestionId('');
+    if (draggingQuestionPos?.id === questionId) setDraggingQuestionPos(null);
+    if (selection?.kind === 'question' && selection.id === questionId) {
+      setSelection(null);
+      setNoteModalOpen(false);
+    }
   }
 
   function handleToggleNodeInQuestion(questionId, nodeId) {
@@ -1383,12 +1491,27 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       vy: 0,
       pinned: false,
     }));
+    setDraggingQuestionPos(null);
     setSimTick((t) => (t + 1) % 100_000);
     mutateActiveMap((m) => ({
       ...m,
       nodes: nextNodes,
+      questions: (Array.isArray(m.questions) ? m.questions : []).map((q) => ({
+        ...q,
+        x: null,
+        y: null,
+      })),
     }));
-    fitGraphToView(nextNodes);
+    if (activeQuestion) {
+      const nextPosMap = new Map(nextNodes.map((n) => [n.id, { x: n.x, y: n.y }]));
+      const nextQPos = computeQuestionNodePosition(
+        { ...activeQuestion, x: null, y: null },
+        nextPosMap,
+      );
+      fitGraphToView(nextQPos ? [...nextNodes, nextQPos] : nextNodes);
+    } else {
+      fitGraphToView(nextNodes);
+    }
   }
 
   function handleToggleNodePin(node) {
@@ -1502,6 +1625,25 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     };
   }
 
+  function handleQuestionNodePointerDown(e, questionId) {
+    e.stopPropagation();
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointersRef.current.size >= 2) return;
+
+    svgRef.current?.setPointerCapture?.(e.pointerId);
+    interactionRef.current = {
+      ...interactionRef.current,
+      mode: 'dragQuestion',
+      pointerId: e.pointerId,
+      nodeId: questionId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+    };
+  }
+
   function handleSvgPointerMove(e) {
     if (activePointersRef.current.has(e.pointerId)) {
       activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1574,6 +1716,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         simNode.vy = 0;
         setSimTick((t) => (t + 1) % 100_000);
       }
+    } else if (inter.mode === 'dragQuestion') {
+      const world = clientToWorld(e.clientX, e.clientY);
+      setDraggingQuestionPos({ id: inter.nodeId, x: world.x, y: world.y });
     }
   }
 
@@ -1593,7 +1738,22 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
 
     if (inter.pointerId !== e.pointerId) return;
 
-    if (inter.mode === 'dragNode') {
+    if (inter.mode === 'dragQuestion') {
+      const qId = inter.nodeId;
+      if (inter.moved) {
+        const world = clientToWorld(e.clientX, e.clientY);
+        handleUpdateQuestion(qId, {
+          x: Math.round(world.x * 10) / 10,
+          y: Math.round(world.y * 10) / 10,
+        });
+        setDraggingQuestionPos(null);
+      } else {
+        setPickQuestionId('');
+        setConnectFromId('');
+        setConnectCursor(null);
+        setSelection({ kind: 'question', id: qId });
+      }
+    } else if (inter.mode === 'dragNode') {
       const nodeId = inter.nodeId;
       if (inter.moved) {
         // Kéo thả xong -> ghim nút tại đúng vị trí vừa đặt (giống Neo4j Browser)
@@ -1880,15 +2040,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     key={q.id}
                     type="button"
                     className={`mm-q-chip ${isActive ? 'is-active' : ''}`}
-                    onClick={() => {
-                      if (isActive) {
-                        setActiveQuestionId('');
-                        setPickQuestionId('');
-                      } else {
-                        setActiveQuestionId(q.id);
-                        setPickQuestionId('');
-                      }
-                    }}
+                    onClick={() => handleActivateQuestion(q.id)}
                     aria-pressed={isActive}
                     title={q.text}
                   >
@@ -1922,20 +2074,29 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
               <button
                 type="button"
                 className="mm-q-bar-btn is-primary"
-                onClick={() => setPickQuestionId('')}
+                onClick={() => {
+                  const doneId = pickQuestion.id;
+                  setPickQuestionId('');
+                  setSelection({ kind: 'question', id: doneId });
+                }}
               >
                 Xong
               </button>
             </div>
           ) : activeQuestion ? (
             <div className="mm-q-active-bar" role="status">
-              <div className="mm-q-bar-main">
+              <button
+                type="button"
+                className="mm-q-bar-main mm-q-bar-focus-btn"
+                onClick={() => setSelection({ kind: 'question', id: activeQuestion.id })}
+                title="Mở phần giải thích của Node Question"
+              >
                 <span className="mm-q-mark" aria-hidden="true">?</span>
                 <span className="mm-q-bar-text">{activeQuestion.text}</span>
                 <span className="mm-q-active-count">
                   {(activeQuestion.nodeIds || []).length} nút
                 </span>
-              </div>
+              </button>
               <div className="mm-q-bar-actions">
                 <button
                   type="button"
@@ -1948,8 +2109,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                 <button
                   type="button"
                   className="mm-q-bar-close"
-                  onClick={() => setActiveQuestionId('')}
-                  aria-label="Tắt lọc câu hỏi"
+                  onClick={() => handleActivateQuestion('')}
+                  aria-label="Ẩn Node Question và tắt lọc câu hỏi"
+                  title="Ẩn câu hỏi"
                 >
                   ×
                 </button>
@@ -1977,7 +2139,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   Nối →
                 </button>
               )}
-              {(selectedNode || selectedEdge) && !connectFromId && !pickQuestion && (
+              {(selectedNode || selectedEdge || selectedQuestion) && !connectFromId && !pickQuestion && (
                 <button
                   type="button"
                   className="mm-fab-btn mm-mobile-inspect-btn"
@@ -2032,7 +2194,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     onClick={() => {
                       setActiveLabelFilter('');
                       setActiveProgressFilter(null);
-                      setActiveQuestionId('');
+                      handleActivateQuestion('');
                       setSearchQuery('');
                     }}
                   >
@@ -2166,6 +2328,17 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                 >
                   <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#2563eb" />
                 </marker>
+                <marker
+                  id="mm-arrow-question"
+                  viewBox="0 0 10 10"
+                  refX="8.5"
+                  refY="5"
+                  markerWidth="6.5"
+                  markerHeight="6.5"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#d97706" />
+                </marker>
               </defs>
 
               {/* Lớp nền bắt sự kiện kéo khung nhìn */}
@@ -2259,6 +2432,37 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     </g>
                   );
                 })}
+
+                {/* Lớp 1b: Đường nối nét đứt vàng từ Node Question tới các thuật ngữ (ẩn mặc định khi không bật câu hỏi) */}
+                {activeQuestion && activeQuestionPos && (
+                  <g className="mm-q-edges-layer" aria-hidden="true">
+                    {(Array.isArray(activeQuestion.nodeIds) ? activeQuestion.nodeIds : []).map((nid) => {
+                      const targetPos = positionMap.get(nid);
+                      if (!targetPos) return null;
+                      const dx = targetPos.x - activeQuestionPos.x;
+                      const dy = targetPos.y - activeQuestionPos.y;
+                      const dist = Math.hypot(dx, dy) || 1;
+                      if (dist < NODE_RADIUS * 2 + 4) return null;
+                      const ux = dx / dist;
+                      const uy = dy / dist;
+                      const x1 = activeQuestionPos.x + ux * (NODE_RADIUS + 2);
+                      const y1 = activeQuestionPos.y + uy * (NODE_RADIUS + 2);
+                      const x2 = targetPos.x - ux * (NODE_RADIUS + 8);
+                      const y2 = targetPos.y - uy * (NODE_RADIUS + 8);
+                      return (
+                        <line
+                          key={`q-edge-${nid}`}
+                          className="mm-q-edge-line"
+                          x1={x1}
+                          y1={y1}
+                          x2={x2}
+                          y2={y2}
+                          markerEnd="url(#mm-arrow-question)"
+                        />
+                      );
+                    })}
+                  </g>
+                )}
 
                 {/* Lớp 2: Các vòng tròn nút (Nodes) */}
                 {activeMap?.nodes.map((node) => {
@@ -2413,14 +2617,186 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     </g>
                   );
                 })}
+
+                {/* Lớp 3: Node Question màu vàng (mặc định ẩn, chỉ hiện khi người dùng chọn 1 câu hỏi) */}
+                {activeQuestion && activeQuestionPos && (() => {
+                  const isQSelected =
+                    selection?.kind === 'question' && selection.id === activeQuestion.id;
+                  const hasQNote = !isRichHtmlEmpty(activeQuestion.note);
+                  return (
+                    <g
+                      className={`mm-q-node-group ${isQSelected ? 'is-selected' : ''}`}
+                      transform={`translate(${activeQuestionPos.x}, ${activeQuestionPos.y})`}
+                      onPointerDown={(e) => handleQuestionNodePointerDown(e, activeQuestion.id)}
+                    >
+                      <title>{activeQuestion.text}</title>
+                      {isQSelected && (
+                        <circle className="mm-q-node-halo" r={NODE_RADIUS + 6} />
+                      )}
+                      <circle className="mm-q-node-circle" r={NODE_RADIUS - 1.5} />
+                      <circle className="mm-node-inner-sep" r={NODE_RADIUS - 4.2} />
+                      <text
+                        className="mm-q-node-qmark"
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        y="-8"
+                      >
+                        ?
+                      </text>
+                      <text
+                        className="mm-q-node-text"
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        y="10"
+                      >
+                        Question
+                      </text>
+                      {hasQNote && (
+                        <circle
+                          className="mm-q-node-note-dot"
+                          cx={NODE_RADIUS * 0.72}
+                          cy={-NODE_RADIUS * 0.72}
+                          r="4.5"
+                        />
+                      )}
+                    </g>
+                  );
+                })()}
               </g>
             </svg>
           </div>
         </section>
 
-        {/* Bảng Chi tiết bên phải (tự thích ứng theo Node / Edge / Tổng quan) */}
+        {/* Bảng Chi tiết bên phải (tự thích ứng theo Question / Node / Edge / Tổng quan) */}
         <aside ref={inspectorRef} className="panel mm-inspector" aria-label="Chi tiết đối tượng">
-          {selectedNode ? (
+          {selectedQuestion ? (
+            <div className="mm-inspector-body">
+              <div className="mm-inspector-head">
+                <div className="mm-inspector-title-row">
+                  <span className="mm-q-inspector-badge" aria-hidden="true">?</span>
+                  <h2 className="panel-title">Question</h2>
+                </div>
+                <button
+                  type="button"
+                  className="mm-pin-btn"
+                  onClick={() => setSelection(null)}
+                  title="Quay lại bảng Tổng quan sơ đồ"
+                >
+                  Tổng quan
+                </button>
+              </div>
+
+              <div className="field">
+                <label htmlFor={questionTextId}>Câu hỏi</label>
+                <input
+                  id={questionTextId}
+                  type="text"
+                  maxLength={240}
+                  value={selectedQuestion.text}
+                  onChange={(e) =>
+                    handleUpdateQuestion(selectedQuestion.id, { text: e.target.value })
+                  }
+                  placeholder="Câu hỏi cần giải đáp..."
+                />
+              </div>
+
+              <div className="field">
+                <div className="mm-media-head">
+                  <span id={questionNoteId}>Giải thích</span>
+                  <button
+                    type="button"
+                    className="btn-link-reset mm-note-expand-btn"
+                    onClick={() => setNoteModalOpen(true)}
+                    title="Mở khung soạn thảo rộng kiểu Tài liệu (có thanh định dạng)"
+                  >
+                    ⤢ Mở rộng
+                  </button>
+                </div>
+                <RichTextEditor
+                  value={selectedQuestion.note || ''}
+                  syncKey={`inline-q:${selectedQuestion.id}:${noteModalCloseRev}`}
+                  onChange={(html) => handleUpdateQuestion(selectedQuestion.id, { note: html })}
+                  showToolbar={false}
+                  placeholder="Gom phần giải thích câu hỏi, nối các thuật ngữ theo trình tự (hoặc bấm ⤢ Mở rộng)..."
+                  ariaLabel="Giải thích câu hỏi"
+                  className="mm-note-inline-rte mm-q-note-rte"
+                  editorClassName="mm-note-inline-editor"
+                />
+              </div>
+
+              <div className="mm-rel-section">
+                <div className="mm-q-sec-head">
+                  <span className="mm-rel-heading">
+                    Thuật ngữ liên quan ({selectedQuestionNodes.length})
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-link-reset mm-sync-color-btn"
+                    onClick={() => handleStartPickForQuestion(selectedQuestion.id)}
+                  >
+                    Chọn nút
+                  </button>
+                </div>
+                {selectedQuestionNodes.length > 0 ? (
+                  <ul className="mm-rel-list" role="list">
+                    {selectedQuestionNodes.map((node) => (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          className="mm-rel-item"
+                          onClick={() => setSelection({ kind: 'node', id: node.id })}
+                        >
+                          <span
+                            className="mm-node-mini-dot"
+                            style={{
+                              borderColor: node.color,
+                              background: getProgressMeta(node.progress).fill,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span className="mm-rel-target">{node.title || 'Chưa đặt tên'}</span>
+                          {node.label && <span className="mm-rel-type">:{node.label}</span>}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-secondary-sm mm-q-empty-btn"
+                    onClick={() => handleStartPickForQuestion(selectedQuestion.id)}
+                  >
+                    + Chọn nút thuật ngữ trên sơ đồ
+                  </button>
+                )}
+              </div>
+
+              <div className="mm-quick-row">
+                <button
+                  type="button"
+                  className="btn-secondary-sm mm-quick-btn"
+                  onClick={() => setQuestionDialog(selectedQuestion)}
+                >
+                  Sửa danh sách
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary-sm mm-quick-btn"
+                  onClick={() => handleActivateQuestion('')}
+                >
+                  Ẩn câu hỏi
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="btn-delete mm-delete-node-btn"
+                onClick={() => handleDeleteQuestion(selectedQuestion.id)}
+              >
+                Xóa câu hỏi
+              </button>
+            </div>
+          ) : selectedNode ? (
             <div className="mm-inspector-body" onPaste={handleInspectorPaste}>
               <div className="mm-inspector-head">
                 <div className="mm-inspector-title-row">
@@ -3045,15 +3421,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                           <button
                             type="button"
                             className="mm-q-row-btn"
-                            onClick={() => {
-                              if (isActive) {
-                                setActiveQuestionId('');
-                                setPickQuestionId('');
-                              } else {
-                                setActiveQuestionId(q.id);
-                                setPickQuestionId('');
-                              }
-                            }}
+                            onClick={() => handleActivateQuestion(q.id)}
                             aria-pressed={isActive}
                           >
                             <span className="mm-q-row-text">
@@ -3122,10 +3490,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                       <button
                         type="button"
                         className="btn-link-reset mm-sync-color-btn"
-                        onClick={() => {
-                          setActiveQuestionId('');
-                          setPickQuestionId('');
-                        }}
+                        onClick={() => handleActivateQuestion('')}
                       >
                         Xem tất cả
                       </button>
@@ -3169,14 +3534,21 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         onClose={() => setQuestionDialog(null)}
       />
 
-      {/* Hộp soạn thảo Ghi chú mở rộng kiểu Tài liệu ngay trên Mindmap */}
+      {/* Hộp soạn thảo Ghi chú mở rộng kiểu Tài liệu cho Nút hoặc Node Question */}
       <MindmapNoteDialog
-        open={noteModalOpen && Boolean(selectedNode)}
+        open={noteModalOpen && Boolean(selectedNode || selectedQuestion)}
         node={selectedNode}
+        question={selectedQuestion}
         mediaUrls={mediaUrls}
         mediaBusy={mediaBusy}
         maxNoteImages={MAX_NOTE_IMAGES}
-        onChangeNote={(nodeId, html) => handleUpdateNode(nodeId, { note: html })}
+        onChangeNote={(targetId, html) => {
+          if (selectedQuestion && targetId === selectedQuestion.id) {
+            handleUpdateQuestion(targetId, { note: html });
+          } else {
+            handleUpdateNode(targetId, { note: html });
+          }
+        }}
         onAddImages={handleAddNoteImages}
         onRemoveImage={handleRemoveNoteImage}
         onOpenLightbox={(imgObj) => setLightboxImage(imgObj)}

@@ -232,7 +232,16 @@ export function normalizeMindmap(raw) {
           ),
         )
       : [];
-    questions.push({ id, text, nodeIds: linked });
+    const qx = q.x !== null && q.x !== undefined && Number.isFinite(Number(q.x)) ? Number(q.x) : null;
+    const qy = q.y !== null && q.y !== undefined && Number.isFinite(Number(q.y)) ? Number(q.y) : null;
+    questions.push({
+      id,
+      text,
+      nodeIds: linked,
+      note: String(q.note ?? ''),
+      x: qx,
+      y: qy,
+    });
   });
 
   return {
@@ -589,6 +598,66 @@ export function computeEdgeGeometries(edges, nodePositions) {
   }
 
   return geometries;
+}
+
+// Tính vị trí tự động thông minh cho Node Question màu vàng (tránh đè lên mọi nút đang có trên đồ thị)
+export function computeQuestionNodePosition(question, positionMap) {
+  if (!question) return null;
+  if (
+    question.x !== null &&
+    question.x !== undefined &&
+    question.y !== null &&
+    question.y !== undefined &&
+    Number.isFinite(Number(question.x)) &&
+    Number.isFinite(Number(question.y))
+  ) {
+    return { x: Number(question.x), y: Number(question.y) };
+  }
+
+  const allPositions = Array.from(positionMap.values());
+  const linked = (Array.isArray(question.nodeIds) ? question.nodeIds : [])
+    .map((id) => positionMap.get(id))
+    .filter(Boolean);
+
+  if (linked.length === 0) {
+    if (allPositions.length === 0) return { x: 0, y: -135 };
+    const minY = Math.min(...allPositions.map((p) => p.y));
+    const avgX = allPositions.reduce((s, p) => s + p.x, 0) / allPositions.length;
+    return { x: Math.round(avgX), y: Math.round(minY - 140) };
+  }
+
+  const avgX = linked.reduce((s, p) => s + p.x, 0) / linked.length;
+  const avgY = linked.reduce((s, p) => s + p.y, 0) / linked.length;
+  const minX = Math.min(...linked.map((p) => p.x));
+  const maxX = Math.max(...linked.map((p) => p.x));
+  const minY = Math.min(...linked.map((p) => p.y));
+  const maxY = Math.max(...linked.map((p) => p.y));
+
+  const GAP = 145;
+  const MIN_DIST = NODE_RADIUS * 2 + 34;
+
+  const candidates = [
+    { x: avgX, y: minY - GAP },
+    { x: minX - GAP, y: avgY },
+    { x: maxX + GAP, y: avgY },
+    { x: avgX, y: maxY + GAP },
+    { x: minX - GAP * 0.85, y: minY - GAP * 0.85 },
+    { x: maxX + GAP * 0.85, y: minY - GAP * 0.85 },
+    { x: avgX, y: minY - GAP - 90 },
+  ];
+
+  const isFree = (pt) =>
+    allPositions.every((p) => Math.hypot(pt.x - p.x, pt.y - p.y) >= MIN_DIST);
+
+  for (const cand of candidates) {
+    if (isFree(cand)) {
+      return { x: Math.round(cand.x), y: Math.round(cand.y) };
+    }
+  }
+
+  // Fallback chắc chắn không đè lên nút nào: đặt hẳn phía trên đỉnh toàn bộ đồ thị
+  const globalMinY = allPositions.length > 0 ? Math.min(...allPositions.map((p) => p.y)) : minY;
+  return { x: Math.round(avgX), y: Math.round(globalMinY - GAP) };
 }
 
 // Ước lượng độ rộng thị giác của 1 ký tự (chữ in hoa/ký tự rộng chiếm chỗ nhiều hơn chữ thường)

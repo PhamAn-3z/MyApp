@@ -390,12 +390,38 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
           : existing.text;
       const nextNodeIds =
         rawQ.nodeIds !== undefined ? resolveLinked(rawQ.nodeIds) : existing.nodeIds;
-      questionsById.set(existing.id, { id: existing.id, text: nextText, nodeIds: nextNodeIds });
+      let nextNote = existing.note || '';
+      if (rawQ.note !== undefined) {
+        const rawNoteStr = String(rawQ.note || '').trim();
+        nextNote = rawNoteStr ? markdownToDocHtml(rawNoteStr) : '';
+      }
+      const nextX = rawQ.x !== undefined
+        ? (rawQ.x !== null && Number.isFinite(Number(rawQ.x)) ? Number(rawQ.x) : null)
+        : (existing.x ?? null);
+      const nextY = rawQ.y !== undefined
+        ? (rawQ.y !== null && Number.isFinite(Number(rawQ.y)) ? Number(rawQ.y) : null)
+        : (existing.y ?? null);
+      questionsById.set(existing.id, {
+        id: existing.id,
+        text: nextText,
+        nodeIds: nextNodeIds,
+        note: nextNote,
+        x: nextX,
+        y: nextY,
+      });
     } else {
       const text = String(rawQ.text || '').trim();
       if (!text) continue;
       const newQId = explicitId || `q_${crypto.randomUUID().slice(0, 8)}`;
-      questionsById.set(newQId, { id: newQId, text, nodeIds: resolveLinked(rawQ.nodeIds) });
+      const rawNoteStr = String(rawQ.note || '').trim();
+      questionsById.set(newQId, {
+        id: newQId,
+        text,
+        nodeIds: resolveLinked(rawQ.nodeIds),
+        note: rawNoteStr ? markdownToDocHtml(rawNoteStr) : '',
+        x: rawQ.x !== null && rawQ.x !== undefined && Number.isFinite(Number(rawQ.x)) ? Number(rawQ.x) : null,
+        y: rawQ.y !== null && rawQ.y !== undefined && Number.isFinite(Number(rawQ.y)) ? Number(rawQ.y) : null,
+      });
     }
   }
 
@@ -519,6 +545,10 @@ const MCP_TOOLS = [
                 items: { type: 'string' },
                 description: 'Node IDs or exact node titles that answer this question',
               },
+              note: {
+                type: 'string',
+                description: 'Synthesized explanation answering this question by connecting the linked terms (Markdown supported)',
+              },
             },
             required: ['text'],
           },
@@ -587,6 +617,10 @@ const MCP_TOOLS = [
               id: { type: 'string' },
               text: { type: 'string' },
               nodeIds: { type: 'array', items: { type: 'string' } },
+              note: {
+                type: 'string',
+                description: 'Synthesized explanation answering this question (Markdown supported)',
+              },
             },
           },
         },
@@ -733,6 +767,7 @@ function formatCompactMindmap(map, folderById = null) {
             id: q.id,
             text: q.text,
             nodeIds: q.nodeIds || [],
+            ...(q.note ? { note: htmlToReadableText(q.note) } : {}),
           })),
         }
       : {}),
