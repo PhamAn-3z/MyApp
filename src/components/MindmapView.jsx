@@ -2268,6 +2268,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                       transform={`translate(${pos.x}, ${pos.y})`}
                       onPointerDown={(e) => handleNodePointerDown(e, node.id)}
                     >
+                      <title>{node.label ? `${node.title} (:${node.label})` : node.title}</title>
                       {(isSelected || isConnectSource) && (
                         <circle
                           className="mm-node-halo"
@@ -2385,26 +2386,6 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                             y={NODE_RADIUS + 14}
                           >
                             {captionText}
-                          </text>
-                        </>
-                      )}
-
-                      {/* Nhãn phụ nhỏ phía dưới vòng tròn (có halo trắng tránh mũi tên đè chữ) */}
-                      {node.label && (
-                        <>
-                          <text
-                            className="mm-node-sublabel-halo"
-                            textAnchor="middle"
-                            y={NODE_RADIUS + (avatarUrl ? 26 : 14)}
-                          >
-                            :{node.label}
-                          </text>
-                          <text
-                            className="mm-node-sublabel"
-                            textAnchor="middle"
-                            y={NODE_RADIUS + (avatarUrl ? 26 : 14)}
-                          >
-                            :{node.label}
                           </text>
                         </>
                       )}
