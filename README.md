@@ -46,7 +46,7 @@
   - Hỗ trợ hiển thị **Hiragana (Furigana)**, **phân tích Ngữ pháp & Kanji** theo yêu cầu, chuỗi 5 model dự phòng tự động.
 - **Chrome Extension (`extension/`):** bản Side Panel thuần Chrome độc lập (Load unpacked chạy thẳng):
   - Dịch & OCR tiếng Nhật/Trung trực tiếp trong trình duyệt.
-  - **Đồng bộ sao kê VietinBank iPay trực tiếp trong RAM (0 file rác):** thẻ `iPay → Aoi Minato` tự hiện khi bạn mở trang `ipay.vietinbank.vn` (chỉ cho phép kích hoạt tại mục `Lịch sử giao dịch`, tuyệt đối không chạy ở trang đăng nhập/chuyển tiền); bấm **Nhận Excel sang AM** rồi bấm **Xuất Excel** trên iPay → Extension bắt gói `.xlsx` trong RAM trước khi Chrome lưu xuống ổ cứng, lọc khoản chi & chống trùng rồi đẩy thẳng lên Cloudflare D1.
+  - **Đồng bộ sao kê VietinBank iPay trực tiếp trong RAM (0 file rác):** có sẵn nút lối tắt **`iPay ↗`** & **`AM ↗`** ngay thanh dưới Side Panel; thẻ `iPay → Aoi Minato` tự hiện khi bạn mở trang `ipay.vietinbank.vn` (chỉ cho phép kích hoạt tại mục `Lịch sử giao dịch`, tuyệt đối không chạy ở trang đăng nhập/chuyển tiền); bấm **Nhận Excel sang AM** rồi bấm **Xuất Excel** trên iPay → Extension bắt gói `.xlsx` trong RAM trước khi Chrome lưu xuống ổ cứng, lọc khoản chi & chống trùng rồi đẩy thẳng lên Cloudflare D1.
 
 ### 6. Cổng MCP cho AI (`/mcp` & `mcp/stdio-bridge.mjs`)
 - **AI-native & tiết kiệm token:** Thay vì để AI chụp ảnh/bấm UI, Aoi Minato mở sẵn **Remote MCP Server** chuẩn Streamable HTTP (JSON-RPC 2.0) ngay tại `https://aoi-minato.flugel.workers.dev/mcp` (bảo vệ bằng `Authorization: Bearer <PIN>`), kèm REST `PATCH /api/mindmaps/:id` để cập nhật tăng dần từng nút/cạnh/tiến độ.

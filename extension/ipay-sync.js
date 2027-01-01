@@ -20,6 +20,7 @@
   const ipaySaveBtn = document.getElementById('ipay-save-btn');
   const ipayDiscardBtn = document.getElementById('ipay-discard-btn');
   const ipayOpenAmLink = document.getElementById('ipay-open-am');
+  const footerOpenAmLink = document.getElementById('footer-open-am');
 
   const amPinEl = document.getElementById('am-pin');
   const amUrlEl = document.getElementById('am-url');
@@ -506,6 +507,9 @@
 
     if (ipayOpenAmLink) {
       ipayOpenAmLink.href = `${getCleanBaseUrl()}/?tab=expense`;
+    }
+    if (footerOpenAmLink) {
+      footerOpenAmLink.href = `${getCleanBaseUrl()}/`;
     }
 
     // Chỉ hiện thẻ iPay khi đang mở trang VietinBank iPay (hoặc đang có danh sách xem trước chưa lưu)
