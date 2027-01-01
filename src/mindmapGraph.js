@@ -603,122 +603,6 @@ export function computeEdgeGeometries(edges, nodePositions) {
 export const QUESTION_PILL_W = 104;
 export const QUESTION_PILL_H = 38;
 
-// Tách tập nút của 1 câu hỏi thành các cụm liên thông rời nhau (connected components trong phạm vi câu hỏi)
-function getQuestionClusters(nodeIds, edges = []) {
-  const uniqueIds = Array.from(
-    new Set((Array.isArray(nodeIds) ? nodeIds : []).map((id) => String(id || '').trim()).filter(Boolean)),
-  );
-  if (uniqueIds.length === 0) return [];
-
-  const memberSet = new Set(uniqueIds);
-  const undirected = new Map(uniqueIds.map((id) => [id, []]));
-  for (const e of Array.isArray(edges) ? edges : []) {
-    if (!e || e.source === e.target) continue;
-    if (memberSet.has(e.source) && memberSet.has(e.target)) {
-      undirected.get(e.source).push(e.target);
-      undirected.get(e.target).push(e.source);
-    }
-  }
-
-  const visited = new Set();
-  const clusters = [];
-  for (const startId of uniqueIds) {
-    if (visited.has(startId)) continue;
-    const comp = [];
-    const queue = [startId];
-    visited.add(startId);
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      comp.push(cur);
-      for (const nb of undirected.get(cur) || []) {
-        if (!visited.has(nb)) {
-          visited.add(nb);
-          queue.push(nb);
-        }
-      }
-    }
-    clusters.push(comp);
-  }
-  return clusters;
-}
-
-// Tìm 1 nút khởi đầu chính trong 1 cụm nút (bậc vào thấp nhất và dẫn tới nhiều nút nhất)
-function findPrimaryClusterEntryId(clusterIds, edges = []) {
-  if (!clusterIds || clusterIds.length === 0) return '';
-  if (clusterIds.length === 1) return clusterIds[0];
-
-  const memberSet = new Set(clusterIds);
-  const inDegree = new Map(clusterIds.map((id) => [id, 0]));
-  const adj = new Map(clusterIds.map((id) => [id, []]));
-
-  for (const e of Array.isArray(edges) ? edges : []) {
-    if (!e || e.source === e.target) continue;
-    if (memberSet.has(e.source) && memberSet.has(e.target)) {
-      inDegree.set(e.target, (inDegree.get(e.target) || 0) + 1);
-      adj.get(e.source).push(e.target);
-    }
-  }
-
-  let minIn = Infinity;
-  for (const id of clusterIds) {
-    const d = inDegree.get(id) || 0;
-    if (d < minIn) minIn = d;
-  }
-  const candidates = clusterIds.filter((id) => (inDegree.get(id) || 0) === minIn);
-  if (candidates.length === 1) return candidates[0];
-
-  const countReachable = (startId) => {
-    const visited = new Set([startId]);
-    const queue = [startId];
-    while (queue.length > 0) {
-      const cur = queue.shift();
-      for (const nxt of adj.get(cur) || []) {
-        if (!visited.has(nxt)) {
-          visited.add(nxt);
-          queue.push(nxt);
-        }
-      }
-    }
-    return visited.size;
-  };
-
-  let bestId = candidates[0];
-  let bestReach = -1;
-  let bestOut = -1;
-  for (const id of candidates) {
-    const reach = countReachable(id);
-    const out = (adj.get(id) || []).length;
-    if (reach > bestReach || (reach === bestReach && out > bestOut)) {
-      bestReach = reach;
-      bestOut = out;
-      bestId = id;
-    }
-  }
-  return bestId;
-}
-
-// Với mỗi cụm rời trong câu hỏi, chọn đúng 1 nút nằm gần thẻ Question nhất để vẽ mũi tên vàng
-export function findQuestionClusterTargetIds(question, questionPos, positionMap, edges = []) {
-  if (!question || !questionPos) return [];
-  const clusters = getQuestionClusters(question.nodeIds, edges);
-  const targetIds = [];
-  for (const comp of clusters) {
-    let nearestId = '';
-    let nearestDist = Infinity;
-    for (const nid of comp) {
-      const p = positionMap.get(nid);
-      if (!p) continue;
-      const d = Math.hypot(p.x - questionPos.x, p.y - questionPos.y);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearestId = nid;
-      }
-    }
-    if (nearestId) targetIds.push(nearestId);
-  }
-  return targetIds;
-}
-
 // Tính điểm giao chính xác từ tâm viên thuốc (stadium / pill) ra mép ngoài hướng về điểm đích (tx, ty)
 export function getPillBoundaryPoint(cx, cy, halfW, halfH, tx, ty) {
   const dx = tx - cx;
@@ -750,15 +634,6 @@ export function getPillBoundaryPoint(cx, cy, halfW, halfH, tx, ty) {
   return { x: cx + ux * tCap, y: cy + uy * tCap };
 }
 
-function segmentsProperlyIntersect(a, b, c, d) {
-  const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
-  const d1 = cross(a, b, c);
-  const d2 = cross(a, b, d);
-  const d3 = cross(c, d, a);
-  const d4 = cross(c, d, b);
-  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
-}
-
 function pointToSegmentDist(pt, a, b) {
   const abx = b.x - a.x;
   const aby = b.y - a.y;
@@ -768,8 +643,8 @@ function pointToSegmentDist(pt, a, b) {
   return Math.hypot(pt.x - (a.x + abx * t), pt.y - (a.y + aby * t));
 }
 
-// Tính vị trí tự động cho thẻ Question màu vàng: mỗi cụm rời nối gọn 1 mũi tên tới nút gần nhất, 0 đè nút, tránh cắt chéo
-export function computeQuestionNodePosition(question, positionMap, edges = []) {
+// Tính vị trí tự động cho thẻ Question màu vàng (F0 -> F1): 0 đè nút, tia vàng tới mọi F1 không xuyên qua nút khác
+export function computeQuestionNodePosition(question, positionMap) {
   if (!question) return null;
   if (
     question.x !== null &&
@@ -784,62 +659,51 @@ export function computeQuestionNodePosition(question, positionMap, edges = []) {
 
   const allEntries = Array.from(positionMap.entries());
   const allPositions = allEntries.map(([, p]) => p);
-  const linkedIds = Array.isArray(question.nodeIds) ? question.nodeIds : [];
+  const linkedIds = Array.from(
+    new Set((Array.isArray(question.nodeIds) ? question.nodeIds : []).filter((id) => positionMap.has(id))),
+  );
   const linkedSet = new Set(linkedIds);
-  const clusters = getQuestionClusters(linkedIds, edges)
-    .map((comp) => comp.filter((id) => positionMap.has(id)))
-    .filter((comp) => comp.length > 0);
+  const linkedEntries = linkedIds.map((id) => ({ id, pos: positionMap.get(id) }));
 
-  if (clusters.length === 0) {
+  if (linkedEntries.length === 0) {
     if (allPositions.length === 0) return { x: 0, y: -115 };
     const minY = Math.min(...allPositions.map((p) => p.y));
     const avgX = allPositions.reduce((s, p) => s + p.x, 0) / allPositions.length;
     return { x: Math.round(avgX), y: Math.round(minY - 115) };
   }
 
-  const clusterEntries = clusters.map((comp) => {
-    const entryId = findPrimaryClusterEntryId(comp, edges) || comp[0];
-    return { comp, entryId, pos: positionMap.get(entryId) };
-  });
-
-  const avgX = clusterEntries.reduce((s, c) => s + c.pos.x, 0) / clusterEntries.length;
-  const avgY = clusterEntries.reduce((s, c) => s + c.pos.y, 0) / clusterEntries.length;
-  const minY = Math.min(...clusterEntries.map((c) => c.pos.y));
+  const avgX = linkedEntries.reduce((s, item) => s + item.pos.x, 0) / linkedEntries.length;
+  const avgY = linkedEntries.reduce((s, item) => s + item.pos.y, 0) / linkedEntries.length;
+  const minX = Math.min(...linkedEntries.map((item) => item.pos.x));
+  const maxX = Math.max(...linkedEntries.map((item) => item.pos.x));
+  const minY = Math.min(...linkedEntries.map((item) => item.pos.y));
+  const maxY = Math.max(...linkedEntries.map((item) => item.pos.y));
 
   const candidates = [];
   const addCandidate = (x, y) => candidates.push({ x, y });
 
-  // Quét 12 hướng quanh tâm nhóm điểm khởi đầu của các cụm (gần & vừa)
-  for (const dist of [112, 152]) {
+  // Tâm cụm F1 (nếu thoáng ở giữa -> dạng tỏa tia F0 -> F1 cực cân đối)
+  if (linkedEntries.length >= 2) {
+    addCandidate(avgX, avgY);
+  }
+  // Quét vòng quanh tâm cụm F1 ở 2 khoảng cách + 4 biên ngoài cụm
+  for (const dist of [110, 165]) {
     for (let i = 0; i < 12; i += 1) {
       const ang = (i * Math.PI) / 6 - Math.PI / 2;
       addCandidate(avgX + Math.cos(ang) * dist, avgY + Math.sin(ang) * dist);
     }
   }
-  for (const c of clusterEntries) {
-    addCandidate(c.pos.x, c.pos.y - 102);
-    addCandidate(c.pos.x + 128, c.pos.y - 54);
-    addCandidate(c.pos.x - 128, c.pos.y - 54);
-    addCandidate(c.pos.x + 136, c.pos.y);
-    addCandidate(c.pos.x - 136, c.pos.y);
-  }
-  if (clusterEntries.length > 1) {
-    addCandidate(avgX, avgY);
-    addCandidate(avgX, minY - 112);
-  }
+  addCandidate(avgX, minY - 115);
+  addCandidate(avgX, maxY + 115);
+  addCandidate(minX - 135, avgY);
+  addCandidate(maxX + 135, avgY);
+  addCandidate(minX - 115, minY - 105);
+  addCandidate(maxX + 115, minY - 105);
+  addCandidate(minX - 115, maxY + 105);
+  addCandidate(maxX + 115, maxY + 105);
 
   const halfW = QUESTION_PILL_W / 2;
   const halfH = QUESTION_PILL_H / 2;
-
-  const resolvedEdges = (Array.isArray(edges) ? edges : [])
-    .filter((e) => e && e.source !== e.target && positionMap.has(e.source) && positionMap.has(e.target))
-    .map((e) => ({
-      source: e.source,
-      target: e.target,
-      a: positionMap.get(e.source),
-      b: positionMap.get(e.target),
-      isActive: linkedSet.has(e.source) && linkedSet.has(e.target),
-    }));
 
   let bestCand = null;
   let bestScore = Infinity;
@@ -847,7 +711,7 @@ export function computeQuestionNodePosition(question, positionMap, edges = []) {
   for (const cand of candidates) {
     let score = 0;
 
-    // 1. Phạt cực nặng nếu đè lên bất kỳ nút nào trên sơ đồ (xét đúng kích thước thẻ pill)
+    // 1. Phạt cực nặng nếu thẻ pill đè lên bất kỳ nút nào trên sơ đồ
     for (const [, p] of allEntries) {
       const dx = Math.max(0, Math.abs(p.x - cand.x) - halfW);
       const dy = Math.max(0, Math.abs(p.y - cand.y) - halfH);
@@ -858,50 +722,23 @@ export function computeQuestionNodePosition(question, positionMap, edges = []) {
       }
     }
 
-    // 2. Với mỗi cụm rời, chấm điểm mũi tên tới đúng nút gần nhất trong cụm đó (0 cắt cạnh, không đâm xuyên nút khác)
-    const chosenTargets = clusterEntries.map((c) => {
-      let nearestId = c.entryId;
-      let nearestDist = Infinity;
-      for (const nid of c.comp) {
-        const p = positionMap.get(nid);
-        if (!p) continue;
-        const d = Math.hypot(p.x - cand.x, p.y - cand.y);
-        if (d < nearestDist) {
-          nearestDist = d;
-          nearestId = nid;
-        }
-      }
-      return { comp: c.comp, entryId: c.entryId, targetId: nearestId, pos: positionMap.get(nearestId), dist: nearestDist };
-    });
-
-    const chosenIdSet = new Set(chosenTargets.map((t) => t.targetId));
-
-    for (const t of chosenTargets) {
-      score += t.dist;
-      // Khi câu hỏi chỉ có 1 cụm liên thông -> ưu tiên đặt sao cho nút gần nhất trùng đúng nút khởi đầu chính
-      if (clusterEntries.length === 1 && t.targetId !== t.entryId) {
-        score += 4000;
-      }
-
-      for (const edge of resolvedEdges) {
-        if (edge.source === t.targetId || edge.target === t.targetId) continue;
-        if (segmentsProperlyIntersect(cand, t.pos, edge.a, edge.b)) {
-          score += edge.isActive ? 9000 : 2200;
-        }
-      }
+    // 2. Mọi tia vàng F0 -> F1 không đâm xuyên qua nút F1 khác (ưu tiên gọn & đều tia)
+    for (const target of linkedEntries) {
+      score += Math.hypot(target.pos.x - cand.x, target.pos.y - cand.y);
 
       for (const [nid, p] of allEntries) {
-        if (chosenIdSet.has(nid)) continue;
-        const distToRay = pointToSegmentDist(p, cand, t.pos);
-        const safeRayGap = NODE_RADIUS + 16;
+        if (nid === target.id) continue;
+        const distToRay = pointToSegmentDist(p, cand, target.pos);
+        const safeRayGap = NODE_RADIUS + 14;
         if (distToRay < safeRayGap) {
-          score += 7000 + (safeRayGap - distToRay) * 80;
+          const weight = linkedSet.has(nid) ? 8000 : 1200;
+          score += weight + (safeRayGap - distToRay) * 60;
         }
       }
     }
 
-    // 3. Ưu tiên nhẹ đặt phía trên để thuận chiều đọc từ trên xuống
-    if (cand.y < avgY) score -= 28;
+    // 3. Ưu tiên nhẹ phía trên tâm cụm cho thuận mắt đọc từ trên xuống
+    if (cand.y <= avgY) score -= 24;
 
     if (score < bestScore) {
       bestScore = score;

@@ -3634,6 +3634,11 @@ input:user-invalid {
   opacity: 0.16;
 }
 
+.mm-edge-group.is-hidden-for-question {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .mm-edge-hit {
   fill: none;
   stroke: transparent;
