@@ -1870,6 +1870,54 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
             </div>
           )}
 
+          {/* Thanh Câu hỏi đang chọn / chế độ chạm chọn nút (nằm ngoài khung SVG để không bao giờ che nút) */}
+          {pickQuestion ? (
+            <div className="mm-q-active-bar is-picking" role="status">
+              <div className="mm-q-bar-main">
+                <span className="mm-q-mark" aria-hidden="true">?</span>
+                <span className="mm-q-bar-text">{pickQuestion.text}</span>
+                <span className="mm-q-bar-hint">
+                  ({(pickQuestion.nodeIds || []).length}) · chạm nút để gắn/bỏ
+                </span>
+              </div>
+              <button
+                type="button"
+                className="mm-q-bar-btn is-primary"
+                onClick={() => setPickQuestionId('')}
+              >
+                Xong
+              </button>
+            </div>
+          ) : activeQuestion ? (
+            <div className="mm-q-active-bar" role="status">
+              <div className="mm-q-bar-main">
+                <span className="mm-q-mark" aria-hidden="true">?</span>
+                <span className="mm-q-bar-text">{activeQuestion.text}</span>
+                <span className="mm-q-active-count">
+                  {(activeQuestion.nodeIds || []).length} nút
+                </span>
+              </div>
+              <div className="mm-q-bar-actions">
+                <button
+                  type="button"
+                  className="mm-q-bar-btn"
+                  onClick={() => handleStartPickForQuestion(activeQuestion.id)}
+                  title="Chạm trực tiếp các nút trên đồ thị để gắn/bỏ"
+                >
+                  Chọn nút
+                </button>
+                <button
+                  type="button"
+                  className="mm-q-bar-close"
+                  onClick={() => setActiveQuestionId('')}
+                  aria-label="Tắt lọc câu hỏi"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {/* Vùng vẽ đồ thị SVG */}
           <div className={`mm-svg-wrap ${connectFromId || pickQuestion ? 'is-connecting' : ''}`}>
             {/* Nút thao tác nhanh góc trên trái */}
@@ -1913,46 +1961,6 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                     }}
                   >
                     Hủy
-                  </button>
-                </div>
-              )}
-              {pickQuestion && (
-                <div className="mm-connect-banner mm-q-pick-banner" role="status">
-                  <span>
-                    <strong>?</strong> {pickQuestion.text} ({(pickQuestion.nodeIds || []).length}) — chạm nút để gắn/bỏ
-                  </span>
-                  <button
-                    type="button"
-                    className="mm-banner-cancel"
-                    onClick={() => setPickQuestionId('')}
-                  >
-                    Xong
-                  </button>
-                </div>
-              )}
-              {!pickQuestion && !connectFromId && activeQuestion && (
-                <div className="mm-q-active-banner" role="status">
-                  <span className="mm-q-active-text">
-                    <strong>?</strong> {activeQuestion.text}
-                  </span>
-                  <span className="mm-q-active-count">
-                    {(activeQuestion.nodeIds || []).length} nút
-                  </span>
-                  <button
-                    type="button"
-                    className="mm-banner-cancel"
-                    onClick={() => handleStartPickForQuestion(activeQuestion.id)}
-                    title="Chạm trực tiếp các nút trên đồ thị để gắn/bỏ"
-                  >
-                    Chọn nút
-                  </button>
-                  <button
-                    type="button"
-                    className="mm-banner-cancel"
-                    onClick={() => setActiveQuestionId('')}
-                    aria-label="Tắt lọc câu hỏi"
-                  >
-                    ×
                   </button>
                 </div>
               )}
