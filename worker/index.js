@@ -304,6 +304,28 @@ function sanitizeMindmap(raw) {
     });
   }
 
+  const rawQuestions = Array.isArray(raw.questions) ? raw.questions.slice(0, 100) : [];
+  const questionIds = new Set();
+  const questions = [];
+  for (const q of rawQuestions) {
+    if (!q || typeof q !== 'object') continue;
+    const text = String(q.text || '').trim().slice(0, 240);
+    if (!text) continue;
+    const qId = String(q.id || '').trim().slice(0, 80) || crypto.randomUUID();
+    if (questionIds.has(qId)) continue;
+    questionIds.add(qId);
+    const linked = Array.isArray(q.nodeIds)
+      ? Array.from(
+          new Set(
+            q.nodeIds
+              .map((nid) => String(nid || '').trim().slice(0, 80))
+              .filter((nid) => nid && nodeIds.has(nid)),
+          ),
+        )
+      : [];
+    questions.push({ id: qId, text, nodeIds: linked });
+  }
+
   const now = Date.now();
   const createdAt = Number.isFinite(Number(raw.createdAt))
     ? Math.round(Number(raw.createdAt))
@@ -312,11 +334,11 @@ function sanitizeMindmap(raw) {
     ? Math.round(Number(raw.updatedAt))
     : now;
 
-  return { id, name, folderId, nodes, edges, createdAt, updatedAt };
+  return { id, name, folderId, nodes, edges, questions, createdAt, updatedAt };
 }
 
 function parseMindmapRow(row) {
-  let payload = { folderId: '', nodes: [], edges: [] };
+  let payload = { folderId: '', nodes: [], edges: [], questions: [] };
   try {
     const parsed = JSON.parse(row.data || '{}');
     if (parsed && typeof parsed === 'object') {
@@ -324,6 +346,7 @@ function parseMindmapRow(row) {
         folderId: typeof parsed.folderId === 'string' ? parsed.folderId.trim() : '',
         nodes: Array.isArray(parsed.nodes) ? parsed.nodes : [],
         edges: Array.isArray(parsed.edges) ? parsed.edges : [],
+        questions: Array.isArray(parsed.questions) ? parsed.questions : [],
       };
     }
   } catch {
@@ -335,6 +358,7 @@ function parseMindmapRow(row) {
     folderId: payload.folderId,
     nodes: payload.nodes,
     edges: payload.edges,
+    questions: payload.questions,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -1021,7 +1045,12 @@ async function handleApiRequest(request, env, url) {
         stmt.bind(
           m.id,
           m.name,
-          JSON.stringify({ folderId: m.folderId || '', nodes: m.nodes, edges: m.edges }),
+          JSON.stringify({
+            folderId: m.folderId || '',
+            nodes: m.nodes,
+            edges: m.edges,
+            questions: m.questions || [],
+          }),
           m.createdAt,
           m.updatedAt,
         ),
@@ -1047,7 +1076,12 @@ async function handleApiRequest(request, env, url) {
         .bind(
           map.id,
           map.name,
-          JSON.stringify({ folderId: map.folderId || '', nodes: map.nodes, edges: map.edges }),
+          JSON.stringify({
+            folderId: map.folderId || '',
+            nodes: map.nodes,
+            edges: map.edges,
+            questions: map.questions || [],
+          }),
           map.createdAt,
           map.updatedAt,
         )
@@ -1083,6 +1117,7 @@ async function handleApiRequest(request, env, url) {
             folderId: updated.folderId || '',
             nodes: updated.nodes,
             edges: updated.edges,
+            questions: updated.questions || [],
           }),
           updated.createdAt,
           updated.updatedAt,
@@ -1152,7 +1187,12 @@ async function handleApiRequest(request, env, url) {
         await env.DB.batch(
           affected.map((m) =>
             updStmt.bind(
-              JSON.stringify({ folderId: '', nodes: m.nodes, edges: m.edges }),
+              JSON.stringify({
+                folderId: '',
+                nodes: m.nodes,
+                edges: m.edges,
+                questions: m.questions || [],
+              }),
               now,
               m.id,
             ),

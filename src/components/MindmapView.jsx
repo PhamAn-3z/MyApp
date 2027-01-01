@@ -34,6 +34,7 @@ import {
 } from '../mindmapGraph.js';
 import { normalizeText } from '../utils.js';
 import MindmapLibrary from './MindmapLibrary.jsx';
+import MindmapQuestionDialog from './MindmapQuestionDialog.jsx';
 
 const AUTOSAVE_DELAY_MS = 900;
 const MIN_ZOOM = 0.28;
@@ -89,9 +90,12 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
   const [connectFromId, setConnectFromId] = useState('');
   const [connectCursor, setConnectCursor] = useState(null); // { x, y } tọa độ thế giới để vẽ dây nối tạm
 
-  // Bộ lọc nhãn, tiến độ & tìm kiếm
+  // Bộ lọc nhãn, tiến độ, câu hỏi & tìm kiếm
   const [activeLabelFilter, setActiveLabelFilter] = useState('');
   const [activeProgressFilter, setActiveProgressFilter] = useState(null); // null | 0..3
+  const [activeQuestionId, setActiveQuestionId] = useState('');
+  const [pickQuestionId, setPickQuestionId] = useState('');
+  const [questionDialog, setQuestionDialog] = useState(null); // null | { id?, text, nodeIds }
   const [searchQuery, setSearchQuery] = useState('');
 
   // Thanh trên: xác nhận xóa sơ đồ inline & trạng thái đồng bộ
@@ -579,6 +583,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     setConnectFromId('');
     setActiveLabelFilter('');
     setActiveProgressFilter(null);
+    setActiveQuestionId('');
+    setPickQuestionId('');
+    setQuestionDialog(null);
     setSearchQuery('');
     setSelection(null);
   }, [activeMap?.id, fitGraphToView]);
@@ -704,26 +711,49 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     }));
   }, [activeMap]);
 
-  // Đánh dấu các nút mờ đi chỉ khi đang lọc Nhãn, Tiến độ hoặc Tìm kiếm
+  const mapQuestions = useMemo(
+    () => (Array.isArray(activeMap?.questions) ? activeMap.questions : []),
+    [activeMap],
+  );
+
+  const activeQuestion = useMemo(
+    () => (activeQuestionId ? mapQuestions.find((q) => q.id === activeQuestionId) || null : null),
+    [mapQuestions, activeQuestionId],
+  );
+
+  const pickQuestion = useMemo(
+    () => (pickQuestionId ? mapQuestions.find((q) => q.id === pickQuestionId) || null : null),
+    [mapQuestions, pickQuestionId],
+  );
+
+  const activeQuestionNodeSet = useMemo(
+    () => (activeQuestion ? new Set(activeQuestion.nodeIds || []) : null),
+    [activeQuestion],
+  );
+
+  // Đánh dấu các nút mờ đi chỉ khi đang lọc Nhãn, Tiến độ, Câu hỏi hoặc Tìm kiếm
   const highlightedNodeIds = useMemo(() => {
     if (!activeMap) return null;
     const q = normalizeText(searchQuery);
-    if (!activeLabelFilter && activeProgressFilter === null && !q) return null;
+    if (!activeLabelFilter && activeProgressFilter === null && !activeQuestionNodeSet && !q) {
+      return null;
+    }
 
     const matched = new Set();
     for (const n of activeMap.nodes) {
       const matchLabel = !activeLabelFilter || String(n.label || '').trim() === activeLabelFilter;
       const matchProgress =
         activeProgressFilter === null || normalizeProgress(n.progress) === activeProgressFilter;
+      const matchQuestion = !activeQuestionNodeSet || activeQuestionNodeSet.has(n.id);
       const matchSearch =
         !q ||
         normalizeText(n.title).includes(q) ||
         normalizeText(n.label).includes(q) ||
         normalizeText(n.note).includes(q);
-      if (matchLabel && matchProgress && matchSearch) matched.add(n.id);
+      if (matchLabel && matchProgress && matchQuestion && matchSearch) matched.add(n.id);
     }
     return matched;
-  }, [activeMap, activeLabelFilter, activeProgressFilter, searchQuery]);
+  }, [activeMap, activeLabelFilter, activeProgressFilter, activeQuestionNodeSet, searchQuery]);
 
   // --- Các hành động CRUD thư mục, sơ đồ, nút, cạnh ---
 
@@ -741,6 +771,74 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     setSelection(null);
     setConfirmDeleteMapId('');
     setConnectFromId('');
+    setActiveQuestionId('');
+    setPickQuestionId('');
+    setQuestionDialog(null);
+  }
+
+  function handleSaveQuestion({ id = '', text, nodeIds = [], pickOnGraph = false }) {
+    const cleanText = String(text || '').trim().slice(0, 240);
+    if (!cleanText) return;
+    const targetId = id || createGraphId('q');
+
+    mutateActiveMap((m) => {
+      const validIds = new Set(m.nodes.map((n) => n.id));
+      const cleanNodeIds = Array.from(new Set(nodeIds.filter((nid) => validIds.has(nid))));
+      const prevList = Array.isArray(m.questions) ? m.questions : [];
+      const exists = prevList.some((q) => q.id === targetId);
+      const nextQuestions = exists
+        ? prevList.map((q) =>
+            q.id === targetId ? { ...q, text: cleanText, nodeIds: cleanNodeIds } : q,
+          )
+        : [...prevList, { id: targetId, text: cleanText, nodeIds: cleanNodeIds }];
+      return { ...m, questions: nextQuestions };
+    });
+
+    setQuestionDialog(null);
+    setActiveQuestionId(targetId);
+    if (pickOnGraph) {
+      setPickQuestionId(targetId);
+      setConnectFromId('');
+      setConnectCursor(null);
+      setSelection(null);
+    }
+  }
+
+  function handleDeleteQuestion(questionId) {
+    if (!questionId) return;
+    mutateActiveMap((m) => ({
+      ...m,
+      questions: (Array.isArray(m.questions) ? m.questions : []).filter(
+        (q) => q.id !== questionId,
+      ),
+    }));
+    if (activeQuestionId === questionId) setActiveQuestionId('');
+    if (pickQuestionId === questionId) setPickQuestionId('');
+  }
+
+  function handleToggleNodeInQuestion(questionId, nodeId) {
+    if (!questionId || !nodeId) return;
+    mutateActiveMap((m) => ({
+      ...m,
+      questions: (Array.isArray(m.questions) ? m.questions : []).map((q) => {
+        if (q.id !== questionId) return q;
+        const list = Array.isArray(q.nodeIds) ? q.nodeIds : [];
+        const has = list.includes(nodeId);
+        return {
+          ...q,
+          nodeIds: has ? list.filter((id) => id !== nodeId) : [...list, nodeId],
+        };
+      }),
+    }));
+  }
+
+  function handleStartPickForQuestion(questionId) {
+    if (!questionId) return;
+    setActiveQuestionId(questionId);
+    setPickQuestionId(questionId);
+    setConnectFromId('');
+    setConnectCursor(null);
+    setSelection(null);
   }
 
   function handleCreateMap({ name, folderId = '' }) {
@@ -997,6 +1095,10 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         ...m,
         nodes: m.nodes.filter((n) => n.id !== nodeId),
         edges: m.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+        questions: (Array.isArray(m.questions) ? m.questions : []).map((q) => ({
+          ...q,
+          nodeIds: (Array.isArray(q.nodeIds) ? q.nodeIds : []).filter((id) => id !== nodeId),
+        })),
       }));
 
       if (victim) {
@@ -1259,7 +1361,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       const tag = document.activeElement?.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (e.key === 'Escape') {
-        if (connectFromId) {
+        if (pickQuestionId) {
+          setPickQuestionId('');
+        } else if (connectFromId) {
           setConnectFromId('');
           setConnectCursor(null);
         } else if (!inInput) {
@@ -1275,7 +1379,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [connectFromId, selection, handleDeleteNode, handleDeleteEdge]);
+  }, [pickQuestionId, connectFromId, selection, handleDeleteNode, handleDeleteEdge]);
 
   // --- Sự kiện chuột & cảm ứng trên SVG Canvas ---
 
@@ -1441,7 +1545,9 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
         commitSimPositions(nodeId);
       } else {
         // Bấm chọn 1 chạm (không kéo)
-        if (connectFromId) {
+        if (pickQuestionId) {
+          handleToggleNodeInQuestion(pickQuestionId, nodeId);
+        } else if (connectFromId) {
           handleCreateEdge(connectFromId, nodeId);
         } else {
           setSelection({ kind: 'node', id: nodeId });
@@ -1451,7 +1557,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
       if (connectFromId) {
         setConnectFromId('');
         setConnectCursor(null);
-      } else {
+      } else if (!pickQuestionId) {
         setSelection(null);
       }
     }
@@ -1511,9 +1617,14 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
           : 'Máy';
 
   const hasActiveFilter = Boolean(
-    activeLabelFilter || activeProgressFilter !== null || searchQuery.trim(),
+    activeLabelFilter || activeProgressFilter !== null || activeQuestion || searchQuery.trim(),
   );
-  const noFilterMatches = Boolean(highlightedNodeIds && highlightedNodeIds.size === 0);
+  const noFilterMatches = Boolean(
+    highlightedNodeIds && highlightedNodeIds.size === 0 && !pickQuestion,
+  );
+  const overviewNodes = activeQuestion
+    ? (activeMap?.nodes || []).filter((n) => activeQuestionNodeSet?.has(n.id))
+    : activeMap?.nodes || [];
 
   function scrollToInspector() {
     inspectorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1700,8 +1811,48 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
             </div>
           </div>
 
+          {/* Dải lọc nhanh theo Câu hỏi (1 hàng cuộn ngang, chỉ hiện khi sơ đồ đã có câu hỏi) */}
+          {mapQuestions.length > 0 && (
+            <div className="mm-question-strip" role="group" aria-label="Lọc đồ thị theo câu hỏi">
+              {mapQuestions.map((q) => {
+                const isActive = activeQuestionId === q.id;
+                const count = (q.nodeIds || []).length;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    className={`mm-q-chip ${isActive ? 'is-active' : ''}`}
+                    onClick={() => {
+                      if (isActive) {
+                        setActiveQuestionId('');
+                        setPickQuestionId('');
+                      } else {
+                        setActiveQuestionId(q.id);
+                        setPickQuestionId('');
+                      }
+                    }}
+                    aria-pressed={isActive}
+                    title={q.text}
+                  >
+                    <span className="mm-q-mark" aria-hidden="true">?</span>
+                    <span className="mm-q-chip-text">{q.text}</span>
+                    <span className="mm-chip-count">{count}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="mm-q-chip mm-q-chip-add"
+                onClick={() => setQuestionDialog({ text: '', nodeIds: [] })}
+                title="Thêm câu hỏi mới"
+              >
+                + Câu hỏi
+              </button>
+            </div>
+          )}
+
           {/* Vùng vẽ đồ thị SVG */}
-          <div className={`mm-svg-wrap ${connectFromId ? 'is-connecting' : ''}`}>
+          <div className={`mm-svg-wrap ${connectFromId || pickQuestion ? 'is-connecting' : ''}`}>
             {/* Nút thao tác nhanh góc trên trái */}
             <div className="mm-canvas-actions">
               <button
@@ -1711,7 +1862,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
               >
                 + Nút
               </button>
-              {selectedNode && !connectFromId && (
+              {selectedNode && !connectFromId && !pickQuestion && (
                 <button
                   type="button"
                   className="mm-fab-btn"
@@ -1720,7 +1871,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   Nối →
                 </button>
               )}
-              {(selectedNode || selectedEdge) && !connectFromId && (
+              {(selectedNode || selectedEdge) && !connectFromId && !pickQuestion && (
                 <button
                   type="button"
                   className="mm-fab-btn mm-mobile-inspect-btn"
@@ -1746,29 +1897,82 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                   </button>
                 </div>
               )}
+              {pickQuestion && (
+                <div className="mm-connect-banner mm-q-pick-banner" role="status">
+                  <span>
+                    <strong>?</strong> {pickQuestion.text} ({(pickQuestion.nodeIds || []).length}) — chạm nút để gắn/bỏ
+                  </span>
+                  <button
+                    type="button"
+                    className="mm-banner-cancel"
+                    onClick={() => setPickQuestionId('')}
+                  >
+                    Xong
+                  </button>
+                </div>
+              )}
+              {!pickQuestion && !connectFromId && activeQuestion && (
+                <div className="mm-q-active-banner" role="status">
+                  <span className="mm-q-active-text">
+                    <strong>?</strong> {activeQuestion.text}
+                  </span>
+                  <span className="mm-q-active-count">
+                    {(activeQuestion.nodeIds || []).length} nút
+                  </span>
+                  <button
+                    type="button"
+                    className="mm-banner-cancel"
+                    onClick={() => handleStartPickForQuestion(activeQuestion.id)}
+                    title="Chạm trực tiếp các nút trên đồ thị để gắn/bỏ"
+                  >
+                    Chọn nút
+                  </button>
+                  <button
+                    type="button"
+                    className="mm-banner-cancel"
+                    onClick={() => setActiveQuestionId('')}
+                    aria-label="Tắt lọc câu hỏi"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Thông báo gọn khi lọc không có nút khớp hoặc đang lọc theo mức tiến độ */}
             {noFilterMatches && hasActiveFilter ? (
               <div className="mm-filter-empty" role="status">
                 <span>
-                  Không có nút khớp
-                  {activeLabelFilter ? ` trong :${activeLabelFilter}` : ''}
-                  {activeProgressFilter !== null
-                    ? ` · ${getProgressMeta(activeProgressFilter).label}`
-                    : ''}
+                  {activeQuestion && (activeQuestion.nodeIds || []).length === 0
+                    ? 'Câu hỏi này chưa gắn nút nào'
+                    : `Không có nút khớp${activeLabelFilter ? ` trong :${activeLabelFilter}` : ''}${
+                        activeProgressFilter !== null
+                          ? ` · ${getProgressMeta(activeProgressFilter).label}`
+                          : ''
+                      }`}
                 </span>
-                <button
-                  type="button"
-                  className="mm-banner-cancel"
-                  onClick={() => {
-                    setActiveLabelFilter('');
-                    setActiveProgressFilter(null);
-                    setSearchQuery('');
-                  }}
-                >
-                  Xóa lọc
-                </button>
+                {activeQuestion && (activeQuestion.nodeIds || []).length === 0 ? (
+                  <button
+                    type="button"
+                    className="mm-banner-cancel"
+                    onClick={() => handleStartPickForQuestion(activeQuestion.id)}
+                  >
+                    Chọn nút ngay
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="mm-banner-cancel"
+                    onClick={() => {
+                      setActiveLabelFilter('');
+                      setActiveProgressFilter(null);
+                      setActiveQuestionId('');
+                      setSearchQuery('');
+                    }}
+                  >
+                    Xóa lọc
+                  </button>
+                )}
               </div>
             ) : activeProgressFilter !== null ? (
               <div className="mm-filter-empty" role="status">
@@ -2483,6 +2687,41 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                 )}
               </div>
 
+              {/* Gắn nhanh nút hiện tại vào các Câu hỏi của sơ đồ */}
+              <div className="mm-rel-section">
+                <div className="mm-q-sec-head">
+                  <span className="mm-rel-heading">Câu hỏi</span>
+                  <button
+                    type="button"
+                    className="btn-link-reset mm-sync-color-btn"
+                    onClick={() =>
+                      setQuestionDialog({ text: '', nodeIds: [selectedNode.id] })
+                    }
+                  >
+                    + Tạo câu hỏi
+                  </button>
+                </div>
+                {mapQuestions.length > 0 && (
+                  <div className="mm-node-q-list" role="group" aria-label="Câu hỏi gắn với nút này">
+                    {mapQuestions.map((q) => {
+                      const linked = (q.nodeIds || []).includes(selectedNode.id);
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          className={`mm-node-q-pill ${linked ? 'is-linked' : ''}`}
+                          onClick={() => handleToggleNodeInQuestion(q.id, selectedNode.id)}
+                          aria-pressed={linked}
+                        >
+                          <span aria-hidden="true">{linked ? '✓' : '?'}</span>
+                          <span>{q.text}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               {selectedNodeEdges.length > 0 && (
                 <div className="mm-rel-section">
                   <span className="mm-rel-heading">Quan hệ ({selectedNodeEdges.length})</span>
@@ -2685,11 +2924,121 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                 </div>
               )}
 
+              {/* Danh sách Câu hỏi lọc / gom góc nhìn trên sơ đồ */}
+              <div className="mm-rel-section">
+                <div className="mm-q-sec-head">
+                  <span className="mm-rel-heading">Câu hỏi ({mapQuestions.length})</span>
+                  <button
+                    type="button"
+                    className="btn-link-reset mm-sync-color-btn"
+                    onClick={() => setQuestionDialog({ text: '', nodeIds: [] })}
+                  >
+                    + Thêm
+                  </button>
+                </div>
+
+                {mapQuestions.length > 0 ? (
+                  <ul className="mm-q-list" role="list">
+                    {mapQuestions.map((q) => {
+                      const isActive = activeQuestionId === q.id;
+                      const linkedIds = Array.isArray(q.nodeIds) ? q.nodeIds : [];
+                      const mastered = linkedIds.filter(
+                        (nid) => normalizeProgress(nodesById.get(nid)?.progress) >= MAX_PROGRESS_LEVEL,
+                      ).length;
+
+                      return (
+                        <li key={q.id} className={`mm-q-row ${isActive ? 'is-active' : ''}`}>
+                          <button
+                            type="button"
+                            className="mm-q-row-btn"
+                            onClick={() => {
+                              if (isActive) {
+                                setActiveQuestionId('');
+                                setPickQuestionId('');
+                              } else {
+                                setActiveQuestionId(q.id);
+                                setPickQuestionId('');
+                              }
+                            }}
+                            aria-pressed={isActive}
+                          >
+                            <span className="mm-q-row-text">
+                              <span className="mm-q-mark" aria-hidden="true">?</span>
+                              <span>{q.text}</span>
+                            </span>
+                            <span className="mm-q-row-meta">
+                              {linkedIds.length} nút
+                              {mastered > 0 ? ` · ${mastered}/${linkedIds.length} vững` : ''}
+                            </span>
+                          </button>
+
+                          <div className="mm-q-row-actions">
+                            <button
+                              type="button"
+                              className="mm-icon-btn-sm"
+                              onClick={() => handleStartPickForQuestion(q.id)}
+                              aria-label={`Chọn nút trên đồ thị cho câu hỏi ${q.text}`}
+                              title="Chọn nút trực tiếp trên đồ thị"
+                            >
+                              ◎
+                            </button>
+                            <button
+                              type="button"
+                              className="mm-icon-btn-sm"
+                              onClick={() => setQuestionDialog(q)}
+                              aria-label={`Sửa câu hỏi ${q.text}`}
+                              title="Sửa câu hỏi & danh sách nút"
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              className="mm-icon-btn-sm is-danger"
+                              onClick={() => handleDeleteQuestion(q.id)}
+                              aria-label={`Xóa câu hỏi ${q.text}`}
+                              title="Xóa câu hỏi"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-secondary-sm mm-q-empty-btn"
+                    onClick={() => setQuestionDialog({ text: '', nodeIds: [] })}
+                  >
+                    + Tạo câu hỏi để gom nút
+                  </button>
+                )}
+              </div>
+
               {activeMap && activeMap.nodes.length > 0 && (
                 <div className="mm-rel-section">
-                  <span className="mm-rel-heading">Danh sách nút</span>
+                  <div className="mm-q-sec-head">
+                    <span className="mm-rel-heading">
+                      {activeQuestion
+                        ? `Nút trả lời (${overviewNodes.length})`
+                        : `Danh sách nút (${overviewNodes.length})`}
+                    </span>
+                    {activeQuestion && (
+                      <button
+                        type="button"
+                        className="btn-link-reset mm-sync-color-btn"
+                        onClick={() => {
+                          setActiveQuestionId('');
+                          setPickQuestionId('');
+                        }}
+                      >
+                        Xem tất cả
+                      </button>
+                    )}
+                  </div>
                   <ul className="mm-rel-list" role="list">
-                    {activeMap.nodes.map((node) => (
+                    {overviewNodes.map((node) => (
                       <li key={node.id}>
                         <button
                           type="button"
@@ -2716,6 +3065,15 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
           )}
         </aside>
       </div>
+
+      {/* Modal tạo / sửa Câu hỏi & chọn danh sách nút liên quan */}
+      <MindmapQuestionDialog
+        open={Boolean(questionDialog)}
+        initialQuestion={questionDialog}
+        nodes={activeMap?.nodes || []}
+        onSave={handleSaveQuestion}
+        onClose={() => setQuestionDialog(null)}
+      />
 
       {/* Lightbox xem ảnh phóng to dùng native <dialog> (Modern Web Guidance) */}
       <dialog

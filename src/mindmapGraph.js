@@ -86,6 +86,7 @@ export function createGraphMap(name, { withInitialNode = true, folderId = '' } =
     folderId: String(folderId || '').trim(),
     nodes,
     edges: [],
+    questions: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -143,6 +144,7 @@ function migrateTreeToGraph(rawMap) {
     folderId: typeof rawMap.folderId === 'string' ? rawMap.folderId.trim() : '',
     nodes,
     edges,
+    questions: [],
     createdAt: Number(rawMap.createdAt) || now,
     updatedAt: Number(rawMap.updatedAt) || now,
   };
@@ -209,12 +211,35 @@ export function normalizeMindmap(raw) {
     });
   });
 
+  const questionIds = new Set();
+  const questions = [];
+  const rawQuestions = Array.isArray(raw.questions) ? raw.questions : [];
+  rawQuestions.forEach((q) => {
+    if (!q || typeof q !== 'object') return;
+    const text = String(q.text ?? '').trim().slice(0, 240);
+    if (!text) return;
+    const id = String(q.id || createGraphId('q')).trim();
+    if (!id || questionIds.has(id)) return;
+    questionIds.add(id);
+    const linked = Array.isArray(q.nodeIds)
+      ? Array.from(
+          new Set(
+            q.nodeIds
+              .map((nid) => String(nid || '').trim())
+              .filter((nid) => nid && nodeIds.has(nid)),
+          ),
+        )
+      : [];
+    questions.push({ id, text, nodeIds: linked });
+  });
+
   return {
     id: String(raw.id || createGraphId('map')).trim(),
     name: String(raw.name || 'Sơ đồ chưa đặt tên').trim(),
     folderId: typeof raw.folderId === 'string' ? raw.folderId.trim() : '',
     nodes,
     edges,
+    questions,
     createdAt: Number.isFinite(Number(raw.createdAt)) ? Number(raw.createdAt) : now,
     updatedAt: Number.isFinite(Number(raw.updatedAt)) ? Number(raw.updatedAt) : now,
   };

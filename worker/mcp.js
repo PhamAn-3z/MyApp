@@ -346,6 +346,48 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
     }
   }
 
+  // 5. Quản lý danh sách Câu hỏi lọc/gom nút (tự xóa nodeId đã bị xóa)
+  const questionsById = new Map(
+    (currentMap.questions || []).map((q) => [
+      q.id,
+      {
+        ...q,
+        nodeIds: (Array.isArray(q.nodeIds) ? q.nodeIds : []).filter((nid) => nodesById.has(nid)),
+      },
+    ]),
+  );
+
+  const deleteQuestionIds = Array.isArray(patch?.deleteQuestionIds)
+    ? patch.deleteQuestionIds.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  for (const qid of deleteQuestionIds) {
+    questionsById.delete(qid);
+  }
+
+  const upsertQuestions = Array.isArray(patch?.upsertQuestions) ? patch.upsertQuestions : [];
+  for (const rawQ of upsertQuestions) {
+    if (!rawQ || typeof rawQ !== 'object') continue;
+    const explicitId = String(rawQ.id || '').trim();
+    const existing = explicitId ? questionsById.get(explicitId) : null;
+    const resolveLinked = (rawIds) =>
+      Array.from(new Set((Array.isArray(rawIds) ? rawIds : []).map(resolveNodeId).filter(Boolean)));
+
+    if (existing) {
+      const nextText =
+        rawQ.text !== undefined && String(rawQ.text).trim()
+          ? String(rawQ.text).trim()
+          : existing.text;
+      const nextNodeIds =
+        rawQ.nodeIds !== undefined ? resolveLinked(rawQ.nodeIds) : existing.nodeIds;
+      questionsById.set(existing.id, { id: existing.id, text: nextText, nodeIds: nextNodeIds });
+    } else {
+      const text = String(rawQ.text || '').trim();
+      if (!text) continue;
+      const newQId = explicitId || `q_${crypto.randomUUID().slice(0, 8)}`;
+      questionsById.set(newQId, { id: newQId, text, nodeIds: resolveLinked(rawQ.nodeIds) });
+    }
+  }
+
   const nextName =
     patch?.name !== undefined && String(patch.name).trim()
       ? String(patch.name).trim()
@@ -361,6 +403,7 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
     folderId: nextFolderId,
     nodes: Array.from(nodesById.values()),
     edges: Array.from(edgesById.values()),
+    questions: Array.from(questionsById.values()),
     createdAt: currentMap.createdAt,
     updatedAt: Date.now(),
   });
@@ -452,6 +495,22 @@ const MCP_TOOLS = [
             required: ['source', 'target'],
           },
         },
+        questions: {
+          type: 'array',
+          description: 'Optional study questions grouping related nodes for focused viewing',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: 'The question text' },
+              nodeIds: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Node IDs or exact node titles that answer this question',
+              },
+            },
+            required: ['text'],
+          },
+        },
       },
       required: ['name'],
       additionalProperties: false,
@@ -503,6 +562,22 @@ const MCP_TOOLS = [
           },
         },
         deleteEdgeIds: {
+          type: 'array',
+          items: { type: 'string' },
+        },
+        upsertQuestions: {
+          type: 'array',
+          description: 'Study questions to add or update (each links to node IDs or exact titles)',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              text: { type: 'string' },
+              nodeIds: { type: 'array', items: { type: 'string' } },
+            },
+          },
+        },
+        deleteQuestionIds: {
           type: 'array',
           items: { type: 'string' },
         },
@@ -638,6 +713,15 @@ function formatCompactMindmap(map, folderById = null) {
       target: e.target,
       ...(e.type ? { type: e.type } : {}),
     })),
+    ...(Array.isArray(map.questions) && map.questions.length > 0
+      ? {
+          questions: map.questions.map((q) => ({
+            id: q.id,
+            text: q.text,
+            nodeIds: q.nodeIds || [],
+          })),
+        }
+      : {}),
   };
 }
 
@@ -896,6 +980,7 @@ async function executeMcpTool(name, args, env, deps) {
           folderId: resolvedFolderId || '',
           upsertNodes: initialNodes,
           upsertEdges: Array.isArray(input.edges) ? input.edges : [],
+          upsertQuestions: Array.isArray(input.questions) ? input.questions : [],
         },
         sanitizeMindmap,
       );
@@ -911,6 +996,7 @@ async function executeMcpTool(name, args, env, deps) {
             folderId: created.folderId || '',
             nodes: created.nodes,
             edges: created.edges,
+            questions: created.questions || [],
           }),
           created.createdAt,
           created.updatedAt,
@@ -956,6 +1042,7 @@ async function executeMcpTool(name, args, env, deps) {
             folderId: updated.folderId || '',
             nodes: updated.nodes,
             edges: updated.edges,
+            questions: updated.questions || [],
           }),
           updated.createdAt,
           updated.updatedAt,
