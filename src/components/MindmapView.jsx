@@ -130,6 +130,7 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
   const [activeLabelFilter, setActiveLabelFilter] = useState('');
   const [activeProgressFilter, setActiveProgressFilter] = useState(null); // null | 0..3
   const [activeQuestionId, setActiveQuestionId] = useState('');
+  const [questionListOpen, setQuestionListOpen] = useState(true);
   const [pickQuestionId, setPickQuestionId] = useState('');
   const [questionDialog, setQuestionDialog] = useState(null); // null | { id?, text, nodeIds }
   const [searchQuery, setSearchQuery] = useState('');
@@ -2195,35 +2196,56 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
             </div>
           </div>
 
-          {/* Dải lọc nhanh theo Câu hỏi (1 hàng cuộn ngang, chỉ hiện khi sơ đồ đã có câu hỏi) */}
+          {/* Danh sách Câu hỏi xếp từng dòng (thu gọn được, không cắt chữ với câu hỏi dài) */}
           {mapQuestions.length > 0 && (
-            <div className="mm-question-strip" role="group" aria-label="Lọc đồ thị theo câu hỏi">
-              {mapQuestions.map((q) => {
-                const isActive = activeQuestionId === q.id;
-                const count = (q.nodeIds || []).length;
-                return (
-                  <button
-                    key={q.id}
-                    type="button"
-                    className={`mm-q-chip ${isActive ? 'is-active' : ''}`}
-                    onClick={() => handleActivateQuestion(q.id)}
-                    aria-pressed={isActive}
-                    title={q.text}
+            <div className="mm-question-strip">
+              <div className="mm-question-strip-head">
+                <button
+                  type="button"
+                  className="mm-question-strip-toggle"
+                  onClick={() => setQuestionListOpen((open) => !open)}
+                  aria-expanded={questionListOpen}
+                >
+                  <span className="mm-q-mark" aria-hidden="true">?</span>
+                  <span>Câu hỏi</span>
+                  <span className="mm-chip-count">{mapQuestions.length}</span>
+                  <span
+                    className={`mm-q-chevron ${questionListOpen ? 'is-open' : ''}`}
+                    aria-hidden="true"
                   >
-                    <span className="mm-q-mark" aria-hidden="true">?</span>
-                    <span className="mm-q-chip-text">{q.text}</span>
-                    <span className="mm-chip-count">{count}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                className="mm-q-chip mm-q-chip-add"
-                onClick={() => setQuestionDialog({ text: '', nodeIds: [] })}
-                title="Thêm câu hỏi mới"
-              >
-                + Câu hỏi
-              </button>
+                    ▾
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="mm-q-add-btn"
+                  onClick={() => setQuestionDialog({ text: '', nodeIds: [] })}
+                  title="Thêm câu hỏi mới"
+                >
+                  + Câu hỏi
+                </button>
+              </div>
+              {questionListOpen && (
+                <div className="mm-question-rows" role="group" aria-label="Lọc đồ thị theo câu hỏi">
+                  {mapQuestions.map((q) => {
+                    const isActive = activeQuestionId === q.id;
+                    const count = (q.nodeIds || []).length;
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        className={`mm-q-line ${isActive ? 'is-active' : ''}`}
+                        onClick={() => handleActivateQuestion(q.id)}
+                        aria-pressed={isActive}
+                      >
+                        <span className="mm-q-mark" aria-hidden="true">?</span>
+                        <span className="mm-q-line-text">{q.text}</span>
+                        <span className="mm-q-line-count">{count} nút</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -3435,8 +3457,10 @@ export default function MindmapView({ initialMapId = '', resetSignal = 0 }) {
                           onClick={() => handleToggleNodeInQuestion(q.id, selectedNode.id)}
                           aria-pressed={linked}
                         >
-                          <span aria-hidden="true">{linked ? '✓' : '?'}</span>
-                          <span>{q.text}</span>
+                          <span className="mm-node-q-badge" aria-hidden="true">
+                            {linked ? '✓' : '?'}
+                          </span>
+                          <span className="mm-node-q-text">{q.text}</span>
                         </button>
                       );
                     })}
