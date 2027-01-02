@@ -20,6 +20,7 @@ const SERVER_INSTRUCTIONS = [
   'Mindmap node progress levels: 0=Chưa học, 1=Đã hiểu, 2=Làm được, 3=Đã vững.',
   'Use patch_mindmap for incremental edits instead of rewriting whole graphs.',
   'Use upload_media to save crisp SVG diagrams (preferred for algorithms/charts) or PNG/WebP illustrations and attach their returned mediaId to Mindmap nodes/questions via addNoteImages when visuals make explanations clearer.',
+  'DESTRUCTIVE SAFETY RULE: Never call delete_mindmap, delete_doc, or delete_expense without FIRST explicitly asking the user for confirmation (showing the exact name/title or date+amount+note) and receiving their clear approval. Hidden/private Docs are permanently blocked from AI deletion on the server.',
 ].join(' ');
 
 const CONTEXT_RESOURCE_URI = 'am://context';
@@ -504,12 +505,34 @@ export function applyMindmapPatch(currentMap, patch, sanitizeMindmap) {
   });
 }
 
-// Định nghĩa 11 công cụ tinh gọn phủ trọn Ngữ cảnh cá nhân, Mindmap, Tài liệu và Chi tiêu (tiết kiệm token)
+// Gắn cờ chuẩn MCP 2025-03-26 (annotations) để client phân biệt đọc / ghi / xóa nguy hiểm
+const READ_ONLY_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+const WRITE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  openWorldHint: false,
+};
+
+const DESTRUCTIVE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+// Định nghĩa 15 công cụ tinh gọn phủ trọn Ngữ cảnh cá nhân, Mindmap, Tài liệu và Chi tiêu (tiết kiệm token)
 const MCP_TOOLS = [
   {
     name: 'get_workspace_overview',
     description:
       'Load compact personal context in 1 call (~300-500 tokens): the user\'s "AI Context" Doc (if created), Mindmaps with 4-level progress counts, 5 recent Docs, and current month spending total. Call first in a new conversation.',
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {},
@@ -520,6 +543,7 @@ const MCP_TOOLS = [
     name: 'list_mindmaps',
     description:
       'List Mindmap subject folders and Mindmap graphs with compact stats (id, name, folder, nodeCount, edgeCount, masteredCount). Optionally filter by folder name or ID.',
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -535,6 +559,7 @@ const MCP_TOOLS = [
     name: 'get_mindmap',
     description:
       'Get compact graph details of one Mindmap (nodes with title/label/progress/note and directed edges). Omits layout coordinates and binary image data to save tokens.',
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -548,6 +573,7 @@ const MCP_TOOLS = [
     name: 'create_mindmap',
     description:
       'Create a new Neo4j-style Mindmap graph, optionally with initial nodes and directed edges. Coordinates are auto-arranged.',
+    annotations: WRITE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -630,6 +656,7 @@ const MCP_TOOLS = [
     name: 'patch_mindmap',
     description:
       'Incrementally edit an existing Mindmap without resending untouched nodes. Use to add/edit/delete nodes, update progress (0..3), attach visual mediaIds (addNoteImages), or add/remove relationships.',
+    annotations: WRITE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -722,9 +749,28 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'delete_mindmap',
+    description:
+      'Permanently delete a Mindmap by ID (safely cleans up only unreferenced orphan media). DESTRUCTIVE: You MUST ask the user for explicit confirmation FIRST (stating the exact Mindmap name and node count) and only call this tool AFTER the user agrees. Server enforces exact confirmName match.',
+    annotations: DESTRUCTIVE_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Mindmap ID from list_mindmaps' },
+        confirmName: {
+          type: 'string',
+          description: 'Exact name of the Mindmap (required server-side safety check after user confirmation)',
+        },
+      },
+      required: ['id', 'confirmName'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'upload_media',
     description:
       'Upload an explanatory visual to Aoi Minato media storage and return a mediaId to attach to Mindmap nodes or Questions via addNoteImages/noteImages. Pass raw SVG markup in `svg` (preferred for technical diagrams, graphs, timelines, algorithm steps — lightweight, razor-sharp, exact Vietnamese text) OR base64 `dataBase64` + `mimeType` for PNG/WebP/JPEG illustrations (max 650 KB). Always draw an explicit light background <rect> inside SVGs.',
+    annotations: WRITE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -749,6 +795,7 @@ const MCP_TOOLS = [
     name: 'list_docs',
     description:
       'List Docs that the user explicitly shared with AI (aiVisible=true). Private/hidden Docs are excluded on the server.',
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -762,6 +809,7 @@ const MCP_TOOLS = [
     name: 'get_doc',
     description:
       'Read full readable content of one AI-visible Doc by ID. Hidden/private Docs are blocked on the server.',
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -775,6 +823,7 @@ const MCP_TOOLS = [
     name: 'save_doc',
     description:
       'Create a new AI-visible Doc (omit id) or update/append an existing AI-visible Doc. Cannot edit hidden Docs. Accepts Markdown.',
+    annotations: WRITE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -792,9 +841,28 @@ const MCP_TOOLS = [
     },
   },
   {
+    name: 'delete_doc',
+    description:
+      'Permanently delete an AI-visible Doc by ID. Private/hidden Docs (aiVisible=false) are strictly blocked on the server and cannot be deleted. DESTRUCTIVE: You MUST ask the user for explicit confirmation FIRST (stating the exact Doc title) and only call this tool AFTER the user agrees. Server enforces exact confirmTitle match.',
+    annotations: DESTRUCTIVE_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Doc ID from list_docs' },
+        confirmTitle: {
+          type: 'string',
+          description: 'Exact title of the Doc (use "Chưa có tiêu đề" if untitled) — required server-side safety check after user confirmation',
+        },
+      },
+      required: ['id', 'confirmTitle'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_spending_summary',
     description:
       'Get compact daily spending totals (expense-only) for a month (YYYY-MM) or date range. Defaults to current month (Vietnam UTC+7).',
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -809,6 +877,7 @@ const MCP_TOOLS = [
     name: 'list_expenses',
     description:
       'List individual expense transactions filtered by month, date range, or note keyword (default limit 30).',
+    annotations: READ_ONLY_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -825,6 +894,7 @@ const MCP_TOOLS = [
     name: 'add_expense',
     description:
       'Record a new personal expense. Provide either quick Vietnamese text (e.g. "45k phở") OR explicit amount (VND integer) + note + optional date (YYYY-MM-DD).',
+    annotations: WRITE_ANNOTATIONS,
     inputSchema: {
       type: 'object',
       properties: {
@@ -833,6 +903,25 @@ const MCP_TOOLS = [
         note: { type: 'string', description: 'Short description' },
         date: { type: 'string', description: 'Optional YYYY-MM-DD (defaults to today VN)' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'delete_expense',
+    description:
+      'Permanently delete one personal expense transaction by ID (income rows cannot be deleted via MCP). DESTRUCTIVE: You MUST ask the user for explicit confirmation FIRST (stating date, amount, and note) and only call this tool AFTER the user agrees. Server enforces exact confirmAmount match.',
+    annotations: DESTRUCTIVE_ANNOTATIONS,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Expense transaction ID from list_expenses' },
+        confirmAmount: {
+          type: 'integer',
+          minimum: 1,
+          description: 'Exact amount in VND of the expense (required server-side safety check after user confirmation)',
+        },
+      },
+      required: ['id', 'confirmAmount'],
       additionalProperties: false,
     },
   },
@@ -1038,6 +1127,54 @@ async function buildWorkspaceOverview(env, deps) {
   };
 }
 
+// Chuẩn hóa chuỗi xác nhận (không phân biệt hoa/thường và khoảng trắng thừa)
+function normalizeConfirmText(value) {
+  return String(value || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+// Gom toàn bộ mediaId đang được tham chiếu trong 1 sơ đồ Mindmap
+function collectMindmapMediaIds(map) {
+  const ids = new Set();
+  if (!map || typeof map !== 'object') return ids;
+  for (const n of map.nodes || []) {
+    if (n?.imageId) ids.add(n.imageId);
+    for (const mid of n?.noteImages || []) {
+      if (mid) ids.add(mid);
+    }
+  }
+  for (const q of map.questions || []) {
+    for (const mid of q?.noteImages || []) {
+      if (mid) ids.add(mid);
+    }
+  }
+  return ids;
+}
+
+// Chỉ dọn ảnh mồ côi không còn sơ đồ nào khác tham chiếu (tránh làm hỏng ảnh dùng chung sau khi gộp)
+async function cleanupOrphanMindmapMedia(env, candidateIds, remainingMaps) {
+  if (!candidateIds || candidateIds.size === 0) return 0;
+  const stillUsed = new Set();
+  for (const m of remainingMaps || []) {
+    for (const id of collectMindmapMediaIds(m)) {
+      stillUsed.add(id);
+    }
+  }
+  const orphans = Array.from(candidateIds).filter((id) => !stillUsed.has(id));
+  for (const mediaId of orphans) {
+    if (env.MEDIA_BUCKET) {
+      await env.MEDIA_BUCKET.delete(mediaId).catch(() => {});
+    }
+    await env.DB.prepare('DELETE FROM media_blobs WHERE id = ?1')
+      .bind(mediaId)
+      .run()
+      .catch(() => {});
+  }
+  return orphans.length;
+}
+
 async function executeMcpTool(name, args, env, deps) {
   const {
     sanitizeMindmap,
@@ -1233,6 +1370,57 @@ async function executeMcpTool(name, args, env, deps) {
       });
     }
 
+    case 'delete_mindmap': {
+      const id = String(input.id || '').trim();
+      const confirmName = String(input.confirmName || '').trim();
+      if (!id) return toolResult('Thiếu id sơ đồ cần xóa.', true);
+      if (!confirmName) {
+        return toolResult(
+          'Thiếu confirmName — hãy hỏi xác nhận người dùng trước rồi truyền đúng tên sơ đồ cần xóa.',
+          true,
+        );
+      }
+
+      const row = await env.DB.prepare(
+        'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps WHERE id = ?1',
+      )
+        .bind(id)
+        .first();
+      if (!row) return toolResult(`Không tìm thấy sơ đồ id="${id}".`, true);
+
+      const targetMap = parseMindmapRow(row);
+      if (normalizeConfirmText(confirmName) !== normalizeConfirmText(targetMap.name)) {
+        return toolResult(
+          `Từ chối xóa: confirmName ("${confirmName}") không khớp tên sơ đồ "${targetMap.name}". Hãy hỏi xác nhận người dùng và truyền đúng tên sơ đồ.`,
+          true,
+        );
+      }
+
+      const candidateMedia = collectMindmapMediaIds(targetMap);
+      await env.DB.prepare('DELETE FROM mindmaps WHERE id = ?1').bind(id).run();
+
+      let deletedOrphanMediaCount = 0;
+      if (candidateMedia.size > 0) {
+        const { results: remainRows } = await env.DB.prepare(
+          'SELECT id, name, data, created_at AS createdAt, updated_at AS updatedAt FROM mindmaps',
+        ).all();
+        const remainingMaps = (remainRows || []).map(parseMindmapRow);
+        deletedOrphanMediaCount = await cleanupOrphanMindmapMedia(
+          env,
+          candidateMedia,
+          remainingMaps,
+        );
+      }
+
+      return toolResult({
+        message: `Đã xóa sơ đồ "${targetMap.name}" (${targetMap.nodes.length} nút).`,
+        id: targetMap.id,
+        name: targetMap.name,
+        nodeCount: targetMap.nodes.length,
+        deletedOrphanMediaCount,
+      });
+    }
+
     case 'upload_media': {
       if (typeof saveMediaBlob !== 'function') {
         return toolResult('Máy chủ chưa sẵn sàng lưu ảnh.', true);
@@ -1346,6 +1534,49 @@ async function executeMcpTool(name, args, env, deps) {
         title: doc.title,
         excerpt: doc.excerpt,
         updatedAt: doc.updatedAt,
+      });
+    }
+
+    case 'delete_doc': {
+      const id = String(input.id || '').trim();
+      const confirmTitle = String(input.confirmTitle || '').trim();
+      if (!id) return toolResult('Thiếu id tài liệu cần xóa.', true);
+      if (!confirmTitle) {
+        return toolResult(
+          'Thiếu confirmTitle — hãy hỏi xác nhận người dùng trước rồi truyền đúng tiêu đề tài liệu.',
+          true,
+        );
+      }
+
+      const row = await env.DB.prepare(
+        'SELECT id, title, ai_visible AS aiVisible FROM documents WHERE id = ?1',
+      )
+        .bind(id)
+        .first();
+      // Chặn cứng tầng server: không tiết lộ hay cho phép xóa tài liệu đang ẩn với AI
+      if (!row || !row.aiVisible) {
+        return toolResult(
+          `Không tìm thấy tài liệu hoặc tài liệu đang ẩn với AI nên không được phép xóa (id="${id}").`,
+          true,
+        );
+      }
+
+      const effectiveTitle = String(row.title || '').trim() || 'Chưa có tiêu đề';
+      if (normalizeConfirmText(confirmTitle) !== normalizeConfirmText(effectiveTitle)) {
+        return toolResult(
+          `Từ chối xóa: confirmTitle ("${confirmTitle}") không khớp tiêu đề tài liệu "${effectiveTitle}". Hãy hỏi xác nhận người dùng và truyền đúng tiêu đề.`,
+          true,
+        );
+      }
+
+      await env.DB.prepare('DELETE FROM documents WHERE id = ?1 AND ai_visible = 1')
+        .bind(id)
+        .run();
+
+      return toolResult({
+        message: `Đã xóa tài liệu "${effectiveTitle}".`,
+        id: row.id,
+        title: effectiveTitle,
       });
     }
 
@@ -1467,6 +1698,45 @@ async function executeMcpTool(name, args, env, deps) {
       return toolResult({
         message: `Đã lưu khoản chi ${clean.amount.toLocaleString('vi-VN')} ₫${clean.note ? ` · ${clean.note}` : ''} (${clean.date}).`,
         item: clean,
+      });
+    }
+
+    case 'delete_expense': {
+      const id = String(input.id || '').trim();
+      const rawConfirm = Number(input.confirmAmount);
+      if (!id) return toolResult('Thiếu id khoản chi cần xóa.', true);
+      if (!Number.isFinite(rawConfirm) || rawConfirm <= 0) {
+        return toolResult(
+          'Thiếu confirmAmount (số tiền VNĐ dương) — hãy hỏi xác nhận người dùng trước rồi truyền đúng số tiền khoản chi.',
+          true,
+        );
+      }
+
+      const row = await env.DB.prepare(
+        "SELECT id, amount, date, note FROM transactions WHERE id = ?1 AND type != 'income'",
+      )
+        .bind(id)
+        .first();
+      if (!row) return toolResult(`Không tìm thấy khoản chi tiêu id="${id}".`, true);
+
+      const expectedAmount = Math.round(Number(row.amount) || 0);
+      if (Math.round(rawConfirm) !== expectedAmount) {
+        return toolResult(
+          `Từ chối xóa: confirmAmount (${Math.round(rawConfirm).toLocaleString('vi-VN')} ₫) không khớp số tiền khoản chi (${expectedAmount.toLocaleString('vi-VN')} ₫). Hãy xác nhận lại với người dùng.`,
+          true,
+        );
+      }
+
+      await env.DB.prepare("DELETE FROM transactions WHERE id = ?1 AND type != 'income'")
+        .bind(id)
+        .run();
+
+      return toolResult({
+        message: `Đã xóa khoản chi ${expectedAmount.toLocaleString('vi-VN')} ₫${row.note ? ` · ${row.note}` : ''} (${row.date}).`,
+        id: row.id,
+        amount: expectedAmount,
+        date: row.date,
+        note: row.note || '',
       });
     }
 

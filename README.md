@@ -55,11 +55,12 @@
 
 ### 6. Cổng MCP cho AI (`/mcp` & `mcp/stdio-bridge.mjs`)
 - **AI-native & tiết kiệm token:** Thay vì để AI chụp ảnh/bấm UI, Aoi Minato mở sẵn **Remote MCP Server** chuẩn Streamable HTTP (JSON-RPC 2.0) ngay tại `https://aoi-minato.flugel.workers.dev/mcp` (bảo vệ bằng `Authorization: Bearer <PIN>`), kèm REST `PATCH /api/mindmaps/:id` để cập nhật tăng dần từng nút/cạnh/tiến độ.
-- **12 công cụ tinh gọn + Resource `am://context`:**
+- **15 công cụ tinh gọn (gắn cờ chuẩn MCP `annotations`) + Resource `am://context`:**
   - *Ngữ cảnh chung:* `get_workspace_overview` (và MCP Resource `am://context`) — 1 lần gọi (~300–500 token) nạp trang Tài liệu tên **`AI Context`** (do bạn tự tạo/sửa trong tab Tài liệu), danh sách Mindmap kèm tiến độ 4 mức, 5 Tài liệu gần nhất và tổng chi tiêu tháng hiện tại để mọi AI mới hiểu bạn ngay lập tức.
-  - *Mindmap & Hình minh họa:* `list_mindmaps`, `get_mindmap`, `create_mindmap`, `patch_mindmap` (tự xếp tọa độ, chấm tiến độ `0..3`, gắn ảnh `addNoteImages` không ghi đè dữ liệu cũ), và `upload_media` (AI tự tạo sơ đồ **SVG** nét hoặc tải ảnh **PNG/WebP** lên kho `/api/media` rồi gắn trực tiếp vào Nút hoặc Node `Question` khi giải thích bằng hình dễ hiểu hơn).
-  - *Tài liệu:* `list_docs`, `get_doc`, `save_doc` (chặn cứng tầng server các trang đang **Ẩn với AI**; hỗ trợ Markdown gọn → HTML sạch và nối thêm cuối bài `mode: "append"`).
-  - *Chi tiêu:* `get_spending_summary` (tính sẵn tổng & theo ngày trên server), `list_expenses`, `add_expense`.
+  - *Mindmap & Hình minh họa:* `list_mindmaps`, `get_mindmap`, `create_mindmap`, `patch_mindmap` (tự xếp tọa độ, chấm tiến độ `0..3`, gắn ảnh `addNoteImages` không ghi đè dữ liệu cũ), `delete_mindmap` (bắt buộc khớp `confirmName`, tự dọn ảnh mồ côi không ảnh hưởng sơ đồ khác), và `upload_media` (AI tự tạo sơ đồ **SVG** nét hoặc tải ảnh **PNG/WebP** lên kho `/api/media` rồi gắn trực tiếp vào Nút hoặc Node `Question` khi giải thích bằng hình dễ hiểu hơn).
+  - *Tài liệu:* `list_docs`, `get_doc`, `save_doc`, `delete_doc` (chặn cứng tầng server việc đọc/sửa/xóa các trang đang **Ẩn với AI**; hỗ trợ Markdown gọn → HTML sạch, nối thêm cuối bài `mode: "append"`, và khóa xác nhận `confirmTitle` khi xóa).
+  - *Chi tiêu:* `get_spending_summary` (tính sẵn tổng & theo ngày trên server), `list_expenses`, `add_expense`, `delete_expense` (khóa xác nhận `confirmAmount` khi xóa, không cho xóa khoản thu).
+  - *An toàn 3 lớp cho lệnh xóa:* gắn cờ chuẩn MCP `destructiveHint: true` trên cả 3 công cụ `delete_*` + luật bắt buộc hỏi người dùng trước trong `SERVER_INSTRUCTIONS` & `AI Context` + khóa khớp đúng tên/số tiền phía máy chủ.
 - **Cầu nối Stdio 0 thư viện ngoài (`mcp/stdio-bridge.mjs`):** Gắn trực tiếp vào Antigravity (`~/.gemini/config/mcp_config.json`) hoặc Claude Desktop bằng Node.js sẵn có trên Windows (Mã PIN chỉ lưu trong biến môi trường cục bộ, không đưa lên GitHub).
 
 ## Công nghệ sử dụng
@@ -85,7 +86,7 @@ MyApp/
 │   └── quickParser.js          # Bộ tách câu nhập nhanh dùng chung Frontend & Worker
 ├── worker/
 │   ├── index.js                # API Cloudflare Worker + D1 + Gemini fallback + định tuyến /mcp
-│   └── mcp.js                  # MCP Server (Streamable HTTP, 12 tools + resource am://context)
+│   └── mcp.js                  # MCP Server (Streamable HTTP, 15 tools + annotations + resource am://context)
 ├── mcp/
 │   └── stdio-bridge.mjs        # Cầu nối Stdio <-> Streamable HTTP (0 thư viện ngoài) cho Antigravity/Claude
 ├── desktop/                    # App Windows độc lập 100% (Python + Edge WebView2)
