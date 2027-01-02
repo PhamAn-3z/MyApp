@@ -18,28 +18,38 @@ import os
 import re
 import statistics
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 import imageio_ffmpeg
-from PIL import Image, ImageChops, ImageFilter, ImageStat
+from PIL import Image, ImageChops, ImageStat
 
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
 ALLOWED_FORMATS = ('mp4', 'gif')
 MIN_CLIP_DURATION = 0.1
 MIN_CROP_PX = 32
 GIF_MAX_WIDTH = 960
+GIF_PREVIEW_MAX_WIDTH = 640
+GIF_PREVIEW_CACHE_MAX_FRAMES = 300
 LOOP_THUMB_SIZE = 64
 MAX_LOOP_SCAN_FRAMES = 600
 MAX_FPS_SCAN_FRAMES = 450
 GIF_DIFF_BASE_RMS = 0.6
 MP4_DIFF_BASE_RMS = 1.6
-BORDER_SCAN_SAMPLES = 10
-BORDER_TOL_GIF = 6
-BORDER_TOL_MP4 = 20
-BORDER_DARK_MAX = 20
-BORDER_LIGHT_MIN = 240
+BORDER_SCAN_SAMPLES = 8
+BORDER_SCAN_MAX_WIDTH = 640
+BORDER_TOL_GIF = 8
+BORDER_TOL_MP4 = 12
+BORDER_DARK_MAX = 36
+BORDER_LIGHT_MIN = 235
+BORDER_CHROMA_MAX = 20
+
+_GIF_CACHE_LOCK = threading.Lock()
+_GIF_CACHE_KEY: tuple[str, int, int] | None = None
+_GIF_CACHE_FRAMES: list[bytes] = []
+_GIF_CACHE_DURS_MS: list[int] = []
 
 _RE_DURATION = re.compile(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)')
 _RE_VIDEO_SIZE = re.compile(r'Video:.*?,\s*(\d{2,5})x(\d{2,5})(?:\s|\[|,|$)')
@@ -134,13 +144,73 @@ def probe_media(file_path: Path) -> dict[str, Any]:
     }
 
 
+def _encode_preview_jpeg(rgb: Image.Image) -> bytes:
+    w, h = rgb.size
+    if w > GIF_PREVIEW_MAX_WIDTH:
+        nh = max(2, int(round(h * (GIF_PREVIEW_MAX_WIDTH / float(w)))))
+        work = rgb.resize((GIF_PREVIEW_MAX_WIDTH, nh), Image.Resampling.BILINEAR)
+    else:
+        work = rgb
+    buf = io.BytesIO()
+    work.save(buf, format='JPEG', quality=82)
+    if work is not rgb:
+        work.close()
+    return buf.getvalue()
+
+
+def _get_cached_gif_preview(file_path: Path) -> tuple[list[bytes], list[int]] | None:
+    """Giải mã toàn bộ GIF 1 lượt duy nhất O(N) vào RAM (tối đa 300 khung) để kéo Trim & phát thử 0ms."""
+    global _GIF_CACHE_KEY, _GIF_CACHE_FRAMES, _GIF_CACHE_DURS_MS
+    st = file_path.stat()
+    key = (str(file_path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    with _GIF_CACHE_LOCK:
+        if _GIF_CACHE_KEY == key and _GIF_CACHE_FRAMES:
+            return _GIF_CACHE_FRAMES, _GIF_CACHE_DURS_MS
+
+    with Image.open(file_path) as im:
+        n_frames = max(1, int(getattr(im, 'n_frames', 1)))
+        if n_frames > GIF_PREVIEW_CACHE_MAX_FRAMES:
+            return None
+        frames_jpg: list[bytes] = []
+        durs_ms: list[int] = []
+        for idx in range(n_frames):
+            im.seek(idx)
+            durs_ms.append(max(20, int(im.info.get('duration', 67) or 67)))
+            rgb = im.convert('RGB')
+            frames_jpg.append(_encode_preview_jpeg(rgb))
+            rgb.close()
+
+    with _GIF_CACHE_LOCK:
+        _GIF_CACHE_KEY = key
+        _GIF_CACHE_FRAMES = frames_jpg
+        _GIF_CACHE_DURS_MS = durs_ms
+        return _GIF_CACHE_FRAMES, _GIF_CACHE_DURS_MS
+
+
 def extract_gif_frame_jpeg(
     file_path: Path,
     time_sec: float = 0.0,
     *,
     frame_index: int | None = None,
 ) -> bytes:
-    """Trích 1 khung hình GIF theo chỉ số frame hoặc giây t trong RAM để kéo Trim / nhích khung mượt."""
+    """Trích 1 khung hình GIF theo chỉ số frame hoặc giây t (đọc từ cache RAM nếu <= 300 khung)."""
+    cached = _get_cached_gif_preview(file_path)
+    if cached is not None:
+        frames_jpg, durs_ms = cached
+        n_frames = len(frames_jpg)
+        if frame_index is not None:
+            chosen_idx = max(0, min(n_frames - 1, int(frame_index)))
+        else:
+            target_ms = max(0.0, float(time_sec) * 1000.0)
+            acc_ms = 0.0
+            chosen_idx = n_frames - 1
+            for idx, dur in enumerate(durs_ms):
+                if target_ms < acc_ms + float(dur) - 1e-3:
+                    chosen_idx = idx
+                    break
+                acc_ms += float(dur)
+        return frames_jpg[chosen_idx]
+
     with Image.open(file_path) as im:
         n_frames = max(1, int(getattr(im, 'n_frames', 1)))
         if frame_index is not None:
@@ -158,10 +228,10 @@ def extract_gif_frame_jpeg(
                 acc_ms += dur
         im.seek(chosen_idx)
         frame = im.convert('RGB')
-        buf = io.BytesIO()
-        frame.save(buf, format='JPEG', quality=85)
-        frame.close()
-        return buf.getvalue()
+        try:
+            return _encode_preview_jpeg(frame)
+        finally:
+            frame.close()
 
 
 def normalize_crop_pixels(
@@ -393,7 +463,8 @@ def find_seamless_loop(
 ) -> dict[str, Any]:
     """Dò điểm lặp mượt (Seamless Loop) tính từ khung đầu A -> tìm khung trùng B và cắt dừng ở B - 1.
 
-    Dùng cửa sổ 2–3 khung liên tiếp để phân biệt đúng chiều chuyển động (tránh nhận nhầm lúc vật đi ngược chiều).
+    Chỉ chấm sai khác trên mặt nạ vùng có chuyển động (tránh nền tĩnh 90% tạo điểm 99% giả),
+    đồng thời yêu cầu hình phải thật sự đi khỏi trạng thái A rồi mới quay lại (tránh khớp nhầm đoạn đứng yên).
     """
     if not file_path.is_file():
         raise FileNotFoundError('File nguồn không tồn tại.')
@@ -401,80 +472,168 @@ def find_seamless_loop(
     meta = probe_media(file_path)
     crop_box = normalize_crop_pixels(crop, int(meta['width']), int(meta['height']))
     thumbs, times, durs, sample_fps = _extract_loop_thumbnails(file_path, meta, crop_box)
-    n = len(thumbs)
 
-    if start_frame is not None:
-        start_idx = max(0, min(n - 1, int(start_frame)))
-    else:
-        start_idx = 0
-        target_t = max(0.0, float(start_sec))
-        for i, t in enumerate(times):
-            if t <= target_t + 1e-4:
-                start_idx = i
-            else:
-                break
+    try:
+        n = len(thumbs)
+        if start_frame is not None:
+            start_idx = max(0, min(n - 1, int(start_frame)))
+        else:
+            start_idx = 0
+            target_t = max(0.0, float(start_sec))
+            for i, t in enumerate(times):
+                if t <= target_t + 1e-4:
+                    start_idx = i
+                else:
+                    break
 
-    min_gap = max(4, int(round(0.25 * sample_fps)))
-    if start_idx + min_gap >= n:
-        return {
-            'startFrame': start_idx,
-            'totalFrames': n,
-            'fps': round(sample_fps, 2),
-            'candidates': [],
-            'message': 'Đoạn còn lại quá ngắn để dò vòng lặp.',
-        }
+        min_gap = max(4, int(round(0.25 * sample_fps)))
+        if start_idx + min_gap >= n:
+            return {
+                'startFrame': start_idx,
+                'totalFrames': n,
+                'fps': round(sample_fps, 2),
+                'candidates': [],
+                'message': 'Đoạn còn lại quá ngắn để dò vòng lặp.',
+            }
 
-    # Tính điểm sai khác cho từng ứng viên khung lặp B (cửa sổ 3 khung để khớp cả hướng chuyển động)
-    scores: list[tuple[int, float]] = []
-    for b in range(start_idx + min_gap, n):
-        diffs: list[float] = []
-        win = min(3, n - b, b - start_idx)
-        for k in range(max(1, win)):
-            diffs.append(_frame_mae(thumbs[start_idx + k], thumbs[b + k]))
-        # Nếu B sát cuối file (win == 1), đối chiếu thêm khung liền trước để vẫn giữ đúng chiều chuyển động
-        if len(diffs) == 1 and start_idx > 0 and b - 1 > start_idx:
-            diffs.append(_frame_mae(thumbs[start_idx - 1], thumbs[b - 1]))
-        mean_err = sum(diffs) / float(len(diffs))
-        scores.append((b, mean_err))
+        # Xây mặt nạ vùng thật sự có chuyển động (bỏ qua 90% nền tĩnh để không bị báo khớp 99% ảo)
+        min_img = thumbs[start_idx].copy()
+        max_img = thumbs[start_idx].copy()
+        for img in thumbs[start_idx + 1 :]:
+            nxt_min = ImageChops.darker(min_img, img)
+            nxt_max = ImageChops.lighter(max_img, img)
+            min_img.close()
+            max_img.close()
+            min_img, max_img = nxt_min, nxt_max
+        motion_map = ImageChops.subtract(max_img, min_img)
+        min_img.close()
+        max_img.close()
+        active_mask = motion_map.point(lambda v: 255 if v > 8 else 0)
+        motion_map.close()
 
-    # Ưu tiên các cực tiểu cục bộ (local minima) để lấy mỗi chu kỳ 1 đại diện sạch nhất
-    local_mins: list[tuple[int, float]] = []
-    for idx, (b, err) in enumerate(scores):
-        prev_err = scores[idx - 1][1] if idx > 0 else float('inf')
-        next_err = scores[idx + 1][1] if idx + 1 < len(scores) else float('inf')
-        if err <= prev_err and err <= next_err:
-            local_mins.append((b, err))
+        try:
+            active_pixels = active_mask.histogram()[255]
+            if active_pixels < 8:
+                return {
+                    'startFrame': int(start_idx),
+                    'totalFrames': int(n),
+                    'fps': round(sample_fps, 2),
+                    'candidates': [],
+                    'message': 'Đoạn hình gần như đứng yên, không có chuyển động để lặp.',
+                }
 
-    pool = local_mins if local_mins else scores
-    pool.sort(key=lambda item: item[1])
+            def active_mae(img_a: Image.Image, img_b: Image.Image) -> float:
+                diff = ImageChops.difference(img_a, img_b)
+                val = float(ImageStat.Stat(diff, mask=active_mask).mean[0])
+                diff.close()
+                return val
 
-    picked: list[dict[str, Any]] = []
-    min_sep = max(3, min_gap // 2)
-    for b, err in pool:
-        if any(abs(b - item['matchFrame']) < min_sep for item in picked):
-            continue
-        end_frame = b - 1
-        end_sec = round(times[end_frame] + durs[end_frame], 3)
-        start_t = round(times[start_idx], 3)
-        similarity = round(max(0.0, min(100.0, (1.0 - err / 255.0) * 100.0)), 1)
-        picked.append({
-            'matchFrame': int(b),
-            'endFrame': int(end_frame),
-            'startFrame': int(start_idx),
-            'startSec': start_t,
-            'endSec': end_sec,
-            'frameCount': int(b - start_idx),
-            'similarity': similarity,
-        })
-        if len(picked) >= max_candidates:
-            break
+            # Đo độ lệch khỏi khung đầu A tại từng thời điểm để đảm bảo có chuyển động thật trước khi quay về
+            away = [0.0] * n
+            for k in range(start_idx + 1, n):
+                away[k] = active_mae(thumbs[start_idx], thumbs[k])
 
-    return {
-        'startFrame': int(start_idx),
-        'totalFrames': int(n),
-        'fps': round(sample_fps, 2),
-        'candidates': picked,
-    }
+            max_away = max(away[start_idx + 1 :], default=0.0)
+            if max_away < 5.0:
+                return {
+                    'startFrame': int(start_idx),
+                    'totalFrames': int(n),
+                    'fps': round(sample_fps, 2),
+                    'candidates': [],
+                    'message': 'Đoạn hình gần như đứng yên, không có chuyển động để lặp.',
+                }
+
+            active_baseline = max(12.0, max_away)
+            min_excursion = max(5.0, max_away * 0.30)
+
+            # running_peak[b] = mức độ rời xa khung A lớn nhất đã xảy ra trong (start_idx .. b-1)
+            running_peak = [0.0] * n
+            cur_peak = 0.0
+            for k in range(start_idx + 1, n):
+                running_peak[k] = cur_peak
+                if away[k] > cur_peak:
+                    cur_peak = away[k]
+
+            # Tính điểm sai khác cửa sổ 3 khung trên vùng chuyển động cho từng ứng viên B đã có đủ chuyển động
+            scores: list[tuple[int, float]] = []
+            for b in range(start_idx + min_gap, n):
+                if running_peak[b] < min_excursion:
+                    continue
+                diffs: list[float] = []
+                win = min(3, n - b, b - start_idx)
+                for k in range(max(1, win)):
+                    diffs.append(active_mae(thumbs[start_idx + k], thumbs[b + k]))
+                if len(diffs) == 1 and start_idx > 0 and b - 1 > start_idx:
+                    diffs.append(active_mae(thumbs[start_idx - 1], thumbs[b - 1]))
+                mean_err = sum(diffs) / float(len(diffs))
+                scores.append((b, mean_err))
+
+            if not scores:
+                return {
+                    'startFrame': int(start_idx),
+                    'totalFrames': int(n),
+                    'fps': round(sample_fps, 2),
+                    'candidates': [],
+                    'message': 'Không tìm thấy chu kỳ lặp rõ ràng trong đoạn này.',
+                }
+
+            # Ưu tiên các cực tiểu cục bộ (local minima)
+            local_mins: list[tuple[int, float]] = []
+            for idx, (b, err) in enumerate(scores):
+                prev_err = scores[idx - 1][1] if idx > 0 else float('inf')
+                next_err = scores[idx + 1][1] if idx + 1 < len(scores) else float('inf')
+                if err <= prev_err and err <= next_err:
+                    local_mins.append((b, err))
+
+            pool = local_mins if local_mins else scores
+            pool.sort(key=lambda item: item[1])
+
+            picked: list[dict[str, Any]] = []
+            min_sep = max(3, min_gap // 2)
+            for b, err in pool:
+                if any(abs(b - item['matchFrame']) < min_sep for item in picked):
+                    continue
+                similarity = round(max(0.0, min(100.0, (1.0 - err / active_baseline) * 100.0)), 1)
+                if similarity < 55.0:
+                    continue
+                end_frame = b - 1
+                end_sec = round(times[end_frame] + durs[end_frame], 3)
+                start_t = round(times[start_idx], 3)
+                picked.append({
+                    'matchFrame': int(b),
+                    'endFrame': int(end_frame),
+                    'startFrame': int(start_idx),
+                    'startSec': start_t,
+                    'endSec': end_sec,
+                    'frameCount': int(b - start_idx),
+                    'similarity': similarity,
+                })
+                if len(picked) >= max_candidates:
+                    break
+
+            if not picked:
+                return {
+                    'startFrame': int(start_idx),
+                    'totalFrames': int(n),
+                    'fps': round(sample_fps, 2),
+                    'candidates': [],
+                    'message': 'Không tìm thấy chu kỳ lặp rõ ràng trong đoạn này.',
+                }
+
+            return {
+                'startFrame': int(start_idx),
+                'totalFrames': int(n),
+                'fps': round(sample_fps, 2),
+                'candidates': picked,
+            }
+        finally:
+            active_mask.close()
+    finally:
+        for img in thumbs:
+            try:
+                img.close()
+            except Exception:
+                pass
 
 
 def _snap_clean_fps(raw_fps: float, container_fps: float) -> float:
@@ -681,7 +840,7 @@ def detect_effective_fps(
                 pass
 
 
-def _sample_gray_frames(
+def _sample_rgb_frames(
     file_path: Path,
     meta: dict[str, Any],
     *,
@@ -690,9 +849,15 @@ def _sample_gray_frames(
     start_frame: int | None = None,
     end_frame: int | None = None,
     max_samples: int = BORDER_SCAN_SAMPLES,
-) -> list[Image.Image]:
-    """Lấy tối đa vài khung ảnh xám kích thước gốc rải đều trong đoạn Trim (để dò viền thừa)."""
-    width, height = int(meta['width']), int(meta['height'])
+) -> tuple[list[Image.Image], int, int]:
+    """Lấy tối đa vài khung ảnh RGB (thu gọn <= 640px chiều ngang) rải đều trong đoạn Trim để dò viền."""
+    src_w, src_h = int(meta['width']), int(meta['height'])
+    if src_w > BORDER_SCAN_MAX_WIDTH:
+        scan_w = BORDER_SCAN_MAX_WIDTH
+        scan_h = max(2, int(round(src_h * (scan_w / float(src_w)))))
+    else:
+        scan_w, scan_h = src_w, src_h
+
     if meta['fmt'] == 'gif':
         s_idx, e_idx = _resolve_gif_frame_range(
             meta,
@@ -708,14 +873,23 @@ def _sample_gray_frames(
         with Image.open(file_path) as im:
             for idx in picks:
                 im.seek(idx)
-                frames.append(im.convert('L'))
-        return frames
+                rgb = im.convert('RGB')
+                if (scan_w, scan_h) != (src_w, src_h):
+                    resized = rgb.resize((scan_w, scan_h), Image.Resampling.BILINEAR)
+                    rgb.close()
+                    rgb = resized
+                frames.append(rgb)
+        return frames, scan_w, scan_h
 
     duration = float(meta['duration'])
     start = max(0.0, min(float(start_sec), max(0.0, duration - MIN_CLIP_DURATION)))
     end = duration if end_sec is None else max(start + MIN_CLIP_DURATION, min(float(end_sec), duration))
     window = max(MIN_CLIP_DURATION, end - start)
     sample_fps = max(0.5, max_samples / window)
+
+    vf_parts = [f'fps={sample_fps:.4f}']
+    if (scan_w, scan_h) != (src_w, src_h):
+        vf_parts.append(f'scale={scan_w}:{scan_h}:flags=bilinear')
 
     ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
     cmd = [ffmpeg_exe, '-hide_banner', '-loglevel', 'error']
@@ -725,10 +899,10 @@ def _sample_gray_frames(
         '-i', str(file_path),
         '-t', f'{window:.4f}',
         '-an',
-        '-vf', f'fps={sample_fps:.4f}',
+        '-vf', ','.join(vf_parts),
         '-frames:v', str(max_samples),
         '-f', 'rawvideo',
-        '-pix_fmt', 'gray',
+        '-pix_fmt', 'rgb24',
         '-',
     ])
     res = subprocess.run(
@@ -742,14 +916,54 @@ def _sample_gray_frames(
         err = (res.stderr or b'').decode('utf-8', errors='replace').strip()
         raise RuntimeError(err or 'Không đọc được khung hình để dò viền.')
     raw = res.stdout or b''
-    frame_size = width * height
+    frame_size = scan_w * scan_h * 3
     count = len(raw) // frame_size
     if count <= 0:
         raise ValueError('Đoạn video quá ngắn để dò viền.')
-    return [
-        Image.frombytes('L', (width, height), raw[i * frame_size : (i + 1) * frame_size])
+    frames = [
+        Image.frombytes('RGB', (scan_w, scan_h), raw[i * frame_size : (i + 1) * frame_size])
         for i in range(count)
     ]
+    return frames, scan_w, scan_h
+
+
+def _edge_median_rgb(img: Image.Image, edge: str) -> tuple[int, int, int]:
+    w, h = img.size
+    samples = 32
+    rs: list[int] = []
+    gs: list[int] = []
+    bs: list[int] = []
+    if edge in ('top', 'bottom'):
+        y = 0 if edge == 'top' else h - 1
+        for i in range(samples):
+            x = min(w - 1, int(round(i * (w - 1) / max(1, samples - 1))))
+            r, g, b = img.getpixel((x, y))
+            rs.append(r)
+            gs.append(g)
+            bs.append(b)
+    else:
+        x = 0 if edge == 'left' else w - 1
+        for i in range(samples):
+            y = min(h - 1, int(round(i * (h - 1) / max(1, samples - 1))))
+            r, g, b = img.getpixel((x, y))
+            rs.append(r)
+            gs.append(g)
+            bs.append(b)
+    return int(statistics.median(rs)), int(statistics.median(gs)), int(statistics.median(bs))
+
+
+def _is_neutral_border_rgb(rgb: tuple[int, int, int]) -> tuple[bool, bool]:
+    """Kiểm tra màu RGB có phải viền trung tính (đen / xám đen / trắng) không. Trả về (hợp_lệ, là_xám_tối)."""
+    r, g, b = rgb
+    chroma = max(r, g, b) - min(r, g, b)
+    if chroma > BORDER_CHROMA_MAX:
+        return False, False
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+    if luma <= BORDER_DARK_MAX:
+        return True, luma > 18.0
+    if luma >= BORDER_LIGHT_MIN:
+        return True, False
+    return False, False
 
 
 def detect_border_crop(
@@ -760,15 +974,15 @@ def detect_border_crop(
     start_frame: int | None = None,
     end_frame: int | None = None,
 ) -> dict[str, Any]:
-    """Dò viền đơn sắc thừa (đen/trắng/1 màu) bao quanh nội dung và trả về vùng Crop chuẩn hóa 0..1."""
+    """Dò độc lập từng cạnh (trên/dưới/trái/phải) bằng RGB để cắt viền đen/trắng/xám tối thừa quanh nội dung."""
     if not file_path.is_file():
         raise FileNotFoundError('File nguồn không tồn tại.')
 
     meta = probe_media(file_path)
-    width, height = int(meta['width']), int(meta['height'])
+    src_w, src_h = int(meta['width']), int(meta['height'])
     is_gif = str(meta.get('fmt', '')).lower() == 'gif'
     tol = BORDER_TOL_GIF if is_gif else BORDER_TOL_MP4
-    frames = _sample_gray_frames(
+    frames, w, h = _sample_rgb_frames(
         file_path,
         meta,
         start_sec=start_sec,
@@ -778,81 +992,160 @@ def detect_border_crop(
     )
 
     try:
-        # Màu viền = trung vị 4 góc ảnh (lấy trên khung đầu); 4 góc phải cùng 1 màu mới coi là có viền đơn sắc
-        first = frames[0]
-        corners = [
-            first.getpixel((0, 0)),
-            first.getpixel((width - 1, 0)),
-            first.getpixel((0, height - 1)),
-            first.getpixel((width - 1, height - 1)),
-        ]
-        bg = int(statistics.median(corners))
-        if max(abs(int(c) - bg) for c in corners) > tol:
+        mask_cache: dict[tuple[int, int, int], bytes] = {}
+
+        def get_diff_bytes(bg_rgb: tuple[int, int, int]) -> bytes:
+            cached = mask_cache.get(bg_rgb)
+            if cached is not None:
+                return cached
+            solid = Image.new('RGB', (w, h), bg_rgb)
+            combined: Image.Image | None = None
+            try:
+                for fr in frames:
+                    diff = ImageChops.difference(fr, solid)
+                    r_ch, g_ch, b_ch = diff.split()
+                    diff.close()
+                    rg = ImageChops.lighter(r_ch, g_ch)
+                    r_ch.close()
+                    g_ch.close()
+                    mx = ImageChops.lighter(rg, b_ch)
+                    rg.close()
+                    b_ch.close()
+                    bin_mask = mx.point(lambda v: 255 if v > tol else 0)
+                    mx.close()
+                    if combined is None:
+                        combined = bin_mask
+                    else:
+                        nxt = ImageChops.lighter(combined, bin_mask)
+                        combined.close()
+                        bin_mask.close()
+                        combined = nxt
+                raw_bytes = combined.tobytes() if combined is not None else b'\x00' * (w * h)
+                mask_cache[bg_rgb] = raw_bytes
+                return raw_bytes
+            finally:
+                solid.close()
+                if combined is not None:
+                    combined.close()
+
+        def row_diff_ratio(buf: bytes, y: int, x0: int, x1: int) -> float:
+            span = max(1, x1 - x0)
+            row = buf[y * w + x0 : y * w + x1]
+            return row.count(255) / float(span)
+
+        def col_diff_ratio(buf: bytes, x: int, y0: int, y1: int) -> float:
+            span = max(1, y1 - y0)
+            col = buf[y0 * w + x : y1 * w + x : w]
+            return col.count(255) / float(span)
+
+        # Pass 1: quét độc lập từng cạnh (trên / dưới / trái / phải) tìm dải đồng nhất màu viền
+        top, bottom, left, right = 0, h, 0, w
+        max_border_ratio = 0.04
+        min_bar_h = max(4, int(h * 0.01))
+        min_bar_w = max(4, int(w * 0.01))
+
+        top_info: tuple[bytes, bool] | None = None
+        top_rgb = _edge_median_rgb(frames[0], 'top')
+        ok_top, gray_top = _is_neutral_border_rgb(top_rgb)
+        if ok_top:
+            buf = get_diff_bytes(top_rgb)
+            pos = 0
+            while pos < h // 2 and row_diff_ratio(buf, pos, 0, w) <= max_border_ratio:
+                pos += 1
+            if pos >= min_bar_h:
+                top = pos
+                top_info = (buf, gray_top)
+
+        bot_info: tuple[bytes, bool] | None = None
+        bot_rgb = _edge_median_rgb(frames[0], 'bottom')
+        ok_bot, gray_bot = _is_neutral_border_rgb(bot_rgb)
+        if ok_bot:
+            buf = get_diff_bytes(bot_rgb)
+            pos = h
+            while pos > max(top + MIN_CROP_PX, h // 2) and row_diff_ratio(buf, pos - 1, 0, w) <= max_border_ratio:
+                pos -= 1
+            if (h - pos) >= min_bar_h:
+                bottom = pos
+                bot_info = (buf, gray_bot)
+
+        left_info: tuple[bytes, bool] | None = None
+        left_rgb = _edge_median_rgb(frames[0], 'left')
+        ok_left, gray_left = _is_neutral_border_rgb(left_rgb)
+        if ok_left:
+            buf = get_diff_bytes(left_rgb)
+            pos = 0
+            while pos < w // 2 and col_diff_ratio(buf, pos, top, bottom) <= max_border_ratio:
+                pos += 1
+            if pos >= min_bar_w:
+                left = pos
+                left_info = (buf, gray_left)
+
+        right_info: tuple[bytes, bool] | None = None
+        right_rgb = _edge_median_rgb(frames[0], 'right')
+        ok_right, gray_right = _is_neutral_border_rgb(right_rgb)
+        if ok_right:
+            buf = get_diff_bytes(right_rgb)
+            pos = w
+            while pos > max(left + MIN_CROP_PX, w // 2) and col_diff_ratio(buf, pos - 1, top, bottom) <= max_border_ratio:
+                pos -= 1
+            if (w - pos) >= min_bar_w:
+                right = pos
+                right_info = (buf, gray_right)
+
+        # Pass 2: kiểm chứng độ "cứng" của từng cạnh trên đúng khoảng nội dung [left..right] / [top..bottom]
+        if top_info is not None:
+            buf, is_gray = top_info
+            req = 0.50 if is_gray else 0.35
+            inner_max = max((row_diff_ratio(buf, r, left, right) for r in range(top, min(h, top + 4))), default=0.0)
+            if inner_max < req:
+                top = 0
+        if bot_info is not None:
+            buf, is_gray = bot_info
+            req = 0.50 if is_gray else 0.35
+            inner_max = max((row_diff_ratio(buf, r, left, right) for r in range(max(top, bottom - 4), bottom)), default=0.0)
+            if inner_max < req:
+                bottom = h
+        if left_info is not None:
+            buf, is_gray = left_info
+            req = 0.50 if is_gray else 0.35
+            inner_max = max((col_diff_ratio(buf, c, top, bottom) for c in range(left, min(w, left + 4))), default=0.0)
+            if inner_max < req:
+                left = 0
+        if right_info is not None:
+            buf, is_gray = right_info
+            req = 0.50 if is_gray else 0.35
+            inner_max = max((col_diff_ratio(buf, c, top, bottom) for c in range(max(left, right - 4), right)), default=0.0)
+            if inner_max < req:
+                right = w
+
+        if left == 0 and top == 0 and right == w and bottom == h:
             return {'found': False, 'reason': 'Không thấy viền thừa.'}
-        # Chỉ coi là viền thừa khi màu gần đen tuyệt đối hoặc trắng tuyệt đối (letterbox / khoảng đệm),
-        # tránh cắt nhầm nền tối của ứng dụng dark mode (VD #1e1e1e)
-        if BORDER_DARK_MAX < bg < BORDER_LIGHT_MIN:
+
+        # Quy đổi lại đúng tọa độ pixel trên ảnh gốc
+        sx = src_w / float(w)
+        sy = src_h / float(h)
+        ox = int(round(left * sx))
+        oy = int(round(top * sy))
+        oright = int(round(right * sx))
+        obottom = int(round(bottom * sy))
+
+        cw = max(MIN_CROP_PX, min(src_w, oright - ox))
+        ch = max(MIN_CROP_PX, min(src_h, obottom - oy))
+        ox = max(0, min(src_w - cw, ox))
+        oy = max(0, min(src_h - ch, oy))
+
+        if ox <= src_w * 0.01 and oy <= src_h * 0.01 and (ox + cw) >= src_w * 0.99 and (oy + ch) >= src_h * 0.99:
             return {'found': False, 'reason': 'Không thấy viền thừa.'}
 
-        bg_img = Image.new('L', (width, height), bg)
-        combined: Image.Image | None = None
-        for fr in frames:
-            mask = ImageChops.difference(fr, bg_img).point(lambda v: 255 if v > tol else 0)
-            # Lọc trung vị 3x3 để bỏ các hạt nhiễu lẻ tẻ do nén trên vùng viền
-            mask = mask.filter(ImageFilter.MedianFilter(3))
-            if combined is None:
-                combined = mask
-            else:
-                merged = ImageChops.lighter(combined, mask)
-                combined.close()
-                mask.close()
-                combined = merged
-
-        box = combined.getbbox() if combined is not None else None
-        if box is None:
-            if combined is not None:
-                combined.close()
-            return {'found': False, 'reason': 'Khung hình chỉ có 1 màu.'}
-
-        left, top, right, bottom = box
-
-        # Viền thật (letterbox) luôn giáp 1 cạnh nội dung "cứng": dải ngay bên trong phải phần lớn khác màu viền.
-        # Nếu không (VD vật nhỏ chạy trên nền 1 màu) thì đó là nền của nội dung -> giữ nguyên cạnh đó.
-        def inner_fill_ratio(strip_box: tuple[int, int, int, int]) -> float:
-            strip = combined.crop(strip_box)
-            hist = strip.histogram()
-            total = max(1, strip.width * strip.height)
-            strip.close()
-            return hist[255] / total
-
-        inset = 2
-        if left > width * 0.01 and inner_fill_ratio((left + inset, top, left + inset + 1, bottom)) < 0.6:
-            left = 0
-        if right < width * 0.99 and inner_fill_ratio((right - inset - 1, top, right - inset, bottom)) < 0.6:
-            right = width
-        if top > height * 0.01 and inner_fill_ratio((left, top + inset, right, top + inset + 1)) < 0.6:
-            top = 0
-        if bottom < height * 0.99 and inner_fill_ratio((left, bottom - inset - 1, right, bottom - inset)) < 0.6:
-            bottom = height
-        combined.close()
-        # Bỏ qua nếu viền mỏng hơn 1% mỗi chiều (coi như không có viền)
-        if left <= width * 0.01 and top <= height * 0.01 and right >= width * 0.99 and bottom >= height * 0.99:
-            return {'found': False, 'reason': 'Không thấy viền thừa.'}
-
-        cw = max(MIN_CROP_PX, right - left)
-        ch = max(MIN_CROP_PX, bottom - top)
-        left = max(0, min(width - cw, left))
-        top = max(0, min(height - ch, top))
         return {
             'found': True,
             'crop': {
-                'x': round(left / width, 5),
-                'y': round(top / height, 5),
-                'w': round(cw / width, 5),
-                'h': round(ch / height, 5),
+                'x': round(ox / src_w, 5),
+                'y': round(oy / src_h, 5),
+                'w': round(cw / src_w, 5),
+                'h': round(ch / src_h, 5),
             },
-            'px': {'x': int(left), 'y': int(top), 'w': int(cw), 'h': int(ch)},
-            'borderColor': bg,
+            'px': {'x': int(ox), 'y': int(oy), 'w': int(cw), 'h': int(ch)},
         }
     finally:
         for fr in frames:
@@ -873,6 +1166,40 @@ def build_unique_edit_path(source_path: Path, output_fmt: str) -> Path:
     return candidate
 
 
+def _build_shared_palette(rgb_frames: list[Image.Image], max_colors: int = 256) -> Image.Image:
+    """Xây 1 bảng màu dùng chung từ tối đa 12 khung đại diện để GIF giữ nguyên nén delta (nhẹ gấp 2–4 lần)."""
+    n = len(rgb_frames)
+    sample_count = min(12, n)
+    indices = sorted({int(round(i * (n - 1) / max(1, sample_count - 1))) for i in range(sample_count)})
+    thumbs: list[Image.Image] = []
+    try:
+        for idx in indices:
+            fr = rgb_frames[idx]
+            w, h = fr.size
+            if w > 240:
+                nh = max(2, int(round(h * (240.0 / float(w)))))
+                thumbs.append(fr.resize((240, nh), Image.Resampling.BILINEAR))
+            else:
+                thumbs.append(fr.copy())
+        total_w = sum(t.width for t in thumbs)
+        max_h = max(t.height for t in thumbs)
+        sheet = Image.new('RGB', (total_w, max_h))
+        x = 0
+        for t in thumbs:
+            sheet.paste(t, (x, 0))
+            x += t.width
+        try:
+            return sheet.quantize(colors=max_colors, method=Image.Quantize.MEDIANCUT)
+        finally:
+            sheet.close()
+    finally:
+        for t in thumbs:
+            try:
+                t.close()
+            except Exception:
+                pass
+
+
 def _export_gif_exact_frames(
     source_path: Path,
     tmp_path: Path,
@@ -883,8 +1210,8 @@ def _export_gif_exact_frames(
     crop_box: tuple[int, int, int, int] | None,
     dedupe: bool = False,
 ) -> None:
-    """Cắt GIF theo đúng chỉ số khung [start_idx..end_idx] bằng Pillow (tùy chọn gộp khung lặp giữ nguyên nhịp)."""
-    frames: list[Image.Image] = []
+    """Cắt GIF theo đúng chỉ số khung [start_idx..end_idx] với bảng màu dùng chung & giữ nén delta + nền trong suốt."""
+    rgba_frames: list[Image.Image] = []
     durations_ms: list[int] = []
     with Image.open(source_path) as im:
         n_frames = max(1, int(getattr(im, 'n_frames', 1)))
@@ -933,39 +1260,79 @@ def _export_gif_exact_frames(
         for idx, out_dur_ms in selected_pairs:
             im.seek(idx)
             durations_ms.append(out_dur_ms)
-
             rgba = im.convert('RGBA')
             if crop_box is not None:
                 cx, cy, cw, ch = crop_box
-                rgba = rgba.crop((cx, cy, cx + cw, cy + ch))
+                cropped = rgba.crop((cx, cy, cx + cw, cy + ch))
+                rgba.close()
+                rgba = cropped
             if rgba.width > GIF_MAX_WIDTH:
                 new_h = max(2, (round(rgba.height * (GIF_MAX_WIDTH / float(rgba.width))) // 2) * 2)
-                rgba = rgba.resize((GIF_MAX_WIDTH, new_h), Image.Resampling.LANCZOS)
-            # Nén bảng màu 256 sắc nét chuẩn GIF từ RGB
-            pal = rgba.convert('RGB').quantize(colors=256, method=Image.Quantize.MEDIANCUT)
-            rgba.close()
-            frames.append(pal)
+                resized = rgba.resize((GIF_MAX_WIDTH, new_h), Image.Resampling.LANCZOS)
+                rgba.close()
+                rgba = resized
+            rgba_frames.append(rgba)
 
-    if not frames:
+    if not rgba_frames:
         raise ValueError('Không có khung hình nào trong đoạn đã chọn.')
 
+    pal_frames: list[Image.Image] = []
+    rgb_frames: list[Image.Image] = []
+    global_pal: Image.Image | None = None
     try:
-        frames[0].save(
-            tmp_path,
-            format='GIF',
-            save_all=True,
-            append_images=frames[1:],
-            duration=durations_ms,
-            loop=0,
-            optimize=True,
-            disposal=2,
-        )
+        has_alpha = any(fr.getchannel('A').getextrema()[0] < 250 for fr in rgba_frames)
+        rgb_frames = [fr.convert('RGB') for fr in rgba_frames]
+        max_colors = 255 if has_alpha else 256
+        global_pal = _build_shared_palette(rgb_frames, max_colors=max_colors)
+
+        if has_alpha:
+            trans_idx = 255
+            for rgba, rgb in zip(rgba_frames, rgb_frames):
+                pal = rgb.quantize(palette=global_pal, dither=Image.Dither.FLOYDSTEINBERG)
+                alpha = rgba.getchannel('A')
+                mask = alpha.point(lambda a: 255 if a < 128 else 0)
+                pal.paste(trans_idx, mask=mask)
+                mask.close()
+                alpha.close()
+                pal_frames.append(pal)
+            pal_frames[0].save(
+                tmp_path,
+                format='GIF',
+                save_all=True,
+                append_images=pal_frames[1:],
+                duration=durations_ms,
+                loop=0,
+                optimize=True,
+                transparency=trans_idx,
+                disposal=2,
+            )
+        else:
+            for rgb in rgb_frames:
+                pal = rgb.quantize(palette=global_pal, dither=Image.Dither.FLOYDSTEINBERG)
+                pal_frames.append(pal)
+            # Dùng chung 1 bảng màu + disposal=1 giúp Pillow optimize=True chỉ ghi vùng pixel thay đổi (nén delta)
+            pal_frames[0].save(
+                tmp_path,
+                format='GIF',
+                save_all=True,
+                append_images=pal_frames[1:],
+                duration=durations_ms,
+                loop=0,
+                optimize=True,
+                disposal=1,
+            )
     finally:
-        for f in frames:
+        if global_pal is not None:
             try:
-                f.close()
+                global_pal.close()
             except Exception:
                 pass
+        for seq in (rgba_frames, rgb_frames, pal_frames):
+            for f in seq:
+                try:
+                    f.close()
+                except Exception:
+                    pass
 
 
 def edit_media(

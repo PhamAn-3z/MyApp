@@ -569,7 +569,11 @@
               <img id="editor-gif-img" class="editor-media hidden" alt="Khung hình đang chỉnh sửa" />
 
               <div id="editor-crop-overlay" class="editor-crop-overlay hidden">
+                <div class="editor-crop-clip" aria-hidden="true">
+                  <div id="editor-crop-mask" class="editor-crop-mask"></div>
+                </div>
                 <div id="editor-crop-box" class="editor-crop-box" role="group" aria-label="Khung cắt hình">
+                  <div class="crop-grid" aria-hidden="true"></div>
                   <button type="button" class="crop-move-area" data-handle="move" aria-label="Kéo hoặc dùng phím mũi tên để di chuyển khung cắt"></button>
                   <button type="button" class="crop-handle is-nw" data-handle="nw" aria-label="Kéo góc trên trái"></button>
                   <button type="button" class="crop-handle is-ne" data-handle="ne" aria-label="Kéo góc trên phải"></button>
@@ -581,7 +585,7 @@
           </div>
 
           <div class="editor-playback-bar">
-            <button id="editor-play-btn" type="button" class="editor-play-btn" aria-label="Phát thử đoạn đã cắt">
+            <button id="editor-play-btn" type="button" class="editor-play-btn" aria-label="Phát thử đoạn đã cắt" title="Phát thử (Space)">
               <svg id="editor-play-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M8 5v14l11-7z" />
               </svg>
@@ -623,9 +627,10 @@
               <button type="button" class="editor-mini-chip" data-crop-ratio="free" role="radio" aria-checked="true">Tự do</button>
               <button type="button" class="editor-mini-chip" data-crop-ratio="1:1" role="radio" aria-checked="false">1:1</button>
             </div>
-            <span id="editor-crop-dims" class="editor-crop-dims"></span>
-            <button id="editor-crop-auto" type="button" class="editor-mini-chip" title="Tự cắt viền đen / viền 1 màu thừa">Tự động</button>
-            <button id="editor-crop-reset" type="button" class="editor-mini-chip">Đặt lại</button>
+            <div class="editor-crop-actions">
+              <button id="editor-crop-auto" type="button" class="editor-mini-chip" title="Tự cắt viền đen / viền trắng thừa">Tự động</button>
+              <button id="editor-crop-reset" type="button" class="editor-mini-chip">Đặt lại</button>
+            </div>
           </div>
         </section>
 
@@ -637,14 +642,21 @@
               <div id="editor-trim-window" class="editor-trim-window"></div>
             </div>
 
-            <p id="editor-loop-hint" class="editor-loop-hint hidden" role="status" aria-live="polite"></p>
+            <div id="editor-loop-hint" class="editor-loop-hint hidden" role="status" aria-live="polite">
+              <span id="editor-loop-text" class="editor-loop-text"></span>
+              <div id="editor-loop-nav" class="editor-loop-nav hidden">
+                <button id="editor-loop-prev" type="button" class="editor-loop-nav-btn" aria-label="Điểm lặp trước">‹</button>
+                <span id="editor-loop-pos" class="editor-loop-pos">1/1</span>
+                <button id="editor-loop-next" type="button" class="editor-loop-nav-btn" aria-label="Điểm lặp tiếp theo">›</button>
+              </div>
+            </div>
 
             <div class="editor-slider-row">
               <label for="editor-start-range" class="editor-slider-label">Đầu</label>
-              <input id="editor-start-range" class="editor-range" type="range" min="0" max="1" step="0.05" value="0" />
+              <input id="editor-start-range" class="editor-range is-start-range" type="range" min="0" max="1" step="0.05" value="0" />
               <div class="editor-frame-stepper">
                 <button id="editor-start-prev" type="button" class="editor-step-btn" aria-label="Lùi điểm đầu 1 khung hình" title="-1 khung">‹</button>
-                <span id="editor-start-val" class="editor-slider-val">0.0s</span>
+                <span id="editor-start-val" class="editor-slider-val">0.00s</span>
                 <button id="editor-start-next" type="button" class="editor-step-btn" aria-label="Tăng điểm đầu 1 khung hình" title="+1 khung">›</button>
               </div>
             </div>
@@ -654,7 +666,7 @@
               <input id="editor-end-range" class="editor-range" type="range" min="0" max="1" step="0.05" value="1" />
               <div class="editor-frame-stepper">
                 <button id="editor-end-prev" type="button" class="editor-step-btn" aria-label="Lùi điểm cuối 1 khung hình" title="-1 khung">‹</button>
-                <span id="editor-end-val" class="editor-slider-val">0.0s</span>
+                <span id="editor-end-val" class="editor-slider-val">0.00s</span>
                 <button id="editor-end-next" type="button" class="editor-step-btn" aria-label="Tăng điểm cuối 1 khung hình" title="+1 khung">›</button>
               </div>
             </div>
@@ -694,23 +706,25 @@
                 aria-checked="false"
                 title="Tự dò FPS nội dung thực & bỏ khung lặp"
               >
-                Tự dò
+                Tự động
               </button>
             </div>
           </div>
           <p id="editor-fps-hint" class="editor-fps-hint hidden" role="status" aria-live="polite"></p>
         </section>
 
-        <!-- 2 nút Lưu rõ ràng: Lưu mới (giữ gốc) hoặc Ghi đè -->
+        <!-- Thông báo luôn hiển thị ngay trên nút Lưu -->
+        <p id="editor-status" class="status editor-status hidden" role="status" aria-live="polite"></p>
+
+        <!-- 2 nút Lưu an toàn: Lưu mới (nổi bật) và Ghi đè (phụ + xác nhận 2 chạm) -->
         <div class="editor-save-row">
-          <button id="editor-save-new-btn" type="button" class="btn-secondary editor-save-new">
+          <button id="editor-save-new-btn" type="button" class="btn-primary editor-save-new">
             Lưu mới
           </button>
-          <button id="editor-save-overwrite-btn" type="button" class="btn-primary editor-save-overwrite">
+          <button id="editor-save-overwrite-btn" type="button" class="btn-secondary editor-save-overwrite">
             Ghi đè
           </button>
         </div>
-        <p id="editor-status" class="status hidden" role="status" aria-live="polite"></p>
       </div>
     </div>
 

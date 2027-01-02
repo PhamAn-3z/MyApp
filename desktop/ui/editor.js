@@ -5,6 +5,7 @@
   const MIN_CLIP_SEC = 0.05;
   const MIN_CROP_PX = 32;
 
+  const editorViewEl = document.getElementById('editor-view');
   const backBtn = document.getElementById('editor-back-btn');
   const titleEl = document.getElementById('editor-title');
   const summaryBadgeEl = document.getElementById('editor-summary-badge');
@@ -13,6 +14,7 @@
   const videoEl = document.getElementById('editor-video');
   const gifImgEl = document.getElementById('editor-gif-img');
   const cropOverlayEl = document.getElementById('editor-crop-overlay');
+  const cropMaskEl = document.getElementById('editor-crop-mask');
   const cropBoxEl = document.getElementById('editor-crop-box');
   const cropHandles = [...cropBoxEl.querySelectorAll('[data-handle]')];
 
@@ -22,10 +24,14 @@
   const timeReadoutEl = document.getElementById('editor-time-readout');
   const loopBtn = document.getElementById('editor-loop-btn');
   const loopHintEl = document.getElementById('editor-loop-hint');
+  const loopTextEl = document.getElementById('editor-loop-text');
+  const loopNavEl = document.getElementById('editor-loop-nav');
+  const loopPrevBtn = document.getElementById('editor-loop-prev');
+  const loopNextBtn = document.getElementById('editor-loop-next');
+  const loopPosEl = document.getElementById('editor-loop-pos');
   const cropToggleBtn = document.getElementById('editor-crop-toggle');
   const cropBarEl = document.getElementById('editor-crop-bar');
   const cropRatioBtns = [...document.querySelectorAll('[data-crop-ratio]')];
-  const cropDimsEl = document.getElementById('editor-crop-dims');
   const cropResetBtn = document.getElementById('editor-crop-reset');
   const cropAutoBtn = document.getElementById('editor-crop-auto');
 
@@ -66,12 +72,42 @@
     crop: { x: 0, y: 0, w: 1, h: 1 },
     playing: false,
     gifPlaying: true,
+    gifNativePlaying: false,
+    gifPlayFrame: 0,
+    gifPlayTimer: null,
+    gifPlaySession: 0,
+    gifFrameBlobs: new Map(),
+    gifFrameInflight: new Map(),
     saving: false,
     findingLoop: false,
     loopCandidates: [],
     loopIndex: -1,
     gifFrameTimer: null,
+    overwriteConfirming: false,
+    overwriteConfirmTimer: null,
   };
+
+  function clearGifBlobCache() {
+    for (const url of state.gifFrameBlobs.values()) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // ignore
+      }
+    }
+    state.gifFrameBlobs.clear();
+    state.gifFrameInflight.clear();
+  }
+
+  function resetOverwriteConfirm() {
+    if (state.overwriteConfirmTimer) {
+      clearTimeout(state.overwriteConfirmTimer);
+      state.overwriteConfirmTimer = null;
+    }
+    state.overwriteConfirming = false;
+    saveOverwriteBtn.classList.remove('is-confirm');
+    saveOverwriteBtn.textContent = 'Ghi đè';
+  }
 
   async function apiPost(path, body = {}) {
     const res = await fetch(path, {
@@ -99,14 +135,17 @@
     statusEl.classList.toggle('is-error', isError);
   }
 
-  function setLoopHint(text, isWarn = false) {
+  function setLoopHint(text, isWarn = false, { posText = '', showNav = false } = {}) {
     if (!text) {
-      loopHintEl.textContent = '';
+      loopTextEl.textContent = '';
+      loopNavEl.classList.add('hidden');
       loopHintEl.classList.add('hidden');
       loopHintEl.classList.remove('is-warn');
       return;
     }
-    loopHintEl.textContent = text;
+    loopTextEl.textContent = text;
+    loopPosEl.textContent = posText;
+    loopNavEl.classList.toggle('hidden', !showNav);
     loopHintEl.classList.remove('hidden');
     loopHintEl.classList.toggle('is-warn', isWarn);
   }
@@ -138,6 +177,7 @@
   }
 
   function resetLoopCandidates() {
+    resetOverwriteConfirm();
     state.loopCandidates = [];
     state.loopIndex = -1;
     setLoopHint('');
@@ -145,7 +185,7 @@
   }
 
   function fmtSec(sec) {
-    return `${Math.max(0, Number(sec) || 0).toFixed(2).replace(/0$/, '')}s`;
+    return `${Math.max(0, Number(sec) || 0).toFixed(2)}s`;
   }
 
   function isGifExactMode() {
@@ -236,9 +276,6 @@
       midText = ` · ${Math.max(1, state.endFrame - state.startFrame + 1)}f`;
     }
     summaryBadgeEl.textContent = `${outDur.toFixed(1)}s${midText}${dimText}`;
-    if (dims.w && dims.h) {
-      cropDimsEl.textContent = `${dims.w} × ${dims.h}`;
-    }
   }
 
   function renderTrimUI() {
@@ -286,10 +323,22 @@
     cropOverlayEl.classList.toggle('hidden', !state.cropEnabled);
     cropBarEl.classList.toggle('hidden', !state.cropEnabled);
 
-    cropBoxEl.style.left = `${state.crop.x * 100}%`;
-    cropBoxEl.style.top = `${state.crop.y * 100}%`;
-    cropBoxEl.style.width = `${state.crop.w * 100}%`;
-    cropBoxEl.style.height = `${state.crop.h * 100}%`;
+    const leftPct = `${state.crop.x * 100}%`;
+    const topPct = `${state.crop.y * 100}%`;
+    const widthPct = `${state.crop.w * 100}%`;
+    const heightPct = `${state.crop.h * 100}%`;
+
+    cropBoxEl.style.left = leftPct;
+    cropBoxEl.style.top = topPct;
+    cropBoxEl.style.width = widthPct;
+    cropBoxEl.style.height = heightPct;
+
+    if (cropMaskEl) {
+      cropMaskEl.style.left = leftPct;
+      cropMaskEl.style.top = topPct;
+      cropMaskEl.style.width = widthPct;
+      cropMaskEl.style.height = heightPct;
+    }
 
     for (const btn of cropRatioBtns) {
       btn.setAttribute('aria-checked', String(btn.dataset.cropRatio === state.cropRatio));
@@ -301,21 +350,25 @@
     if (!fpsDefaultBtn || !fpsAutoBtn) return;
     const srcFmt = state.info?.fmt || state.file?.fmt || 'mp4';
     if (srcFmt === 'gif' && state.outFmt === 'gif') {
-      fpsDefaultBtn.textContent = 'Gốc';
+      const srcFps = state.info?.fps ? Math.round(Number(state.info.fps)) : 0;
+      fpsDefaultBtn.textContent = srcFps ? `Gốc · ${srcFps}` : 'Gốc';
     } else if (state.outFmt === 'gif') {
       fpsDefaultBtn.textContent = '15 fps';
     } else {
       fpsDefaultBtn.textContent = '30 fps';
     }
 
+    const cap = state.outFmt === 'gif' ? 30 : 60;
+    const scaledOutFps = state.fpsResult
+      ? Math.max(1, Math.min(cap, Math.round(Number(state.fpsResult.effectiveFps || 15) * state.speed * 10) / 10))
+      : null;
+
     if (state.detectingFps) {
       fpsAutoBtn.textContent = 'Đang dò...';
-    } else if (state.fpsResult) {
-      const cap = state.outFmt === 'gif' ? 30 : 60;
-      const shown = Math.max(1, Math.min(cap, Number(state.fpsResult.effectiveFps || 15)));
-      fpsAutoBtn.textContent = `Tự động · ${fmtFps(shown)}`;
+    } else if (scaledOutFps !== null) {
+      fpsAutoBtn.textContent = `Tự động · ${fmtFps(scaledOutFps)}`;
     } else {
-      fpsAutoBtn.textContent = state.fpsMode === 'auto' ? 'Tự dò ↻' : 'Tự dò';
+      fpsAutoBtn.textContent = state.fpsMode === 'auto' ? 'Tự động ↻' : 'Tự động';
     }
 
     fpsDefaultBtn.setAttribute('aria-checked', String(state.fpsMode === 'default'));
@@ -325,16 +378,20 @@
 
     if (state.fpsMode === 'auto' && state.fpsResult) {
       const r = state.fpsResult;
+      const speedSuffix =
+        !r.isStatic && Math.abs(state.speed - 1) > 0.01
+          ? ` → xuất ${fmtFps(scaledOutFps)} fps (${state.speed}×)`
+          : '';
       if (r.isStatic) {
         setFpsHint('Khung hình đứng yên · 1 fps', true);
-      } else if (state.outFmt === 'gif' && Number(r.effectiveFps) > 30) {
-        setFpsHint(`Thực ${fmtFps(r.effectiveFps)} fps · xuất GIF 30 fps`);
+      } else if (state.outFmt === 'gif' && Number(r.effectiveFps) * state.speed > 30) {
+        setFpsHint(`Thực ${fmtFps(r.effectiveFps)} fps · xuất GIF tối đa 30 fps`);
       } else if (Number(r.duplicateRatio) >= 5) {
         setFpsHint(
-          `Thực ${fmtFps(r.effectiveFps)} fps · bỏ ${Math.round(r.duplicateRatio)}% khung lặp (gốc ${fmtFps(r.containerFps)})`
+          `Thực ${fmtFps(r.effectiveFps)} fps · bỏ ${Math.round(r.duplicateRatio)}% khung lặp (gốc ${fmtFps(r.containerFps)})${speedSuffix}`
         );
       } else {
-        setFpsHint(`Thực ${fmtFps(r.effectiveFps)} fps · không có khung lặp`);
+        setFpsHint(`Thực ${fmtFps(r.effectiveFps)} fps · không có khung lặp${speedSuffix}`);
       }
     } else {
       setFpsHint('');
@@ -365,7 +422,17 @@
       : '<path d="M8 5v14l11-7z"></path>';
   }
 
+  function stopGifLoopTimer() {
+    state.gifPlaySession += 1;
+    if (state.gifPlayTimer) {
+      clearTimeout(state.gifPlayTimer);
+      state.gifPlayTimer = null;
+    }
+    state.gifNativePlaying = false;
+  }
+
   function stopPlayback() {
+    stopGifLoopTimer();
     if (state.gifFrameTimer) {
       clearTimeout(state.gifFrameTimer);
       state.gifFrameTimer = null;
@@ -374,7 +441,87 @@
       videoEl.pause();
     }
     state.playing = false;
+    state.gifPlaying = false;
     renderPlayButton();
+  }
+
+  function getGifFrameBlobUrl(idx) {
+    const cached = state.gifFrameBlobs.get(idx);
+    if (cached) return Promise.resolve(cached);
+    const inflight = state.gifFrameInflight.get(idx);
+    if (inflight) return inflight;
+    const file = state.file;
+    if (!file) return Promise.resolve('');
+    const p = fetch(gifFrameUrl(file, { frameIndex: idx }))
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        if (state.file !== file) {
+          URL.revokeObjectURL(url);
+          return '';
+        }
+        state.gifFrameBlobs.set(idx, url);
+        return url;
+      })
+      .catch(() => '')
+      .finally(() => state.gifFrameInflight.delete(idx));
+    state.gifFrameInflight.set(idx, p);
+    return p;
+  }
+
+  function startGifTrimmedPlayback() {
+    if (!state.file || !isGifExactMode()) return;
+    stopGifLoopTimer();
+    if (state.gifFrameTimer) {
+      clearTimeout(state.gifFrameTimer);
+      state.gifFrameTimer = null;
+    }
+    const sessionId = state.gifPlaySession;
+    state.gifPlaying = true;
+    state.gifNativePlaying = false;
+    renderPlayButton();
+
+    const startIdx =
+      state.gifPlayFrame >= state.startFrame && state.gifPlayFrame <= state.endFrame
+        ? state.gifPlayFrame
+        : state.startFrame;
+
+    async function tick(frameIdx) {
+      if (!state.gifPlaying || sessionId !== state.gifPlaySession || !state.file || !isGifExactMode()) return;
+      const s = state.startFrame;
+      const e = state.endFrame;
+      const idx = frameIdx < s || frameIdx > e ? s : frameIdx;
+      const span = Math.max(1, e - s + 1);
+
+      // Nạp trước 4 khung tiếp theo trong RAM để vòng lặp phát mượt không giật
+      for (let ahead = 1; ahead <= Math.min(4, span - 1); ahead++) {
+        const nextPrefetch = s + ((idx - s + ahead) % span);
+        getGifFrameBlobUrl(nextPrefetch);
+      }
+
+      const t0 = performance.now();
+      const url = await getGifFrameBlobUrl(idx);
+      if (!state.gifPlaying || sessionId !== state.gifPlaySession) return;
+      if (url) {
+        gifImgEl.src = url;
+      }
+      state.gifPlayFrame = idx;
+      const totalF = state.info.frameTimes.length;
+      timeReadoutEl.textContent = `#${idx + 1} (#${s + 1}–#${e + 1} / ${totalF})`;
+
+      if (span <= 1) return;
+      const rawDurMs = (state.info.frameDurations?.[idx] || 0.067) * 1000;
+      const targetMs = Math.max(20, Math.round(rawDurMs / state.speed));
+      const elapsed = performance.now() - t0;
+      const waitMs = Math.max(8, Math.round(targetMs - elapsed));
+      const nextIdx = idx >= e ? s : idx + 1;
+      state.gifPlayTimer = setTimeout(() => tick(nextIdx), waitMs);
+    }
+
+    tick(startIdx);
   }
 
   function previewAtTime(tSec, { gifFrameIndex = null, immediate = false } = {}) {
@@ -392,15 +539,25 @@
       }
       timeReadoutEl.textContent = `${tSec.toFixed(1)}s / ${state.info.duration.toFixed(1)}s`;
     } else {
+      stopGifLoopTimer();
       state.gifPlaying = false;
       renderPlayButton();
       if (state.gifFrameTimer) clearTimeout(state.gifFrameTimer);
       const loadFrame = () => {
         if (!state.file) return;
-        gifImgEl.src = gifFrameUrl(state.file, { tSec, frameIndex: gifFrameIndex });
+        if (gifFrameIndex !== null) {
+          state.gifPlayFrame = gifFrameIndex;
+          getGifFrameBlobUrl(gifFrameIndex).then((url) => {
+            if (url && !state.gifPlaying && state.gifPlayFrame === gifFrameIndex) {
+              gifImgEl.src = url;
+            }
+          });
+        } else {
+          gifImgEl.src = gifFrameUrl(state.file, { tSec, frameIndex: null });
+        }
       };
       if (immediate) loadFrame();
-      else state.gifFrameTimer = setTimeout(loadFrame, 55);
+      else state.gifFrameTimer = setTimeout(loadFrame, 45);
     }
   }
 
@@ -552,7 +709,7 @@
     } else {
       state.end = Math.min(dur, Math.max(val, state.start + MIN_CLIP_SEC));
       renderTrimUI();
-      previewAtTime(state.end);
+      previewAtTime(Math.max(state.start, state.end - frameStepSec()));
     }
   });
 
@@ -588,7 +745,7 @@
     } else {
       state.end = Math.min(dur, Math.max(state.start + step, Number((state.end + delta * step).toFixed(3))));
       renderTrimUI();
-      previewAtTime(state.end, { immediate: true });
+      previewAtTime(Math.max(state.start, state.end - step), { immediate: true });
     }
   }
 
@@ -621,14 +778,26 @@
       previewAtTime(Math.max(state.start, state.end - frameStepSec()), { immediate: true });
     }
 
-    const cycleNote =
-      state.loopCandidates.length > 1
-        ? ` · ${index + 1}/${state.loopCandidates.length} (bấm nữa đổi điểm)`
-        : '';
-    const isLow = cand.similarity < 85;
+    const totalCands = state.loopCandidates.length;
+    const isLow = cand.similarity < 80;
     resetFpsDetection();
-    setLoopHint(`Khớp ${cand.similarity}% · ${cand.frameCount} khung${cycleNote}`, isLow);
+    setLoopHint(`Khớp ${cand.similarity}% · ${cand.frameCount} khung`, isLow, {
+      posText: `${index + 1}/${totalCands}`,
+      showNav: totalCands > 1,
+    });
   }
+
+  loopPrevBtn.addEventListener('click', () => {
+    const len = state.loopCandidates.length;
+    if (len <= 1 || state.saving) return;
+    applyLoopCandidate((state.loopIndex - 1 + len) % len);
+  });
+
+  loopNextBtn.addEventListener('click', () => {
+    const len = state.loopCandidates.length;
+    if (len <= 1 || state.saving) return;
+    applyLoopCandidate((state.loopIndex + 1) % len);
+  });
 
   loopBtn.addEventListener('click', async () => {
     if (!state.file || !state.info || state.findingLoop || state.saving) return;
@@ -670,17 +839,24 @@
     }
   });
 
-  // Phát thử đoạn đã cắt theo đúng tốc độ
+  // Phát thử đoạn đã cắt theo đúng tốc độ (cả MP4 lẫn GIF)
   playBtn.addEventListener('click', () => {
     if (!state.file || !state.info) return;
     if (state.info.fmt === 'gif') {
       if (state.gifPlaying) {
+        const stopIdx = isGifExactMode()
+          ? Math.max(state.startFrame, Math.min(state.endFrame, state.gifPlayFrame))
+          : null;
         previewAtTime(state.start, {
-          gifFrameIndex: isGifExactMode() ? state.startFrame : null,
+          gifFrameIndex: stopIdx,
           immediate: true,
         });
+        renderTrimUI();
+      } else if (isGifExactMode()) {
+        startGifTrimmedPlayback();
       } else {
         state.gifPlaying = true;
+        state.gifNativePlaying = true;
         gifImgEl.src = mediaUrl(state.file);
         renderPlayButton();
       }
@@ -722,17 +898,18 @@
     }
   });
 
-  // Crop toggle & tỷ lệ
+  // Crop toggle & tỷ lệ (bắt đầu ở 100% ôm sát mép ảnh, không tự ý cắt bớt 12% nội dung)
   cropToggleBtn.addEventListener('click', () => {
+    const prevCrop = getActiveCropPayload();
     state.cropEnabled = !state.cropEnabled;
-    if (state.cropEnabled && state.crop.w >= 0.999 && state.crop.h >= 0.999) {
-      state.crop = { x: 0.06, y: 0.06, w: 0.88, h: 0.88 };
-      if (state.cropRatio === '1:1') {
-        applySquareRatioNow();
-        return;
-      }
+    if (state.cropEnabled && state.cropRatio === '1:1') {
+      applySquareRatioNow();
+      return;
     }
-    resetLoopCandidates();
+    const nextCrop = getActiveCropPayload();
+    if (Boolean(prevCrop) !== Boolean(nextCrop)) {
+      resetLoopCandidates();
+    }
     renderCropUI();
   });
 
@@ -793,6 +970,9 @@
       state.speed = Number(btn.dataset.speed) || 1;
       if (state.info?.fmt === 'mp4') {
         videoEl.playbackRate = state.speed;
+      } else if (state.info?.fmt === 'gif' && state.gifPlaying && state.gifNativePlaying && isGifExactMode()) {
+        // Chuyển sang phát từng khung trong RAM ngay khi đổi tốc độ lúc GIF gốc đang chạy
+        startGifTrimmedPlayback();
       }
       renderOptionsUI();
       renderSummary();
@@ -879,6 +1059,7 @@
       state.saving = false;
       renderOptionsUI();
       setStatus('');
+      clearGifBlobCache();
       window.AoiRecorder?.applyEditedResult?.(res.file, res.files, res.status);
       window.AoiApp?.showView?.('record');
     } catch (err) {
@@ -888,18 +1069,48 @@
     }
   }
 
-  saveNewBtn.addEventListener('click', () => saveEdit(false));
-  saveOverwriteBtn.addEventListener('click', () => saveEdit(true));
+  saveNewBtn.addEventListener('click', () => {
+    resetOverwriteConfirm();
+    saveEdit(false);
+  });
+
+  // Ghi đè file gốc: yêu cầu xác nhận 2 chạm để tránh bấm nhầm mất file
+  saveOverwriteBtn.addEventListener('click', () => {
+    if (!state.file || !state.info || state.saving) return;
+    if (!state.overwriteConfirming) {
+      state.overwriteConfirming = true;
+      saveOverwriteBtn.classList.add('is-confirm');
+      saveOverwriteBtn.textContent = 'Chắc chắn ghi đè?';
+      if (state.overwriteConfirmTimer) clearTimeout(state.overwriteConfirmTimer);
+      state.overwriteConfirmTimer = setTimeout(resetOverwriteConfirm, 3500);
+      return;
+    }
+    resetOverwriteConfirm();
+    saveEdit(true);
+  });
 
   backBtn.addEventListener('click', () => {
     if (state.saving) return;
+    resetOverwriteConfirm();
     stopPlayback();
+    clearGifBlobCache();
     window.AoiApp?.showView?.('record');
+  });
+
+  // Phím tắt Space phát/tạm dừng khi đang mở trình chỉnh sửa
+  document.addEventListener('keydown', (e) => {
+    if (e.code !== 'Space' || !editorViewEl || editorViewEl.classList.contains('hidden')) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+    e.preventDefault();
+    playBtn.click();
   });
 
   async function open(file) {
     if (!file) return;
+    resetOverwriteConfirm();
     stopPlayback();
+    clearGifBlobCache();
     state.file = file;
     state.info = null;
     state.speed = 1;
@@ -910,6 +1121,7 @@
     state.cropEnabled = false;
     state.cropRatio = 'free';
     state.crop = { x: 0, y: 0, w: 1, h: 1 };
+    state.gifPlayFrame = 0;
     state.saving = false;
     state.findingLoop = false;
     resetLoopCandidates();
@@ -929,9 +1141,12 @@
     if (isGif) {
       videoEl.removeAttribute('src');
       state.gifPlaying = true;
+      state.gifNativePlaying = true;
       gifImgEl.src = mediaUrl(file);
     } else {
       gifImgEl.removeAttribute('src');
+      state.gifPlaying = false;
+      state.gifNativePlaying = false;
       videoEl.src = mediaUrl(file);
       videoEl.playbackRate = 1;
     }
