@@ -7,6 +7,7 @@ export default function MindmapNoteDialog({
   open,
   node,
   question,
+  trailBar = null,
   backToQuestion = null,
   nodeRefs = null,
   mediaUrls = {},
@@ -68,7 +69,7 @@ export default function MindmapNoteDialog({
             </>
           ) : (
             <>
-              {backToQuestion && onSelectQuestion && (
+              {!trailBar && backToQuestion && onSelectQuestion && (
                 <button
                   type="button"
                   className="mm-note-dialog-back-q"
@@ -115,6 +116,8 @@ export default function MindmapNoteDialog({
           ×
         </button>
       </div>
+
+      {trailBar}
 
       <div className="mm-note-dialog-body">
         <RichTextEditor
