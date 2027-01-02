@@ -33,6 +33,7 @@ from pathlib import Path
 import webview
 from PIL import Image, ImageGrab
 
+from ai_interpolator import AiInterpolator, CancelledError
 from recorder import ScreenRecorder
 import video_editor
 
@@ -219,6 +220,7 @@ class DesktopState:
             on_persist=self.set_storage_items,
             initial_storage=self.storage,
         )
+        self.ai = AiInterpolator(on_event=self.broadcast_event)
 
     def _load_storage(self) -> dict:
         try:
@@ -389,6 +391,8 @@ class DesktopState:
         self.stop_event.set()
         self.cancel_ram_capture()
         self.recorder.shutdown()
+        self.ai.cancel_download()
+        self.ai.cancel_job()
         with self.lock:
             tid = self.hotkey_thread_id
         if tid:
@@ -681,6 +685,13 @@ def make_handler(state: DesktopState):
                     self._send_json({'ok': False, 'error': str(err)}, HTTPStatus.BAD_REQUEST)
                 return
 
+            if path == '/_aoi/ai/status':
+                if not self._is_authorized(parsed):
+                    self._send_json({'ok': False, 'error': 'Unauthorized'}, HTTPStatus.UNAUTHORIZED)
+                    return
+                self._send_json({'ok': True, 'ai': state.ai.get_status(probe_gpus=True)})
+                return
+
             # 3. Trang chính: đọc desktop/ui/index.html và truyền dữ liệu khởi tạo __AOI_BOOT__
             if path in ('/', '/index.html'):
                 html = (UI_DIR / 'index.html').read_text(encoding='utf-8')
@@ -692,6 +703,7 @@ def make_handler(state: DesktopState):
                         'onTop': state.on_top,
                         'recorder': state.recorder.get_status(),
                         'recordings': state.recorder.list_recordings(),
+                        'ai': state.ai.get_status(probe_gpus=False),
                     }
                 boot_json = json.dumps(boot_payload, ensure_ascii=False).replace('</', '<\\/')
                 html = html.replace(
@@ -972,6 +984,29 @@ def make_handler(state: DesktopState):
                     self._send_json({'ok': False, 'error': f'Không dò được viền: {err}'}, HTTPStatus.BAD_REQUEST)
                 return
 
+            if path == '/_aoi/ai/install':
+                started = state.ai.start_download()
+                self._send_json({
+                    'ok': True,
+                    'started': started,
+                    'ai': state.ai.get_status(probe_gpus=False),
+                })
+                return
+
+            if path == '/_aoi/ai/cancel':
+                state.ai.cancel_download()
+                state.ai.cancel_job()
+                self._send_json({'ok': True, 'ai': state.ai.get_status(probe_gpus=False)})
+                return
+
+            if path == '/_aoi/ai/open-models-dir':
+                try:
+                    state.ai.open_models_dir()
+                    self._send_json({'ok': True})
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không mở được thư mục model: {err}'})
+                return
+
             if path == '/_aoi/record/edit':
                 name = str(body.get('name', ''))
                 target_media = state.recorder.resolve_safe_file(name)
@@ -979,20 +1014,43 @@ def make_handler(state: DesktopState):
                     self._send_json({'ok': False, 'error': 'File nguồn không tồn tại.'}, HTTPStatus.NOT_FOUND)
                     return
                 try:
-                    raw_target_fps = body.get('targetFps')
-                    out_path = video_editor.edit_media(
-                        target_media,
-                        start_sec=float(body.get('start', 0.0)),
-                        end_sec=None if body.get('end') is None else float(body['end']),
-                        start_frame=None if body.get('startFrame') is None else int(body['startFrame']),
-                        end_frame=None if body.get('endFrame') is None else int(body['endFrame']),
-                        speed=float(body.get('speed', 1.0)),
-                        crop=body.get('crop'),
-                        output_fmt=body.get('outputFmt'),
-                        overwrite=bool(body.get('overwrite', False)),
-                        target_fps=None if raw_target_fps is None else float(raw_target_fps),
-                        auto_fps=bool(body.get('autoFps', False)),
-                    )
+                    ai_cfg = body.get('ai') if isinstance(body.get('ai'), dict) else None
+                    if ai_cfg and ai_cfg.get('enabled'):
+                        raw_gpu = ai_cfg.get('gpuId')
+                        out_path = state.ai.interpolate_media(
+                            target_media,
+                            start_sec=float(body.get('start', 0.0)),
+                            end_sec=None if body.get('end') is None else float(body['end']),
+                            start_frame=None if body.get('startFrame') is None else int(body['startFrame']),
+                            end_frame=None if body.get('endFrame') is None else int(body['endFrame']),
+                            speed=float(body.get('speed', 1.0)),
+                            crop=body.get('crop'),
+                            output_fmt=body.get('outputFmt'),
+                            overwrite=bool(body.get('overwrite', False)),
+                            factor=int(ai_cfg.get('factor', 2)),
+                            model_id=ai_cfg.get('model'),
+                            dedupe=bool(ai_cfg.get('dedupe', True)),
+                            scene_detect=bool(ai_cfg.get('sceneDetect', True)),
+                            uhd=bool(ai_cfg.get('uhd', False)),
+                            tta=bool(ai_cfg.get('tta', False)),
+                            keep_audio=bool(ai_cfg.get('keepAudio', True)),
+                            gpu_id=None if raw_gpu is None else int(raw_gpu),
+                        )
+                    else:
+                        raw_target_fps = body.get('targetFps')
+                        out_path = video_editor.edit_media(
+                            target_media,
+                            start_sec=float(body.get('start', 0.0)),
+                            end_sec=None if body.get('end') is None else float(body['end']),
+                            start_frame=None if body.get('startFrame') is None else int(body['startFrame']),
+                            end_frame=None if body.get('endFrame') is None else int(body['endFrame']),
+                            speed=float(body.get('speed', 1.0)),
+                            crop=body.get('crop'),
+                            output_fmt=body.get('outputFmt'),
+                            overwrite=bool(body.get('overwrite', False)),
+                            target_fps=None if raw_target_fps is None else float(raw_target_fps),
+                            auto_fps=bool(body.get('autoFps', False)),
+                        )
                     file_meta = state.recorder.register_or_build_meta(out_path)
                     self._send_json({
                         'ok': True,
@@ -1000,6 +1058,8 @@ def make_handler(state: DesktopState):
                         'files': state.recorder.list_recordings(),
                         'status': state.recorder.get_status(),
                     })
+                except CancelledError as err:
+                    self._send_json({'ok': False, 'cancelled': True, 'error': str(err)})
                 except ValueError as err:
                     self._send_json({'ok': False, 'error': str(err)}, HTTPStatus.BAD_REQUEST)
                 except Exception as err:

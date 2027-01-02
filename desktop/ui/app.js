@@ -1666,6 +1666,7 @@ function connectDesktopEvents() {
           }
         }
         window.AoiRecorder?.handleServerEvent?.(msg);
+        window.AoiEditor?.handleServerEvent?.(msg);
       }
     } catch (err) {
       setCapturingState(false);

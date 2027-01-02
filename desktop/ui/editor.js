@@ -47,10 +47,37 @@
 
   const speedBtns = [...document.querySelectorAll('[data-speed]')];
   const outFmtBtns = [...document.querySelectorAll('[data-out-fmt]')];
+  const fpsRowEl = document.getElementById('editor-fps-row');
   const fpsDefaultBtn = document.getElementById('editor-fps-default-btn');
   const fpsAutoBtn = document.getElementById('editor-fps-auto-btn');
   const fpsModeBtns = [fpsDefaultBtn, fpsAutoBtn].filter(Boolean);
   const fpsHintEl = document.getElementById('editor-fps-hint');
+
+  const aiQuickBtns = [...document.querySelectorAll('[data-ai-quick]')];
+  const aiGearBtn = document.getElementById('editor-ai-gear-btn');
+  const aiHintEl = document.getElementById('editor-ai-hint');
+  const aiInstallBox = document.getElementById('editor-ai-install-box');
+  const aiInstallLabel = document.getElementById('editor-ai-install-label');
+  const aiInstallBtn = document.getElementById('editor-ai-install-btn');
+  const aiInstallCancelBtn = document.getElementById('editor-ai-install-cancel-btn');
+  const aiDlTrack = document.getElementById('editor-ai-dl-track');
+  const aiDlFill = document.getElementById('editor-ai-dl-fill');
+  const aiPanelEl = document.getElementById('editor-ai-panel');
+  const aiFactorBtns = [...document.querySelectorAll('[data-ai-factor]')];
+  const aiModelSel = document.getElementById('editor-ai-model');
+  const aiModelsDirBtn = document.getElementById('editor-ai-models-dir-btn');
+  const aiGpuSel = document.getElementById('editor-ai-gpu');
+  const aiDedupeEl = document.getElementById('editor-ai-dedupe');
+  const aiSceneEl = document.getElementById('editor-ai-scene');
+  const aiUhdEl = document.getElementById('editor-ai-uhd');
+  const aiTtaEl = document.getElementById('editor-ai-tta');
+  const aiAudioWrap = document.getElementById('editor-ai-audio-wrap');
+  const aiAudioEl = document.getElementById('editor-ai-audio');
+  const aiProgressBox = document.getElementById('editor-ai-progress-box');
+  const aiProgressText = document.getElementById('editor-ai-progress-text');
+  const aiProgressFill = document.getElementById('editor-ai-progress-fill');
+  const aiCancelBtn = document.getElementById('editor-ai-cancel-btn');
+
   const saveNewBtn = document.getElementById('editor-save-new-btn');
   const saveOverwriteBtn = document.getElementById('editor-save-overwrite-btn');
   const statusEl = document.getElementById('editor-status');
@@ -67,6 +94,31 @@
     fpsMode: 'default', // 'default' | 'auto'
     fpsResult: null, // { effectiveFps, recommendedGifFps, containerFps, totalFrames, uniqueFrames, duplicateFrames, duplicateRatio, isStatic }
     detectingFps: false,
+    aiStatus: BOOT.ai || {
+      installed: false,
+      models: [],
+      defaultModel: 'rife-v4.6',
+      gpus: [],
+      defaultGpuId: 0,
+      downloading: false,
+      downloadPct: 0,
+      downloadStage: '',
+      downloadError: '',
+      running: false,
+      jobPct: 0,
+      jobStage: '',
+    },
+    aiProbed: false,
+    aiEnabled: false,
+    aiPanelOpen: false,
+    aiFactor: 2, // 2 | 3 | 4
+    aiModel: 'rife-v4.6',
+    aiGpuId: null,
+    aiDedupe: true,
+    aiSceneDetect: true,
+    aiUhd: false,
+    aiTta: false,
+    aiKeepAudio: true,
     cropEnabled: false,
     cropRatio: 'free', // 'free' | '1:1'
     crop: { x: 0, y: 0, w: 1, h: 1 },
@@ -268,7 +320,11 @@
     const dims = getOutputDimensions();
     const dimText = dims.w && dims.h ? ` · ${dims.w}×${dims.h}` : '';
     let midText = '';
-    if (state.fpsMode === 'auto' && state.fpsResult) {
+    if (state.aiEnabled && state.info) {
+      const cap = state.outFmt === 'gif' ? 30 : 120;
+      const estFps = Math.max(1, Math.min(cap, Math.round(Number(state.info.fps || 30) * state.aiFactor * state.speed)));
+      midText = ` · AI ${estFps}fps`;
+    } else if (state.fpsMode === 'auto' && state.fpsResult) {
       const cap = state.outFmt === 'gif' ? 30 : 60;
       const outFps = Math.max(1, Math.min(cap, Number(state.fpsResult.effectiveFps || 15) * state.speed));
       midText = ` · ${fmtFps(Math.round(outFps * 10) / 10)}fps`;
@@ -398,6 +454,164 @@
     }
   }
 
+  function setAiHint(text, isWarn = false) {
+    if (!aiHintEl) return;
+    if (!text) {
+      aiHintEl.textContent = '';
+      aiHintEl.classList.add('hidden');
+      aiHintEl.classList.remove('is-warn');
+      return;
+    }
+    aiHintEl.textContent = text;
+    aiHintEl.classList.remove('hidden');
+    aiHintEl.classList.toggle('is-warn', isWarn);
+  }
+
+  function populateAiSelects() {
+    const st = state.aiStatus || {};
+    const models = Array.isArray(st.models) ? st.models : [];
+    if (aiModelSel) {
+      const prevVal = state.aiModel;
+      aiModelSel.textContent = '';
+      for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.label || m.id;
+        aiModelSel.appendChild(opt);
+      }
+      if (models.some((m) => m.id === prevVal)) {
+        state.aiModel = prevVal;
+      } else if (models.length > 0) {
+        state.aiModel = st.defaultModel || models[0].id;
+      }
+      aiModelSel.value = state.aiModel;
+    }
+
+    const gpus = Array.isArray(st.gpus) ? st.gpus : [];
+    if (aiGpuSel) {
+      aiGpuSel.textContent = '';
+      for (const g of gpus) {
+        const opt = document.createElement('option');
+        opt.value = String(g.id);
+        opt.textContent = g.name || `GPU ${g.id}`;
+        aiGpuSel.appendChild(opt);
+      }
+      if (gpus.length > 0) {
+        if (state.aiGpuId === null || !gpus.some((g) => Number(g.id) === Number(state.aiGpuId))) {
+          state.aiGpuId = Number(st.defaultGpuId ?? gpus[0].id);
+        }
+        aiGpuSel.value = String(state.aiGpuId);
+      }
+    }
+  }
+
+  function renderAiUI(busy) {
+    const st = state.aiStatus || {};
+    const installed = Boolean(st.installed);
+    const downloading = Boolean(st.downloading);
+
+    // Ẩn hàng FPS thường khi AI FPS đang bật để tránh xung đột hai tùy chọn FPS
+    if (fpsRowEl) fpsRowEl.classList.toggle('hidden', state.aiEnabled);
+    if (state.aiEnabled) setFpsHint('');
+
+    for (const btn of aiQuickBtns) {
+      const val = Number(btn.dataset.aiQuick);
+      const checked = val === 0 ? !state.aiEnabled : state.aiEnabled && state.aiFactor === val;
+      btn.setAttribute('aria-checked', String(checked));
+      btn.disabled = busy || downloading || !state.info;
+    }
+    if (aiGearBtn) {
+      aiGearBtn.setAttribute('aria-expanded', String(state.aiPanelOpen));
+      aiGearBtn.disabled = busy || !state.info;
+    }
+
+    // Khung tải lõi AI khi chưa cài (hiện nếu đang tải hoặc người dùng vừa bấm AI / ⚙)
+    const showInstall = !installed && (downloading || state.aiPanelOpen || state.aiEnabled);
+    if (aiInstallBox) {
+      aiInstallBox.classList.toggle('hidden', !showInstall);
+      if (showInstall) {
+        if (downloading) {
+          aiInstallLabel.textContent = st.downloadStage || 'Đang tải lõi AI RIFE...';
+          aiInstallBtn.classList.add('hidden');
+          aiInstallCancelBtn.classList.remove('hidden');
+          aiDlTrack.classList.remove('hidden');
+          aiDlFill.style.width = `${Math.max(4, Number(st.downloadPct) || 0)}%`;
+        } else {
+          aiInstallLabel.textContent = st.downloadError
+            ? st.downloadError
+            : 'Cần tải lõi AI RIFE 1 lần (~411 MB tải · chạy offline GPU)';
+          aiInstallBtn.classList.remove('hidden');
+          aiInstallBtn.disabled = busy;
+          aiInstallCancelBtn.classList.add('hidden');
+          aiDlTrack.classList.add('hidden');
+        }
+      }
+    }
+
+    // Bảng chuyên sâu ⚙ (chỉ bung khi đã có lõi AI)
+    const showPanel = installed && state.aiPanelOpen;
+    if (aiPanelEl) {
+      aiPanelEl.classList.toggle('hidden', !showPanel);
+      if (showPanel) {
+        for (const btn of aiFactorBtns) {
+          btn.setAttribute('aria-checked', String(Number(btn.dataset.aiFactor) === state.aiFactor));
+          btn.disabled = busy;
+        }
+        if (aiModelSel) aiModelSel.disabled = busy;
+        if (aiGpuSel) aiGpuSel.disabled = busy;
+        if (aiModelsDirBtn) aiModelsDirBtn.disabled = busy;
+        if (aiDedupeEl) {
+          aiDedupeEl.checked = state.aiDedupe;
+          aiDedupeEl.disabled = busy;
+        }
+        if (aiSceneEl) {
+          aiSceneEl.checked = state.aiSceneDetect;
+          aiSceneEl.disabled = busy;
+        }
+        if (aiUhdEl) {
+          aiUhdEl.checked = state.aiUhd;
+          aiUhdEl.disabled = busy;
+        }
+        if (aiTtaEl) {
+          aiTtaEl.checked = state.aiTta;
+          aiTtaEl.disabled = busy;
+        }
+        const canAudio = state.info?.fmt === 'mp4' && state.outFmt === 'mp4';
+        if (aiAudioWrap) aiAudioWrap.classList.toggle('hidden', !canAudio);
+        if (aiAudioEl) {
+          aiAudioEl.checked = state.aiKeepAudio;
+          aiAudioEl.disabled = busy || !canAudio;
+        }
+      }
+    }
+
+    // Gợi ý tóm tắt 1 dòng khi AI đang bật
+    if (installed && state.aiEnabled && state.info) {
+      const rawOutFps = Math.round(Number(state.info.fps || 30) * state.aiFactor * state.speed);
+      const gpuObj = (st.gpus || []).find((g) => Number(g.id) === Number(state.aiGpuId));
+      const gpuShort = gpuObj ? gpuObj.name.replace(/NVIDIA GeForce /i, '').replace(/ Laptop GPU/i, '') : 'GPU';
+      if (state.outFmt === 'gif' && rawOutFps > 30) {
+        setAiHint(`${state.aiModel} · ×${state.aiFactor} → GIF tối đa 30 fps (chọn MP4 để giữ ${Math.min(120, rawOutFps)} fps)`, true);
+      } else {
+        const cap = state.outFmt === 'gif' ? 30 : 120;
+        const speedTag = Math.abs(state.speed - 1) > 0.01 ? ` (${state.speed}×)` : '';
+        setAiHint(`${state.aiModel} · ×${state.aiFactor} → ${Math.min(cap, rawOutFps)} fps${speedTag} · ${gpuShort}`);
+      }
+    } else {
+      setAiHint('');
+    }
+
+    // Thanh tiến độ trực tiếp + nút Hủy khi AI đang chạy
+    const showJob = state.saving && state.aiEnabled;
+    if (aiProgressBox) {
+      aiProgressBox.classList.toggle('hidden', !showJob);
+      if (showJob) {
+        aiProgressText.textContent = st.jobStage || 'Đang chạy AI RIFE trên GPU...';
+        aiProgressFill.style.width = `${Math.max(4, Number(st.jobPct) || 5)}%`;
+      }
+    }
+  }
+
   function renderOptionsUI() {
     const busy = state.saving || state.findingLoop || state.detectingFps;
     for (const btn of speedBtns) {
@@ -409,9 +623,11 @@
       btn.disabled = busy;
     }
     renderFpsUI(busy);
+    renderAiUI(busy);
     loopBtn.disabled = busy || !state.info;
-    saveNewBtn.disabled = busy || !state.info;
-    saveOverwriteBtn.disabled = busy || !state.info;
+    const aiBlocksSave = state.aiEnabled && (!state.aiStatus?.installed || state.aiStatus?.downloading);
+    saveNewBtn.disabled = busy || !state.info || aiBlocksSave;
+    saveOverwriteBtn.disabled = busy || !state.info || aiBlocksSave;
   }
 
   function renderPlayButton() {
@@ -1034,16 +1250,131 @@
     });
   }
 
+  async function refreshAiStatus() {
+    try {
+      const res = await fetch(`/_aoi/ai/status?token=${encodeURIComponent(TOKEN)}`);
+      const data = await res.json();
+      if (data?.ok && data.ai) {
+        state.aiStatus = data.ai;
+        state.aiProbed = true;
+        populateAiSelects();
+        renderOptionsUI();
+        renderSummary();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const btn of aiQuickBtns) {
+    btn.addEventListener('click', () => {
+      if (state.saving || state.aiStatus?.downloading || !state.info) return;
+      const val = Number(btn.dataset.aiQuick);
+      if (val === 0) {
+        state.aiEnabled = false;
+      } else {
+        state.aiEnabled = true;
+        state.aiFactor = val;
+        if (!state.aiStatus?.installed) {
+          state.aiPanelOpen = false;
+        }
+      }
+      renderOptionsUI();
+      renderSummary();
+    });
+  }
+
+  aiGearBtn?.addEventListener('click', () => {
+    if (state.saving || !state.info) return;
+    state.aiPanelOpen = !state.aiPanelOpen;
+    if (state.aiPanelOpen && state.aiStatus?.installed && !state.aiEnabled) {
+      state.aiEnabled = true;
+    }
+    if (state.aiPanelOpen && !state.aiProbed) {
+      refreshAiStatus();
+    }
+    renderOptionsUI();
+    renderSummary();
+  });
+
+  for (const btn of aiFactorBtns) {
+    btn.addEventListener('click', () => {
+      if (state.saving) return;
+      state.aiEnabled = true;
+      state.aiFactor = Number(btn.dataset.aiFactor) || 2;
+      renderOptionsUI();
+      renderSummary();
+    });
+  }
+
+  aiModelSel?.addEventListener('change', () => {
+    state.aiModel = aiModelSel.value || state.aiModel;
+    renderOptionsUI();
+  });
+
+  aiGpuSel?.addEventListener('change', () => {
+    state.aiGpuId = Number(aiGpuSel.value);
+    renderOptionsUI();
+  });
+
+  aiModelsDirBtn?.addEventListener('click', () => {
+    apiPost('/_aoi/ai/open-models-dir').catch(() => {});
+  });
+
+  aiDedupeEl?.addEventListener('change', () => {
+    state.aiDedupe = Boolean(aiDedupeEl.checked);
+  });
+  aiSceneEl?.addEventListener('change', () => {
+    state.aiSceneDetect = Boolean(aiSceneEl.checked);
+  });
+  aiUhdEl?.addEventListener('change', () => {
+    state.aiUhd = Boolean(aiUhdEl.checked);
+  });
+  aiTtaEl?.addEventListener('change', () => {
+    state.aiTta = Boolean(aiTtaEl.checked);
+  });
+  aiAudioEl?.addEventListener('change', () => {
+    state.aiKeepAudio = Boolean(aiAudioEl.checked);
+  });
+
+  aiInstallBtn?.addEventListener('click', async () => {
+    setStatus('');
+    try {
+      const res = await apiPost('/_aoi/ai/install');
+      if (res?.ai) {
+        state.aiStatus = res.ai;
+        renderOptionsUI();
+      }
+    } catch (err) {
+      setStatus(err?.message || 'Không bắt đầu tải được lõi AI.', true);
+    }
+  });
+
+  aiInstallCancelBtn?.addEventListener('click', () => {
+    apiPost('/_aoi/ai/cancel').catch(() => {});
+  });
+
+  aiCancelBtn?.addEventListener('click', () => {
+    aiCancelBtn.disabled = true;
+    aiProgressText.textContent = 'Đang hủy tác vụ AI...';
+    apiPost('/_aoi/ai/cancel').catch(() => {});
+  });
+
   async function saveEdit(overwrite) {
     if (!state.file || !state.info || state.saving) return;
+    if (state.aiEnabled && !state.aiStatus?.installed) {
+      setStatus('Chưa tải lõi AI RIFE. Bấm "Tải lõi AI" trước khi xuất.', true);
+      return;
+    }
     state.saving = true;
+    if (aiCancelBtn) aiCancelBtn.disabled = false;
     stopPlayback();
     renderOptionsUI();
-    setStatus(state.outFmt === 'gif' ? 'Đang xuất GIF...' : 'Đang xuất MP4...');
+    setStatus(state.aiEnabled ? '' : state.outFmt === 'gif' ? 'Đang xuất GIF...' : 'Đang xuất MP4...');
 
     try {
       const isAutoFps = state.fpsMode === 'auto';
-      const res = await apiPost('/_aoi/record/edit', {
+      const payload = {
         name: state.file.name,
         start: Number(state.start.toFixed(4)),
         end: Number(state.end.toFixed(4)),
@@ -1055,9 +1386,27 @@
         overwrite: Boolean(overwrite),
         autoFps: isAutoFps,
         targetFps: isAutoFps && state.fpsResult ? Number(state.fpsResult.effectiveFps) : null,
-      });
+      };
+      if (state.aiEnabled) {
+        payload.ai = {
+          enabled: true,
+          factor: state.aiFactor,
+          model: state.aiModel,
+          dedupe: state.aiDedupe,
+          sceneDetect: state.aiSceneDetect,
+          uhd: state.aiUhd,
+          tta: state.aiTta,
+          keepAudio: state.aiKeepAudio,
+          gpuId: state.aiGpuId,
+        };
+      }
+      const res = await apiPost('/_aoi/record/edit', payload);
       state.saving = false;
       renderOptionsUI();
+      if (!res?.ok) {
+        setStatus(res?.cancelled ? 'Đã hủy xuất AI.' : res?.error || 'Không thể lưu bản chỉnh sửa.', !res?.cancelled);
+        return;
+      }
       setStatus('');
       clearGifBlobCache();
       window.AoiRecorder?.applyEditedResult?.(res.file, res.files, res.status);
@@ -1118,6 +1467,8 @@
     state.fpsMode = 'default';
     state.fpsResult = null;
     state.detectingFps = false;
+    state.aiEnabled = false;
+    state.aiPanelOpen = false;
     state.cropEnabled = false;
     state.cropRatio = 'free';
     state.crop = { x: 0, y: 0, w: 1, h: 1 };
@@ -1179,13 +1530,43 @@
       renderCropUI();
       renderOptionsUI();
       renderPlayButton();
+      if (!state.aiProbed) {
+        refreshAiStatus();
+      }
     } catch (err) {
       setStatus(err?.message || 'Không mở được trình chỉnh sửa.', true);
     }
   }
 
+  function handleServerEvent(msg) {
+    if (!msg || !msg.ai) return;
+    if (
+      msg.type === 'AI_STATUS' ||
+      msg.type === 'AI_DOWNLOAD' ||
+      msg.type === 'AI_DOWNLOAD_DONE' ||
+      msg.type === 'AI_JOB_PROGRESS' ||
+      msg.type === 'AI_JOB_DONE'
+    ) {
+      state.aiStatus = msg.ai;
+      if (msg.type === 'AI_DOWNLOAD_DONE') {
+        state.aiProbed = true;
+        populateAiSelects();
+        if (msg.error) {
+          setStatus(msg.error, true);
+        } else {
+          setStatus('Đã cài xong lõi AI RIFE! Sẵn sàng dùng trên GPU.');
+        }
+      }
+      renderOptionsUI();
+      renderSummary();
+    }
+  }
+
+  populateAiSelects();
+
   window.AoiEditor = {
     open,
     stopPlayback,
+    handleServerEvent,
   };
 })();

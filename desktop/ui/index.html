@@ -681,7 +681,8 @@
           <!-- Tốc độ phát -->
           <div class="editor-option-row">
             <span class="editor-opt-label">Tốc độ</span>
-            <div class="editor-pill-group" role="radiogroup" aria-label="Tốc độ phát">
+            <div class="editor-pill-group editor-speed-group" role="radiogroup" aria-label="Tốc độ phát">
+              <button type="button" class="editor-pill-opt" data-speed="0.25" role="radio" aria-checked="false">0.25×</button>
               <button type="button" class="editor-pill-opt" data-speed="0.5" role="radio" aria-checked="false">0.5×</button>
               <button type="button" class="editor-pill-opt" data-speed="1" role="radio" aria-checked="true">1×</button>
               <button type="button" class="editor-pill-opt" data-speed="1.5" role="radio" aria-checked="false">1.5×</button>
@@ -698,8 +699,8 @@
             </div>
           </div>
 
-          <!-- Tự dò FPS thực & bỏ khung hình lặp -->
-          <div class="editor-option-row">
+          <!-- Tự dò FPS thực & bỏ khung hình lặp (ẩn khi đang bật AI FPS) -->
+          <div id="editor-fps-row" class="editor-option-row">
             <span id="editor-fps-label" class="editor-opt-label">FPS</span>
             <div class="editor-pill-group" role="radiogroup" aria-labelledby="editor-fps-label">
               <button id="editor-fps-default-btn" type="button" class="editor-pill-opt" data-fps-mode="default" role="radio" aria-checked="true">Gốc</button>
@@ -717,7 +718,101 @@
             </div>
           </div>
           <p id="editor-fps-hint" class="editor-fps-hint hidden" role="status" aria-live="polite"></p>
+
+          <!-- AI nội suy tăng FPS cục bộ (RIFE GPU Vulkan) + bảng tùy chỉnh chuyên sâu -->
+          <div class="editor-option-row">
+            <span id="editor-ai-label" class="editor-opt-label">AI FPS</span>
+            <div class="editor-pill-group" role="radiogroup" aria-labelledby="editor-ai-label">
+              <button type="button" class="editor-pill-opt" data-ai-quick="0" role="radio" aria-checked="true">Tắt</button>
+              <button type="button" class="editor-pill-opt" data-ai-quick="2" role="radio" aria-checked="false">×2</button>
+              <button type="button" class="editor-pill-opt" data-ai-quick="4" role="radio" aria-checked="false">×4</button>
+              <button
+                id="editor-ai-gear-btn"
+                type="button"
+                class="editor-pill-opt editor-ai-gear-btn"
+                aria-expanded="false"
+                aria-controls="editor-ai-panel"
+                aria-label="Tùy chỉnh AI nâng cao"
+                title="Tùy chỉnh chuyên sâu (Model, GPU, Dedupe, Scene Cut, UHD, TTA)"
+              >
+                ⚙
+              </button>
+            </div>
+          </div>
+
+          <p id="editor-ai-hint" class="editor-fps-hint editor-ai-hint hidden" role="status" aria-live="polite"></p>
+
+          <!-- Khung cài đặt lõi AI khi chưa tải -->
+          <div id="editor-ai-install-box" class="editor-ai-install-box hidden">
+            <div class="editor-ai-install-row">
+              <span id="editor-ai-install-label" class="editor-ai-install-label">Chưa có lõi AI RIFE (~411 MB tải · chạy offline GPU)</span>
+              <button id="editor-ai-install-btn" type="button" class="editor-mini-chip is-accent">Tải lõi AI</button>
+              <button id="editor-ai-install-cancel-btn" type="button" class="editor-mini-chip hidden">Hủy</button>
+            </div>
+            <div id="editor-ai-dl-track" class="editor-ai-progress-track hidden" aria-hidden="true">
+              <div id="editor-ai-dl-fill" class="editor-ai-progress-fill"></div>
+            </div>
+          </div>
+
+          <!-- Bảng tùy chỉnh AI chuyên sâu (thu gọn mặc định, bấm ⚙ để bung) -->
+          <div id="editor-ai-panel" class="editor-ai-panel hidden">
+            <div class="editor-ai-row">
+              <span id="editor-ai-factor-label" class="editor-ai-field-label">Hệ số</span>
+              <div class="editor-pill-group" role="radiogroup" aria-labelledby="editor-ai-factor-label">
+                <button type="button" class="editor-mini-chip" data-ai-factor="2" role="radio" aria-checked="true">×2</button>
+                <button type="button" class="editor-mini-chip" data-ai-factor="3" role="radio" aria-checked="false">×3</button>
+                <button type="button" class="editor-mini-chip" data-ai-factor="4" role="radio" aria-checked="false">×4</button>
+              </div>
+            </div>
+
+            <div class="editor-ai-row">
+              <label for="editor-ai-model" class="editor-ai-field-label">Model</label>
+              <div class="editor-ai-select-wrap">
+                <select id="editor-ai-model" class="editor-ai-select"></select>
+                <button id="editor-ai-models-dir-btn" type="button" class="editor-mini-chip" title="Mở thư mục chứa model (có thể thả thêm model ncnn mới)" aria-label="Mở thư mục model">📁</button>
+              </div>
+            </div>
+
+            <div class="editor-ai-row">
+              <label for="editor-ai-gpu" class="editor-ai-field-label">GPU</label>
+              <select id="editor-ai-gpu" class="editor-ai-select"></select>
+            </div>
+
+            <div class="editor-ai-checks">
+              <label class="editor-ai-check">
+                <input id="editor-ai-dedupe" type="checkbox" checked />
+                <span>Bỏ khung lặp trước AI</span>
+              </label>
+              <label class="editor-ai-check">
+                <input id="editor-ai-scene" type="checkbox" checked />
+                <span>Chống nhòe chuyển cảnh</span>
+              </label>
+              <label class="editor-ai-check">
+                <input id="editor-ai-uhd" type="checkbox" />
+                <span>UHD (cảnh rộng)</span>
+              </label>
+              <label class="editor-ai-check">
+                <input id="editor-ai-tta" type="checkbox" />
+                <span>TTA (nét hơn · chậm 2×)</span>
+              </label>
+              <label id="editor-ai-audio-wrap" class="editor-ai-check">
+                <input id="editor-ai-audio" type="checkbox" checked />
+                <span>Giữ âm thanh (MP4)</span>
+              </label>
+            </div>
+          </div>
         </section>
+
+        <!-- Thanh tiến độ thực tế + nút Hủy khi AI đang vẽ khung -->
+        <div id="editor-ai-progress-box" class="editor-ai-progress-box hidden">
+          <div class="editor-ai-progress-head">
+            <span id="editor-ai-progress-text" class="editor-ai-progress-text">Đang xử lý AI...</span>
+            <button id="editor-ai-cancel-btn" type="button" class="editor-mini-chip is-danger">Hủy</button>
+          </div>
+          <div class="editor-ai-progress-track" aria-hidden="true">
+            <div id="editor-ai-progress-fill" class="editor-ai-progress-fill"></div>
+          </div>
+        </div>
 
         <!-- Thông báo luôn hiển thị ngay trên nút Lưu -->
         <p id="editor-status" class="status editor-status hidden" role="status" aria-live="polite"></p>

@@ -132,7 +132,7 @@ def probe_media(file_path: Path) -> dict[str, Any]:
         raise ValueError('Không đọc được kích thước video.')
 
     safe_dur = round(max(0.1, duration), 3)
-    safe_fps = round(max(1.0, min(60.0, fps)), 2)
+    safe_fps = round(max(1.0, min(240.0, fps)), 2)
     return {
         'width': width,
         'height': height,
