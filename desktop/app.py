@@ -949,6 +949,25 @@ def make_handler(state: DesktopState):
                     self._send_json({'ok': False, 'error': f'Không dò được FPS: {err}'}, HTTPStatus.BAD_REQUEST)
                 return
 
+            if path == '/_aoi/record/detect-crop':
+                name = str(body.get('name', ''))
+                target_media = state.recorder.resolve_safe_file(name)
+                if target_media is None:
+                    self._send_json({'ok': False, 'error': 'File nguồn không tồn tại.'}, HTTPStatus.NOT_FOUND)
+                    return
+                try:
+                    result = video_editor.detect_border_crop(
+                        target_media,
+                        start_sec=float(body.get('start', 0.0)),
+                        end_sec=None if body.get('end') is None else float(body['end']),
+                        start_frame=None if body.get('startFrame') is None else int(body['startFrame']),
+                        end_frame=None if body.get('endFrame') is None else int(body['endFrame']),
+                    )
+                    self._send_json({'ok': True, 'result': result})
+                except Exception as err:
+                    self._send_json({'ok': False, 'error': f'Không dò được viền: {err}'}, HTTPStatus.BAD_REQUEST)
+                return
+
             if path == '/_aoi/record/edit':
                 name = str(body.get('name', ''))
                 target_media = state.recorder.resolve_safe_file(name)

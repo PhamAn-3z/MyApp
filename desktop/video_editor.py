@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import imageio_ffmpeg
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
 ALLOWED_FORMATS = ('mp4', 'gif')
@@ -35,6 +35,11 @@ MAX_LOOP_SCAN_FRAMES = 600
 MAX_FPS_SCAN_FRAMES = 450
 GIF_DIFF_BASE_RMS = 0.6
 MP4_DIFF_BASE_RMS = 1.6
+BORDER_SCAN_SAMPLES = 10
+BORDER_TOL_GIF = 6
+BORDER_TOL_MP4 = 20
+BORDER_DARK_MAX = 20
+BORDER_LIGHT_MIN = 240
 
 _RE_DURATION = re.compile(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)')
 _RE_VIDEO_SIZE = re.compile(r'Video:.*?,\s*(\d{2,5})x(\d{2,5})(?:\s|\[|,|$)')
@@ -672,6 +677,187 @@ def detect_effective_fps(
         for img in thumbs:
             try:
                 img.close()
+            except Exception:
+                pass
+
+
+def _sample_gray_frames(
+    file_path: Path,
+    meta: dict[str, Any],
+    *,
+    start_sec: float = 0.0,
+    end_sec: float | None = None,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+    max_samples: int = BORDER_SCAN_SAMPLES,
+) -> list[Image.Image]:
+    """Lấy tối đa vài khung ảnh xám kích thước gốc rải đều trong đoạn Trim (để dò viền thừa)."""
+    width, height = int(meta['width']), int(meta['height'])
+    if meta['fmt'] == 'gif':
+        s_idx, e_idx = _resolve_gif_frame_range(
+            meta,
+            start_sec=start_sec,
+            end_sec=end_sec,
+            start_frame=start_frame,
+            end_frame=end_frame,
+        )
+        total = e_idx - s_idx + 1
+        count = max(1, min(max_samples, total))
+        picks = sorted({s_idx + round(i * (total - 1) / max(1, count - 1)) for i in range(count)})
+        frames: list[Image.Image] = []
+        with Image.open(file_path) as im:
+            for idx in picks:
+                im.seek(idx)
+                frames.append(im.convert('L'))
+        return frames
+
+    duration = float(meta['duration'])
+    start = max(0.0, min(float(start_sec), max(0.0, duration - MIN_CLIP_DURATION)))
+    end = duration if end_sec is None else max(start + MIN_CLIP_DURATION, min(float(end_sec), duration))
+    window = max(MIN_CLIP_DURATION, end - start)
+    sample_fps = max(0.5, max_samples / window)
+
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    cmd = [ffmpeg_exe, '-hide_banner', '-loglevel', 'error']
+    if start > 0.005:
+        cmd.extend(['-ss', f'{start:.4f}'])
+    cmd.extend([
+        '-i', str(file_path),
+        '-t', f'{window:.4f}',
+        '-an',
+        '-vf', f'fps={sample_fps:.4f}',
+        '-frames:v', str(max_samples),
+        '-f', 'rawvideo',
+        '-pix_fmt', 'gray',
+        '-',
+    ])
+    res = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=CREATE_NO_WINDOW,
+        timeout=30,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or b'').decode('utf-8', errors='replace').strip()
+        raise RuntimeError(err or 'Không đọc được khung hình để dò viền.')
+    raw = res.stdout or b''
+    frame_size = width * height
+    count = len(raw) // frame_size
+    if count <= 0:
+        raise ValueError('Đoạn video quá ngắn để dò viền.')
+    return [
+        Image.frombytes('L', (width, height), raw[i * frame_size : (i + 1) * frame_size])
+        for i in range(count)
+    ]
+
+
+def detect_border_crop(
+    file_path: Path,
+    *,
+    start_sec: float = 0.0,
+    end_sec: float | None = None,
+    start_frame: int | None = None,
+    end_frame: int | None = None,
+) -> dict[str, Any]:
+    """Dò viền đơn sắc thừa (đen/trắng/1 màu) bao quanh nội dung và trả về vùng Crop chuẩn hóa 0..1."""
+    if not file_path.is_file():
+        raise FileNotFoundError('File nguồn không tồn tại.')
+
+    meta = probe_media(file_path)
+    width, height = int(meta['width']), int(meta['height'])
+    is_gif = str(meta.get('fmt', '')).lower() == 'gif'
+    tol = BORDER_TOL_GIF if is_gif else BORDER_TOL_MP4
+    frames = _sample_gray_frames(
+        file_path,
+        meta,
+        start_sec=start_sec,
+        end_sec=end_sec,
+        start_frame=start_frame,
+        end_frame=end_frame,
+    )
+
+    try:
+        # Màu viền = trung vị 4 góc ảnh (lấy trên khung đầu); 4 góc phải cùng 1 màu mới coi là có viền đơn sắc
+        first = frames[0]
+        corners = [
+            first.getpixel((0, 0)),
+            first.getpixel((width - 1, 0)),
+            first.getpixel((0, height - 1)),
+            first.getpixel((width - 1, height - 1)),
+        ]
+        bg = int(statistics.median(corners))
+        if max(abs(int(c) - bg) for c in corners) > tol:
+            return {'found': False, 'reason': 'Không thấy viền thừa.'}
+        # Chỉ coi là viền thừa khi màu gần đen tuyệt đối hoặc trắng tuyệt đối (letterbox / khoảng đệm),
+        # tránh cắt nhầm nền tối của ứng dụng dark mode (VD #1e1e1e)
+        if BORDER_DARK_MAX < bg < BORDER_LIGHT_MIN:
+            return {'found': False, 'reason': 'Không thấy viền thừa.'}
+
+        bg_img = Image.new('L', (width, height), bg)
+        combined: Image.Image | None = None
+        for fr in frames:
+            mask = ImageChops.difference(fr, bg_img).point(lambda v: 255 if v > tol else 0)
+            # Lọc trung vị 3x3 để bỏ các hạt nhiễu lẻ tẻ do nén trên vùng viền
+            mask = mask.filter(ImageFilter.MedianFilter(3))
+            if combined is None:
+                combined = mask
+            else:
+                merged = ImageChops.lighter(combined, mask)
+                combined.close()
+                mask.close()
+                combined = merged
+
+        box = combined.getbbox() if combined is not None else None
+        if box is None:
+            if combined is not None:
+                combined.close()
+            return {'found': False, 'reason': 'Khung hình chỉ có 1 màu.'}
+
+        left, top, right, bottom = box
+
+        # Viền thật (letterbox) luôn giáp 1 cạnh nội dung "cứng": dải ngay bên trong phải phần lớn khác màu viền.
+        # Nếu không (VD vật nhỏ chạy trên nền 1 màu) thì đó là nền của nội dung -> giữ nguyên cạnh đó.
+        def inner_fill_ratio(strip_box: tuple[int, int, int, int]) -> float:
+            strip = combined.crop(strip_box)
+            hist = strip.histogram()
+            total = max(1, strip.width * strip.height)
+            strip.close()
+            return hist[255] / total
+
+        inset = 2
+        if left > width * 0.01 and inner_fill_ratio((left + inset, top, left + inset + 1, bottom)) < 0.6:
+            left = 0
+        if right < width * 0.99 and inner_fill_ratio((right - inset - 1, top, right - inset, bottom)) < 0.6:
+            right = width
+        if top > height * 0.01 and inner_fill_ratio((left, top + inset, right, top + inset + 1)) < 0.6:
+            top = 0
+        if bottom < height * 0.99 and inner_fill_ratio((left, bottom - inset - 1, right, bottom - inset)) < 0.6:
+            bottom = height
+        combined.close()
+        # Bỏ qua nếu viền mỏng hơn 1% mỗi chiều (coi như không có viền)
+        if left <= width * 0.01 and top <= height * 0.01 and right >= width * 0.99 and bottom >= height * 0.99:
+            return {'found': False, 'reason': 'Không thấy viền thừa.'}
+
+        cw = max(MIN_CROP_PX, right - left)
+        ch = max(MIN_CROP_PX, bottom - top)
+        left = max(0, min(width - cw, left))
+        top = max(0, min(height - ch, top))
+        return {
+            'found': True,
+            'crop': {
+                'x': round(left / width, 5),
+                'y': round(top / height, 5),
+                'w': round(cw / width, 5),
+                'h': round(ch / height, 5),
+            },
+            'px': {'x': int(left), 'y': int(top), 'w': int(cw), 'h': int(ch)},
+            'borderColor': bg,
+        }
+    finally:
+        for fr in frames:
+            try:
+                fr.close()
             except Exception:
                 pass
 

@@ -27,6 +27,7 @@
   const cropRatioBtns = [...document.querySelectorAll('[data-crop-ratio]')];
   const cropDimsEl = document.getElementById('editor-crop-dims');
   const cropResetBtn = document.getElementById('editor-crop-reset');
+  const cropAutoBtn = document.getElementById('editor-crop-auto');
 
   const trimWindowEl = document.getElementById('editor-trim-window');
   const startRangeEl = document.getElementById('editor-start-range');
@@ -751,6 +752,38 @@
     state.crop = { x: 0, y: 0, w: 1, h: 1 };
     resetLoopCandidates();
     renderCropUI();
+  });
+
+  // Tự cắt viền đen / viền 1 màu thừa quanh nội dung
+  cropAutoBtn.addEventListener('click', async () => {
+    if (!state.file || !state.info || state.saving || cropAutoBtn.disabled) return;
+    cropAutoBtn.disabled = true;
+    const prevText = cropAutoBtn.textContent;
+    cropAutoBtn.textContent = 'Đang dò...';
+    setStatus('');
+    try {
+      const res = await apiPost('/_aoi/record/detect-crop', {
+        name: state.file.name,
+        start: Number(state.start.toFixed(4)),
+        end: Number(state.end.toFixed(4)),
+        startFrame: isGifExactMode() ? state.startFrame : null,
+        endFrame: isGifExactMode() ? state.endFrame : null,
+      });
+      const result = res?.result || {};
+      if (result.found && result.crop) {
+        state.cropRatio = 'free';
+        state.crop = { ...result.crop };
+        resetLoopCandidates();
+        renderCropUI();
+      } else {
+        setStatus(result.reason || 'Không thấy viền thừa.');
+      }
+    } catch (err) {
+      setStatus(err?.message || 'Không dò được viền.', true);
+    } finally {
+      cropAutoBtn.disabled = false;
+      cropAutoBtn.textContent = prevText;
+    }
   });
 
   // Tốc độ phát
