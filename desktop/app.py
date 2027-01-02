@@ -791,12 +791,13 @@ def make_handler(state: DesktopState):
 
             if path == '/_aoi/record/start':
                 fmt = body.get('fmt')
+                fps = body.get('fps')
                 use_last = bool(body.get('useLastRegion', False))
                 try:
                     ok = (
-                        state.recorder.start_with_last_region(fmt=fmt)
+                        state.recorder.start_with_last_region(fmt=fmt, fps=fps)
                         if use_last
-                        else state.recorder.pick_and_record(fmt=fmt)
+                        else state.recorder.pick_and_record(fmt=fmt, fps=fps)
                     )
                     if not ok:
                         self._send_json({
@@ -817,9 +818,12 @@ def make_handler(state: DesktopState):
 
             if path == '/_aoi/record/config':
                 fmt = body.get('fmt')
+                fps = body.get('fps')
                 try:
                     if fmt is not None:
                         state.recorder.set_format(str(fmt))
+                    if fps is not None:
+                        state.recorder.set_fps(fps, fmt=None if fmt is None else str(fmt))
                     self._send_json({'ok': True, 'status': state.recorder.get_status()})
                 except ValueError as err:
                     self._send_json({'ok': False, 'error': str(err)}, HTTPStatus.BAD_REQUEST)

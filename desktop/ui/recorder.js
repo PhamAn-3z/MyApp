@@ -6,6 +6,9 @@
   const tabRecordBtn = document.getElementById('tab-record');
   const recordTabDot = document.getElementById('record-tab-dot');
   const fmtButtons = [...document.querySelectorAll('.record-fmt-btn')];
+  const fmtMp4FpsEl = document.getElementById('fmt-mp4-fps');
+  const fmtGifFpsEl = document.getElementById('fmt-gif-fps');
+  const fpsGroupEl = document.getElementById('record-fps-group');
   const liveBannerEl = document.getElementById('record-live-banner');
   const timerEl = document.getElementById('record-timer');
   const liveMetaEl = document.getElementById('record-live-meta');
@@ -30,11 +33,19 @@
   const emptyEl = document.getElementById('record-empty');
   const fileListEl = document.getElementById('record-file-list');
 
+  const DEFAULT_FPS_OPTIONS = {
+    mp4: [15, 24, 30, 60],
+    gif: [10, 15, 24, 30],
+  };
+
   let recStatus = BOOT.recorder || {
     state: 'idle',
     fmt: 'mp4',
     activeFmt: 'mp4',
     fps: 30,
+    activeFps: 30,
+    fpsByFmt: { mp4: 30, gif: 15 },
+    fpsOptions: DEFAULT_FPS_OPTIONS,
     elapsed: 0,
     region: null,
     lastRegion: null,
@@ -133,11 +144,47 @@
       tabRecordBtn.title = st === 'recording' ? 'Đang quay màn hình (Alt+R để dừng)' : '';
     }
 
-    // Nút chọn định dạng MP4 / GIF
+    // Nút chọn định dạng MP4 / GIF + hiển thị FPS đã nhớ cho từng định dạng
+    const curFmt = recStatus.fmt === 'gif' ? 'gif' : 'mp4';
+    const fpsByFmt = recStatus.fpsByFmt || { mp4: 30, gif: 15 };
+    const mp4Fps = Number(fpsByFmt.mp4) || 30;
+    const gifFps = Number(fpsByFmt.gif) || 15;
+    if (fmtMp4FpsEl) fmtMp4FpsEl.textContent = `${mp4Fps} fps`;
+    if (fmtGifFpsEl) fmtGifFpsEl.textContent = `${gifFps} fps`;
+
     for (const btn of fmtButtons) {
-      const checked = btn.dataset.fmt === recStatus.fmt;
+      const checked = btn.dataset.fmt === curFmt;
       btn.setAttribute('aria-checked', String(checked));
       btn.disabled = isBusy;
+    }
+
+    // Dải chọn FPS cho định dạng đang chọn (MP4: 15/24/30/60, GIF: 10/15/24/30)
+    if (fpsGroupEl) {
+      const opts = recStatus.fpsOptions?.[curFmt] || DEFAULT_FPS_OPTIONS[curFmt];
+      const activeVal = Number(recStatus.fps) || (curFmt === 'gif' ? gifFps : mp4Fps);
+      fpsGroupEl.textContent = '';
+      for (const val of opts) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'editor-pill-opt';
+        pill.setAttribute('role', 'radio');
+        pill.setAttribute('aria-checked', String(val === activeVal));
+        pill.disabled = isBusy;
+        pill.textContent = String(val);
+        pill.title = `Quay ${curFmt.toUpperCase()} ở ${val} khung hình/giây`;
+        pill.addEventListener('click', async () => {
+          if (recStatus.state !== 'idle' || val === activeVal) return;
+          try {
+            const res = await apiPost('/_aoi/record/config', { fmt: curFmt, fps: val });
+            if (res.status) recStatus = res.status;
+            setRecordStatus('');
+            renderStatus();
+          } catch (err) {
+            setRecordStatus(err?.message || 'Không đổi được FPS.', true);
+          }
+        });
+        fpsGroupEl.appendChild(pill);
+      }
     }
 
     // Banner đếm giờ khi đang quay
@@ -145,8 +192,9 @@
       liveBannerEl.classList.remove('hidden');
       const r = recStatus.region;
       const sizeText = r ? `${r.width} × ${r.height}` : '';
-      const fmtText = (recStatus.activeFmt || recStatus.fmt || 'mp4').toUpperCase();
-      liveMetaEl.textContent = sizeText ? `${sizeText} · ${fmtText}` : fmtText;
+      const fmtText = (recStatus.activeFmt || curFmt).toUpperCase();
+      const fpsText = `${Number(recStatus.activeFps || recStatus.fps) || 30} fps`;
+      liveMetaEl.textContent = sizeText ? `${sizeText} · ${fmtText} · ${fpsText}` : `${fmtText} · ${fpsText}`;
       syncTimer();
     } else {
       liveBannerEl.classList.add('hidden');
@@ -412,7 +460,7 @@
 
     actionBtn.disabled = true;
     try {
-      const res = await apiPost('/_aoi/record/start', { fmt: recStatus.fmt });
+      const res = await apiPost('/_aoi/record/start', { fmt: recStatus.fmt, fps: recStatus.fps });
       if (res.status) recStatus = res.status;
       if (!res.ok) {
         setRecordStatus(res.error || 'Không mở được khung chọn vùng.', true);
@@ -433,6 +481,7 @@
     try {
       const res = await apiPost('/_aoi/record/start', {
         fmt: recStatus.fmt,
+        fps: recStatus.fps,
         useLastRegion: true,
       });
       if (res.status) recStatus = res.status;

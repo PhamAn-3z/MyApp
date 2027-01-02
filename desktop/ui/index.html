@@ -289,7 +289,7 @@
               aria-checked="true"
             >
               <span class="record-fmt-name">MP4</span>
-              <span class="record-fmt-meta">30 fps</span>
+              <span id="fmt-mp4-fps" class="record-fmt-meta">30 fps</span>
             </button>
             <button
               id="fmt-gif-btn"
@@ -300,8 +300,14 @@
               aria-checked="false"
             >
               <span class="record-fmt-name">GIF</span>
-              <span class="record-fmt-meta">15 fps</span>
+              <span id="fmt-gif-fps" class="record-fmt-meta">15 fps</span>
             </button>
+          </div>
+
+          <!-- Chọn FPS trước khi quay (nhớ riêng cho MP4 và GIF) -->
+          <div class="record-fps-row">
+            <span id="record-fps-label" class="editor-opt-label">FPS</span>
+            <div id="record-fps-group" class="editor-pill-group" role="radiogroup" aria-labelledby="record-fps-label"></div>
           </div>
 
           <!-- Dải đếm giờ chỉ hiện khi đang quay -->

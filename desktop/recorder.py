@@ -34,6 +34,10 @@ CREATE_NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
 DEFAULT_OUTPUT_DIR = Path.home() / 'Videos' / 'AoiMinato'
 ALLOWED_FORMATS = ('mp4', 'gif')
 FORMAT_FPS = {'mp4': 30, 'gif': 15}
+FORMAT_FPS_OPTIONS: dict[str, tuple[int, ...]] = {
+    'mp4': (15, 24, 30, 60),
+    'gif': (10, 15, 24, 30),
+}
 GIF_MAX_WIDTH = 960
 MIN_REGION_PX = 32
 
@@ -221,6 +225,10 @@ class ScreenRecorder:
         storage = initial_storage or {}
         saved_fmt = str(storage.get('recordFormat', 'mp4')).lower()
         self.fmt: str = saved_fmt if saved_fmt in ALLOWED_FORMATS else 'mp4'
+        self.fps_by_fmt: dict[str, int] = {
+            'mp4': self._sanitize_fps('mp4', storage.get('recordFpsMp4')),
+            'gif': self._sanitize_fps('gif', storage.get('recordFpsGif')),
+        }
 
         saved_dir = str(storage.get('recordOutputDir', '')).strip()
         self.output_dir: Path = Path(saved_dir) if saved_dir else DEFAULT_OUTPUT_DIR
@@ -229,6 +237,7 @@ class ScreenRecorder:
         self.state: str = 'idle'  # idle | selecting | recording | processing
         self.active_region: dict[str, int] | None = None
         self.active_fmt: str = self.fmt
+        self.active_fps: int = self.fps_by_fmt[self.fmt]
         self.started_at: float = 0.0
         self.last_file: dict[str, Any] | None = None
 
@@ -239,6 +248,16 @@ class ScreenRecorder:
         self._shutting_down = False
         self._external_files: dict[str, Path] = {}
 
+    @staticmethod
+    def _sanitize_fps(fmt: str, value: Any) -> int:
+        allowed = FORMAT_FPS_OPTIONS.get(fmt, (30,))
+        default = FORMAT_FPS.get(fmt, 30)
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return default
+        return n if n in allowed else default
+
     def get_status(self) -> dict[str, Any]:
         with self._lock:
             elapsed = 0.0
@@ -248,7 +267,10 @@ class ScreenRecorder:
                 'state': self.state,
                 'fmt': self.fmt,
                 'activeFmt': self.active_fmt,
-                'fps': FORMAT_FPS.get(self.fmt, 30),
+                'fps': self.fps_by_fmt.get(self.fmt, FORMAT_FPS.get(self.fmt, 30)),
+                'activeFps': self.active_fps,
+                'fpsByFmt': dict(self.fps_by_fmt),
+                'fpsOptions': {k: list(v) for k, v in FORMAT_FPS_OPTIONS.items()},
                 'elapsed': round(elapsed, 1),
                 'region': dict(self.active_region) if self.active_region else None,
                 'lastRegion': dict(self.last_region) if self.last_region else None,
@@ -272,6 +294,25 @@ class ScreenRecorder:
         self._emit_state()
         return self.get_status()
 
+    def set_fps(self, fps: Any, fmt: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            target_fmt = str(fmt or self.fmt).strip().lower()
+        if target_fmt not in ALLOWED_FORMATS:
+            raise ValueError('Định dạng chỉ hỗ trợ MP4 hoặc GIF.')
+        allowed = FORMAT_FPS_OPTIONS[target_fmt]
+        try:
+            fps_int = int(fps)
+        except (TypeError, ValueError):
+            raise ValueError('Giá trị FPS không hợp lệ.')
+        if fps_int not in allowed:
+            raise ValueError(f'FPS cho {target_fmt.upper()} chỉ hỗ trợ: {", ".join(map(str, allowed))}.')
+        with self._lock:
+            self.fps_by_fmt[target_fmt] = fps_int
+        persist_key = 'recordFpsMp4' if target_fmt == 'mp4' else 'recordFpsGif'
+        self._on_persist({persist_key: fps_int})
+        self._emit_state()
+        return self.get_status()
+
     def set_output_dir(self, path_str: str) -> dict[str, Any]:
         target = Path(path_str).expanduser().resolve()
         target.mkdir(parents=True, exist_ok=True)
@@ -290,15 +331,26 @@ class ScreenRecorder:
         elif current in ('selecting', 'recording'):
             self.stop()
 
-    def pick_and_record(self, fmt: str | None = None) -> bool:
+    def _apply_start_overrides_locked(self, fmt: str | None, fps: Any) -> None:
+        persist: dict[str, Any] = {}
+        if fmt and str(fmt).lower() in ALLOWED_FORMATS:
+            self.fmt = str(fmt).lower()
+            persist['recordFormat'] = self.fmt
+        if fps is not None:
+            clean_fps = self._sanitize_fps(self.fmt, fps)
+            self.fps_by_fmt[self.fmt] = clean_fps
+            persist['recordFpsMp4' if self.fmt == 'mp4' else 'recordFpsGif'] = clean_fps
+        if persist:
+            self._on_persist(persist)
+
+    def pick_and_record(self, fmt: str | None = None, fps: Any = None) -> bool:
         with self._lock:
             if self._shutting_down or self.state != 'idle':
                 return False
-            if fmt and fmt.lower() in ALLOWED_FORMATS:
-                self.fmt = fmt.lower()
-                self._on_persist({'recordFormat': self.fmt})
+            self._apply_start_overrides_locked(fmt, fps)
             self.state = 'selecting'
             self.active_fmt = self.fmt
+            self.active_fps = self.fps_by_fmt[self.fmt]
             proc = subprocess.Popen(
                 [sys.executable, str(SNIP_OVERLAY_SCRIPT), '--mode', 'region'],
                 stdout=subprocess.PIPE,
@@ -347,17 +399,16 @@ class ScreenRecorder:
         threading.Thread(target=wait_selection, daemon=True).start()
         return True
 
-    def start_with_last_region(self, fmt: str | None = None) -> bool:
+    def start_with_last_region(self, fmt: str | None = None, fps: Any = None) -> bool:
         with self._lock:
             if self._shutting_down or self.state != 'idle':
                 return False
             if not self.last_region:
                 return False
-            if fmt and fmt.lower() in ALLOWED_FORMATS:
-                self.fmt = fmt.lower()
-                self._on_persist({'recordFormat': self.fmt})
+            self._apply_start_overrides_locked(fmt, fps)
             region = dict(self.last_region)
             self.active_fmt = self.fmt
+            self.active_fps = self.fps_by_fmt[self.fmt]
         self._begin_recording(region)
         return True
 
@@ -368,10 +419,12 @@ class ScreenRecorder:
             self.last_region = dict(region)
             self.active_region = dict(region)
             self.active_fmt = self.fmt
+            self.active_fps = self.fps_by_fmt.get(self.fmt, FORMAT_FPS.get(self.fmt, 30))
             self.state = 'recording'
             self.started_at = time.monotonic()
             self._record_stop.clear()
             fmt = self.active_fmt
+            fps = self.active_fps
 
         self._on_persist({'lastRecordRegion': dict(region)})
 
@@ -381,7 +434,7 @@ class ScreenRecorder:
 
         thread = threading.Thread(
             target=self._record_worker,
-            args=(dict(region), fmt),
+            args=(dict(region), fmt, fps),
             daemon=True,
         )
         with self._lock:
@@ -464,9 +517,9 @@ class ScreenRecorder:
             self._record_stop.set()
             self._stop_frame_overlay()
 
-    def _record_worker(self, region: dict[str, int], fmt: str) -> None:
+    def _record_worker(self, region: dict[str, int], fmt: str, fps: int) -> None:
         enable_dpi_awareness()
-        fps = FORMAT_FPS.get(fmt, 30)
+        fps = self._sanitize_fps(fmt, fps)
         frame_interval = 1.0 / float(fps)
         width = region['width']
         height = region['height']
@@ -482,8 +535,16 @@ class ScreenRecorder:
         ffmpeg_proc: subprocess.Popen[bytes] | None = None
         frames_written = 0
         error_msg = ''
+        timer_boosted = False
 
         try:
+            # Tăng độ mịn đồng hồ Windows lên 1ms trong lúc quay để 30/60 FPS không bị lệch nhịp 15.6ms
+            try:
+                ctypes.windll.winmm.timeBeginPeriod(1)
+                timer_boosted = True
+            except Exception:
+                timer_boosted = False
+
             ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
             cmd = build_mp4_ffmpeg_cmd(
                 ffmpeg_exe,
@@ -581,6 +642,11 @@ class ScreenRecorder:
         except Exception as exc:
             error_msg = str(exc) or 'Lỗi quay màn hình.'
         finally:
+            if timer_boosted:
+                try:
+                    ctypes.windll.winmm.timeEndPeriod(1)
+                except Exception:
+                    pass
             self._stop_frame_overlay()
             if fmt == 'gif' and capture_path.exists():
                 try:
